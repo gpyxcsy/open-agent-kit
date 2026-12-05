@@ -1,0 +1,19 @@
+# Copy to /etc/authelia/users_database.yml, restrict access, and replace every
+# password placeholder before starting Authelia. For each user run
+# `authelia crypto hash generate argon2` and enter a unique password at the prompt.
+users:
+  admin:
+    displayname: 'Example administrator'
+    password: '$argon2id$v=19$m=65536,t=3,p=4$<replace-salt>$<replace-hash>'
+    email: 'admin@example.invalid'
+    groups: ['admins']
+  reviewer:
+    displayname: 'Example reviewer'
+    password: '$argon2id$v=19$m=65536,t=3,p=4$<replace-salt>$<replace-hash>'
+    email: 'reviewer@example.invalid'
+    groups: ['reviewers']
+  alice:
+    displayname: 'Example member'
+    password: '$argon2id$v=19$m=65536,t=3,p=4$<replace-salt>$<replace-hash>'
+    email: 'alice@example.invalid'
+    groups: ['members']

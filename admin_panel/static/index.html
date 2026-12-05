@@ -1,0 +1,1292 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Open Agent Kit 控制台</title>
+<style>
+:root {
+  --bg: #f4f9f7; --surface: #ffffff; --soft: #e8f3ef;
+  --text: #17302b; --muted: #587069; --line: rgba(23,48,43,.14);
+  --primary: #0b8778; --bright: #23ad98; --action: #066b60; --danger: #842d29;
+  --term: #0b1715; --term-2: #13231f; --term-ink: #d9ece6;
+  --term-green: #6ee7c8; --term-amber: #e9c98a; --term-red: #f2a39a; --term-blue: #93cbf2;
+  --mono: 'IBM Plex Mono', ui-monospace, Consolas, monospace;
+  --shadow: 0 14px 36px -22px #215a4e66, 0 3px 10px #215a4e08;
+  font-family: Inter, system-ui, 'Microsoft YaHei', sans-serif;
+  color: var(--text); color-scheme: light; line-height: 1.55;
+  scroll-behavior: smooth; scroll-padding-top: 86px;
+}
+*, *::before, *::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body {
+  margin: 0; min-width: 0; min-height: 100svh;
+  background: radial-gradient(ellipse at 78% 90px, #bcf0deaa, transparent 34rem),
+    radial-gradient(circle, #22765e22 .65px, transparent 1px) 1px 0 / 8px 8px,
+    repeating-linear-gradient(90deg, transparent 0 31px, #22785f0a 31px 32px), var(--bg);
+}
+.shell { width: min(1090px, calc(100% - 48px)); margin-inline: auto; }
+.scroll-progress {
+  position: fixed; z-index: 50; inset: 0 0 auto; height: 3px; pointer-events: none;
+  background: linear-gradient(90deg, var(--primary), var(--term-green));
+  transform: scaleX(var(--progress, 0)); transform-origin: left;
+}
+.nav-wrap { position: sticky; top: 12px; z-index: 20; padding-top: 1px; margin-top: 12px; }
+.nav {
+  width: min(1060px, calc(100% - 32px)); height: 54px; margin-inline: auto; padding-inline: 13px;
+  display: flex; justify-content: space-between; align-items: center; gap: 8px;
+  border: 1px solid var(--line); border-radius: 999px; background: #ffffffed;
+  backdrop-filter: blur(18px); box-shadow: var(--shadow);
+}
+.brand, .nav-actions, .actions { display: flex; align-items: center; gap: 8px; }
+.brand { color: var(--text); text-decoration: none; white-space: nowrap; font-weight: 750; letter-spacing: -.035em; }
+.brand svg { width: 31px; height: 31px; flex: none; }
+.nav-links { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.nav-links a { color: var(--muted); white-space: nowrap; padding: 5px 8px; font-size: .78rem; border-radius: 99px; text-decoration: none; }
+.nav-links a:hover, .nav-links a[aria-current] { background: var(--soft); color: var(--action); }
+.nav-actions { flex: none; }
+.nav-actions button { padding: 6px 10px; font-size: .73rem; white-space: nowrap; }
+.connection, .tag { display: inline-flex; align-items: center; gap: 6px; color: var(--action); font: 650 .72rem/1.5 var(--mono); }
+.tag { padding: 3px 8px; background: var(--soft); border-radius: 999px; }
+.dot { width: 6px; height: 6px; border-radius: 50%; background: #849a92; }
+.connection[data-online='true'] .dot { background: var(--bright); box-shadow: 0 0 0 3px #23ad9829; }
+#login-user { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
+main { padding-block: 4px 70px; }
+h1, h2, h3, p { margin: 0; }
+h1, h2 { line-height: 1.12; letter-spacing: -.055em; text-wrap: balance; }
+h1 { font-size: clamp(2.4rem, 4.3vw, 3.85rem); font-weight: 700; }
+h1 em { color: var(--action); font-style: normal; }
+h2 { font-size: clamp(1.42rem, 2.7vw, 2rem); }
+h3 { font-size: .99rem; }
+.eyebrow { margin-bottom: 7px; color: var(--action); font: 700 .7rem/1.5 var(--mono); letter-spacing: .17em; }
+.lede { color: var(--muted); margin-top: 8px; }
+.board-grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 16px; }
+.board {
+  grid-column: span var(--span, 6); min-width: 0; padding: 24px 28px; border: 1px solid var(--line);
+  border-radius: 18px; background: var(--surface); box-shadow: var(--shadow);
+  transition: border-color .25s, box-shadow .25s, translate .25s;
+}
+.full { --span: 12; }
+.block-head { margin-bottom: 18px; }
+@media (hover: hover) and (pointer: fine) {
+  #console .board:hover { border-color: #23ad9882; translate: 0 -2px; }
+}
+.console-layout, .hero { opacity: 1; }
+.console-layout.compact { max-width: 960px; margin-inline: auto; }
+.hero {
+  grid-column: 1 / -1; min-height: clamp(560px, calc(100svh - 92px), 780px);
+  display: grid; grid-template-columns: minmax(0, 54fr) minmax(0, 44fr); align-items: center;
+  gap: clamp(18px, 2.6vw, 42px); padding-block: 20px;
+}
+.compact .hero { min-height: min(61svh, 540px); }
+.hero-copy { min-width: 0; }
+.hero h1 { text-wrap: initial; }
+.hero h1 em { display: inline-block; }
+.hero .lede { max-width: 28rem; margin-block: 13px 17px; }
+.hero-actions { margin-bottom: 19px; }
+.hero-pill {
+  display: inline-flex; align-items: center; gap: 7px; max-width: 100%; margin-bottom: 14px; padding: 5px 10px;
+  border-radius: 999px; border: 1px solid #0b877833; background: #edfaf4;
+  color: var(--action); font: 700 .72rem/1.5 var(--mono); letter-spacing: .035em; overflow-wrap: anywhere;
+}
+.hero-pill::before { content: ''; width: 6px; height: 6px; flex: none; border-radius: 50%; background: var(--bright); }
+.pixel-stage { position: relative; min-width: 0; isolation: isolate; }
+.hero-stage { display: grid; justify-items: center; }
+.hero-stage::before {
+  content: ''; position: absolute; z-index: -1; inset: 5% -2%; pointer-events: none;
+  background: radial-gradient(ellipse, #e9fff1 5%, transparent 68%);
+}
+.hero-stage::after {
+  content: ''; position: absolute; z-index: -1; inset: 1% 0; pointer-events: none;
+  background: radial-gradient(circle, #27a58c54 1px, transparent 1.65px) 0 0 / 13px 13px;
+  mask-image: radial-gradient(ellipse at 53% 48%, #000 12%, transparent 69%);
+}
+.stage-art {
+  position: relative; display: grid; place-items: center; width: 100%; padding: 0; border: 0;
+  border-radius: 0; background: transparent; color: var(--text);
+}
+.stage-art:hover:not(:disabled) { transform: none; }
+.pixel-stage canvas, .interlude canvas { display: block; max-width: 100%; height: auto; image-rendering: pixelated; }
+.hero-stage canvas { width: 100%; image-rendering: auto; }
+.stage-cap {
+  position: absolute; top: 0; right: 3%; padding: 5px 8px; border-radius: 99px;
+  background: #f4fdf8dd; border: 1px solid #60a28c3d; color: #356652;
+  font: 700 .63rem/1.4 var(--mono); letter-spacing: .07em; pointer-events: none;
+}
+.bubble {
+  position: absolute; z-index: 2; bottom: 9%; right: 4%; width: max-content; max-width: 87%;
+  padding: 8px 11px; color: var(--text); border: 1px solid #6aaf9b; background: #f4fff9f3;
+  border-radius: 10px 10px 3px 10px; box-shadow: var(--shadow); backdrop-filter: blur(12px);
+  font-size: .78rem; overflow-wrap: anywhere; pointer-events: none;
+}
+.terminal { overflow: hidden; border: 1px solid #2b4f46; border-radius: 15px; background: var(--term); color: var(--term-ink); box-shadow: 0 18px 40px -25px #0b3027c4; }
+.terminal-bar { display: flex; align-items: center; gap: 10px; min-height: 43px; padding: 6px 12px; background: var(--term-2); border-bottom: 1px solid #39564d; color: #b8d2c9; font: 600 .69rem/1.35 var(--mono); }
+.window-dots { display: flex; gap: 4px; }
+.window-dots i { width: 7px; height: 7px; border-radius: 50%; background: var(--term-red); }
+.window-dots i:nth-child(2) { background: var(--term-amber); }
+.window-dots i:nth-child(3) { background: var(--term-green); }
+.terminal-tabs { display: flex; gap: 2px; margin-left: auto; padding: 2px; border-radius: 8px; background: #0b1715; border: 1px solid #36594f; }
+.terminal-tabs button { padding: 4px 7px; border: 0; border-radius: 5px; color: var(--term-ink); background: transparent; font: 700 .69rem/1.4 var(--mono); white-space: nowrap; }
+.terminal-tabs button:hover:not(:disabled) { transform: none; }
+.terminal-tabs button[aria-selected='false']:hover { color: var(--term-green); }
+.terminal-tabs button[aria-selected='true'] { color: var(--term); background: var(--term-green); }
+.terminal :focus-visible { outline-color: var(--term-green); outline-offset: -1px; }
+.terminal-content { padding: 11px 14px; font: .74rem/1.5 var(--mono); }
+.terminal [role='tabpanel'] { min-height: 129px; }
+.terminal pre { margin: 0; max-height: 108px; overflow: auto; color: var(--term-blue); font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
+.terminal-command { margin-bottom: 5px; color: var(--term-green); }
+.metrics { display: grid; gap: 1px; margin: 0; }
+.metrics > div { display: grid; grid-template-columns: minmax(0, 13ch) minmax(0, 1fr); gap: 5px; }
+.metrics dt { color: #aac3ba; }
+.metrics dd { margin: 0; overflow-wrap: anywhere; color: var(--term-blue); }
+.metrics #runtime-epoch { color: var(--term-green); }
+.metrics #runtime-rag, .metrics dd[data-state='off'], .metrics #runtime-capabilities { color: var(--term-amber); }
+.caret { display: inline-block; width: .56em; height: .88em; margin-left: 3px; vertical-align: -.1em; background: var(--term-green); animation: blink 1.05s steps(1) infinite; }
+@keyframes blink { 50% { opacity: .18; } }
+.interlude {
+  grid-column: 1 / -1; width: 100%; display: grid; align-items: center; grid-template-columns: minmax(0, 1fr) auto;
+  gap: 13px; min-height: 68px; padding: 0 13px; border: 1px dashed #79b39e; border-radius: 13px;
+  background: repeating-linear-gradient(90deg, #367d6416 0 1px, transparent 1px 10px), #edf9f3;
+}
+.interlude canvas { width: 100%; height: 54px; }
+.pixel-link { display: inline-flex; width: fit-content; white-space: nowrap; color: var(--action); border: 1px solid #8dbcad; background: #f9fffc; border-radius: 999px; padding: 6px 10px; font: 750 .73rem/1.5 var(--mono); text-decoration: none; }
+.pixel-link:hover { border-color: var(--primary); background: var(--soft); }
+.fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 135px), 1fr)); gap: 12px; }
+.stack, .records, .access-details { display: grid; gap: 11px; }
+label { display: grid; gap: 5px; font-size: .85rem; font-weight: 650; }
+button, input, select, textarea { font: inherit; }
+input:not([type='checkbox']), select, textarea {
+  width: 100%; min-width: 0; padding: 8px 10px; border: 1px solid #a0bcb3; border-radius: 8px;
+  background: var(--surface); color: var(--text);
+}
+textarea { resize: vertical; }
+.checks { display: flex; gap: 6px 14px; flex-wrap: wrap; min-width: 0; margin: 0; padding: 0; border: 0; }
+.checks legend { margin-bottom: 5px; font-size: .85rem; font-weight: 650; }
+.switch { display: flex; align-items: center; gap: 6px; }
+.switch input { accent-color: var(--primary); width: 16px; height: 16px; margin: 0; }
+.actions { flex-wrap: wrap; }
+button, .cta {
+  display: inline-block; padding: 7px 13px; border: 1px solid transparent; border-radius: 999px;
+  background: var(--action); color: white; font-weight: 650; cursor: pointer; text-decoration: none;
+  transition: transform .18s ease, border-color .18s ease;
+}
+button:hover:not(:disabled), .cta:hover { transform: translateY(-2px); }
+button:disabled { opacity: .65; cursor: wait; }
+.cta { font-size: .85rem; padding: 8px 12px; }
+.cta.primary { background: var(--primary); text-shadow: 0 1px #174c49; }
+.cta.ink { background: var(--text); }
+.outline { color: var(--text); background: #ffffff85; border-color: #8dbcad; }
+.secondary { color: var(--text); background: var(--soft); }
+.danger { color: var(--danger); background: #fff3f0; border-color: #ebcbc5; }
+:focus-visible { outline: 2px solid var(--primary); outline-offset: 3px; }
+.records { list-style: none; padding: 0; margin: 12px 0 0; }
+.records li { min-width: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); overflow-wrap: anywhere; }
+.records .actions { margin-top: 7px; }
+.record-body { margin-top: 4px; white-space: pre-wrap; color: var(--muted); }
+.record-state { margin-left: 7px; }
+.empty { color: var(--muted); grid-column: 1 / -1; }
+#profiles, .vault-lists { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.vault-lists { margin-top: 20px; }
+#profile .fields { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.access-details { margin: 0; padding: 15px; background: var(--soft); border-radius: 12px; }
+.access-details div { display: grid; gap: 3px; grid-template-columns: minmax(90px, 1fr) minmax(0, 4fr); }
+.access-details dt { color: var(--muted); }
+.access-details dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+#login-panel {
+  display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, .95fr); align-items: center;
+  gap: clamp(15px, 4vw, 48px); width: min(100%, 790px); padding: clamp(20px, 4vw, 47px);
+  margin: clamp(28px, 14vh, 150px) auto 0; background: #ffffffec;
+}
+#login-panel h1 { font-size: clamp(1.9rem, 4.6vw, 3rem); }
+#login { gap: 8px; }
+#login button { justify-self: start; }
+.login-stage { padding-top: 20px; background: radial-gradient(ellipse, #dcf5eb, transparent 68%); }
+.login-stage canvas { width: min(100%, 288px); }
+#status {
+  position: fixed; top: 80px; right: 24px; z-index: 40; max-width: min(360px, calc(100% - 48px));
+  padding: 8px 13px; border: 1px solid var(--line); border-left: 3px solid var(--bright); border-radius: 9px;
+  color: var(--text); background: #fffffff2; box-shadow: var(--shadow); backdrop-filter: blur(12px); overflow-wrap: anywhere;
+  pointer-events: none; font-size: .84rem;
+}
+#status:empty { padding: 0; border: 0; }
+#status.incoming { animation: toast-arrive .22s ease both; }
+#status.error { border-left-color: var(--danger); color: var(--danger); }
+@keyframes toast-arrive { from { opacity: .5; translate: 0 -5px; } to { opacity: 1; translate: 0 0; } }
+.reveal.is-visible { animation: section-arrive .45s cubic-bezier(.18,.77,.3,1) both; }
+@keyframes section-arrive { from { opacity: .35; translate: 0 12px; } to { opacity: 1; translate: 0 0; } }
+.sidecar { display: none; }
+@media (min-width: 1180px) {
+  .sidecar {
+    --dock-size: clamp(25px, calc((100vw - 1090px) / 2 - 24px), 62px);
+    position: fixed; top: 50%; right: max(4px, calc((100vw - 1260px) / 2)); z-index: 10;
+    display: grid; width: var(--dock-size); gap: 10px; justify-items: end; opacity: 0; visibility: hidden;
+    transform: translateY(calc(-50% + 8px)); transition: opacity .28s, transform .28s, visibility .28s;
+  }
+  .sidecar.is-active { opacity: 1; visibility: visible; transform: translateY(-50%); }
+}
+.dock-tile { width: 100%; --cut: polygon(8px 0, calc(100% - 8px) 0, 100% 8px, 100% calc(100% - 8px), calc(100% - 8px) 100%, 8px 100%, 0 calc(100% - 8px), 0 8px); }
+.dock-tile .stage-art { clip-path: var(--cut); background: #579b84; padding: 2px; }
+.dock-tile .stage-art:focus-visible { outline-offset: -5px; }
+.dock-tile canvas { width: 100%; clip-path: var(--cut); background: linear-gradient(#f2fff8, #d4efe4); }
+.dock-tile .bubble { right: 105%; bottom: auto; top: 0; max-width: 13rem; }
+.section-rail { display: grid; gap: 2px; justify-items: end; }
+.section-rail a { position: relative; display: flex; align-items: center; justify-content: end; width: var(--dock-size); min-height: 20px; }
+.section-rail a::after { content: ''; width: 13px; height: 3px; border-radius: 2px; background: #76998e; transition: width .24s, background .24s; }
+.section-rail a[aria-current]::after { width: min(38px, 100%); background: var(--bright); }
+.section-rail a span { position: absolute; right: 105%; padding: 3px 7px; white-space: nowrap; border-radius: 5px; background: var(--term); color: white; font-size: .72rem; opacity: 0; pointer-events: none; }
+.section-rail a:hover span, .section-rail a:focus-visible span { opacity: 1; }
+@media (max-width: 930px) {
+  .nav-links { overflow-x: auto; scrollbar-width: none; }
+}
+@media (max-width: 760px) {
+  .shell { width: calc(100% - 32px); }
+  .nav-wrap { top: 7px; margin-top: 7px; }
+  .nav { width: calc(100% - 24px); height: auto; min-height: 50px; flex-wrap: wrap; padding: 6px 10px; border-radius: 23px; column-gap: 5px; row-gap: 2px; }
+  .nav-links { order: 3; flex: 0 0 100%; justify-content: safe center; }
+  .nav-actions { gap: 4px; }
+  .nav-actions button { padding-inline: 7px; }
+  .nav .brand { font-size: .87rem; }
+  .nav .brand svg { width: 26px; height: 26px; }
+  .hero, .compact .hero { grid-template-columns: minmax(0, 1fr); gap: 17px; min-height: auto; padding-block: 24px 8px; }
+  .hero-stage { width: min(100%, 366px); margin-inline: auto; }
+  .hero h1 { font-size: clamp(2.1rem, 7vw, 3.15rem); }
+  .hero .lede { margin-block: 10px 13px; }
+  .hero-actions { margin-bottom: 14px; }
+  .stage-cap { top: 0; }
+  .board { --span: 12; padding: 17px 18px; }
+}
+@media (max-width: 530px) {
+  .nav .connection { display: none; }
+  .nav .tag { font-size: .65rem; padding-inline: 5px; }
+  .nav-links a { padding-inline: 6px; font-size: .72rem; }
+  .hero-actions { gap: 5px; }
+  .cta { font-size: .77rem; padding-inline: 8px; }
+  #status { top: 85px; right: 13px; max-width: min(360px, calc(100% - 26px)); }
+  #profiles, .vault-lists, #profile .fields, #login-panel { grid-template-columns: minmax(0, 1fr); }
+  #login-panel { margin-top: 25px; }
+  .login-stage canvas { width: min(100%, 240px); }
+}
+@media (max-width: 360px) {
+  .nav .identity { display: none; }
+  .terminal-bar { gap: 6px; padding-inline: 7px; }
+  .terminal-tabs button { padding-inline: 4px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  :root { scroll-behavior: auto; }
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+</style>
+</head>
+<body id="top">
+<div class="scroll-progress" aria-hidden="true"></div>
+<header class="nav-wrap">
+  <nav class="nav" aria-label="控制台">
+    <a class="brand" href="#top">
+      <svg viewBox="0 0 36 36" aria-hidden="true" focusable="false">
+        <rect width="36" height="36" rx="10" fill="#17302b"/>
+        <path d="M8 24 15 11h6l-7 13zm10 0 7-13 3 5-4 8z" fill="#6ee7c8"/>
+        <circle cx="26.5" cy="25.5" r="2" fill="#23ad98"/>
+      </svg>
+      Open Agent Kit
+    </a>
+    <div class="nav-links" id="nav-links" hidden></div>
+    <div class="nav-actions">
+      <span class="connection" id="connection"><span class="dot" aria-hidden="true"></span><span id="connection-text">正在连接</span></span>
+      <div class="identity tag" id="identity" hidden><span id="login-user"></span><strong id="login-role"></strong></div>
+      <button id="dsh-enter" type="button" hidden>打开 DSH 工作台 ↗</button>
+      <button id="logout" class="outline" type="button" hidden>退出登录</button>
+    </div>
+  </nav>
+</header>
+<main class="shell">
+  <div id="status" role="status" aria-live="polite" aria-atomic="true"></div>
+  <section id="login-panel" class="board" aria-labelledby="login-title" hidden>
+    <div>
+      <div class="block-head">
+        <p class="eyebrow">CONSOLE / SIGN IN</p>
+        <h1 id="login-title">连接管理台</h1>
+        <p class="lede">直连时使用管理员令牌。成员和审阅员请通过所属门户登录。</p>
+      </div>
+      <form id="login" class="stack">
+        <label for="secret">管理员令牌</label>
+        <input id="secret" type="password" autocomplete="off" required>
+        <button>连接管理台</button>
+      </form>
+    </div>
+    <div class="pixel-stage login-stage">
+      <button type="button" class="stage-art" aria-label="与像素助理交互" aria-controls="login-bubble" aria-expanded="false">
+        <span class="stage-cap" aria-hidden="true">✦ SIGN IN</span>
+        <canvas width="48" height="40" data-stage="login" aria-hidden="true"></canvas>
+      </button>
+      <div id="login-bubble" class="bubble" role="status" hidden></div>
+    </div>
+  </section>
+  <div id="console" class="console-layout" hidden>
+  <div class="board-grid">
+    <header id="hero" class="hero" tabindex="-1">
+      <div class="hero-copy">
+        <p class="hero-pill" id="view-kicker"></p>
+        <h1 id="view-title"></h1>
+        <p class="lede" id="view-lede"></p>
+        <div class="actions hero-actions">
+          <button id="hero-dsh" class="cta primary" type="button" hidden>打开 DSH 工作台 →</button>
+          <a id="hero-next" class="cta ink" href="#config-board" hidden>前往配置看板 ↓</a>
+          <button id="hero-refresh" class="cta outline" type="button" hidden>刷新缓存</button>
+        </div>
+        <section id="runtime-board" class="terminal" aria-label="RUNTIME · 运行概览" hidden>
+          <div class="terminal-bar">
+            <span class="window-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+            <span>oak-console / runtime</span>
+            <div class="terminal-tabs" role="tablist" aria-label="运行数据视图">
+              <button id="runtime-metrics-tab" type="button" role="tab" aria-selected="true" aria-controls="runtime-metrics-panel">状态</button>
+              <button id="runtime-json-tab" type="button" role="tab" aria-selected="false" aria-controls="runtime-json-panel" tabindex="-1">JSON</button>
+              <button id="runtime-access-tab" type="button" role="tab" aria-selected="false" aria-controls="runtime-access-panel" tabindex="-1">权限</button>
+            </div>
+          </div>
+          <div class="terminal-content">
+            <div id="runtime-metrics-panel" role="tabpanel" aria-labelledby="runtime-metrics-tab" tabindex="0">
+              <p class="terminal-command">$ oak runtime status <span class="caret" aria-hidden="true"></span></p>
+              <dl class="metrics">
+                <div><dt>kb_epoch</dt><dd id="runtime-epoch">—</dd></div>
+                <div><dt>rag_mode</dt><dd id="runtime-rag">—</dd></div>
+                <div><dt>chat_model</dt><dd id="runtime-model">—</dd></div>
+                <div><dt>use_memory</dt><dd id="runtime-memory">—</dd></div>
+                <div><dt>capabilities</dt><dd id="runtime-capabilities">—</dd></div>
+              </dl>
+            </div>
+            <div id="runtime-json-panel" role="tabpanel" aria-labelledby="runtime-json-tab" tabindex="0" hidden>
+              <p class="terminal-command">$ oak runtime status --json</p>
+              <pre id="runtime-json">等待配置…</pre>
+            </div>
+            <div id="runtime-access-panel" role="tabpanel" aria-labelledby="runtime-access-tab" tabindex="0" hidden>
+              <p class="terminal-command">$ oak auth whoami</p>
+              <pre id="runtime-access">—</pre>
+            </div>
+          </div>
+        </section>
+      </div>
+      <div class="pixel-stage hero-stage">
+        <button type="button" class="stage-art" aria-label="与像素助理交互" aria-controls="hero-bubble" aria-expanded="false">
+          <span class="stage-cap" aria-hidden="true">✦ PIXEL ASSISTANT</span>
+          <canvas width="432" height="360" data-stage="hero" aria-hidden="true"></canvas>
+        </button>
+        <div id="hero-bubble" class="bubble" role="status" hidden></div>
+      </div>
+    </header>
+    <div id="interlude" class="interlude reveal" hidden>
+      <canvas width="320" height="54" data-stage="interlude" aria-hidden="true"></canvas>
+      <a class="pixel-link" href="#config-board">NEXT 功能看板 ↓</a>
+    </div>
+    <section id="config-board" class="board" aria-labelledby="config-title" hidden>
+      <div class="block-head"><p class="eyebrow">CONFIGURATION</p><h2 id="config-title">运行配置</h2></div>
+      <form id="config" class="stack">
+        <div class="fields">
+          <label>性格<select name="active_persona"><option value="se_partner">软件工程搭档</option><option value="sister">姐姐</option><option value="strict_ops">严格运维</option></select></label>
+          <label>模型<select name="chat_model" required></select></label>
+          <label>检索模式<select name="rag_mode"><option value="auto">自动</option><option value="strict">严格</option><option value="off">关闭</option></select></label>
+        </div>
+        <label>自定义性格提示词<textarea rows="3" name="custom_persona_prompt" maxlength="8000"></textarea></label>
+        <div class="checks">
+          <label class="switch"><input type="checkbox" name="read_comments">读取评论</label>
+          <label class="switch"><input type="checkbox" name="use_memory">使用记忆</label>
+          <label class="switch"><input type="checkbox" name="allow_base_model">允许通用推理</label>
+          <label class="switch"><input type="checkbox" name="auto_reply_tieba">自动回复贴吧</label>
+        </div>
+        <div class="actions"><button>保存配置</button><button class="secondary" id="refresh" type="button">刷新缓存</button></div>
+      </form>
+    </section>
+    <section id="grants-board" class="board" aria-labelledby="grants-title" hidden>
+      <div class="block-head">
+        <p class="eyebrow">CHANNEL ACCESS</p><h2 id="grants-title">成员渠道授权</h2>
+        <p class="lede">默认关闭。开启后只允许所选渠道对话，备注对成员可见。</p>
+      </div>
+      <form id="grant-form" class="stack">
+        <div class="fields">
+          <label>成员 ID<input name="user_id" required pattern="[A-Za-z0-9_\-]{1,128}"></label>
+          <label>成员可见备注<input name="note" maxlength="500"></label>
+        </div>
+        <label class="switch"><input type="checkbox" name="enabled">允许渠道对话</label>
+        <fieldset class="checks">
+          <legend>允许的渠道</legend>
+          <label class="switch"><input type="checkbox" name="feishu">飞书</label>
+          <label class="switch"><input type="checkbox" name="qq">QQ</label>
+        </fieldset>
+        <div class="actions"><button>保存授权</button><button class="secondary" id="grants-reload" type="button">刷新授权</button></div>
+      </form>
+      <ul id="grants" class="records"></ul>
+    </section>
+    <section id="profiles-board" class="board full" aria-labelledby="profiles-title" hidden>
+      <div class="block-head"><p class="eyebrow">PROFILES</p><h2 id="profiles-title">用户档案</h2></div>
+      <form id="profile" class="stack">
+        <div class="fields">
+          <label>用户 ID<input name="user_id" required pattern="[A-Za-z0-9_\-]{1,128}"></label>
+          <label>显示名称<input name="display_name" required maxlength="128"></label>
+          <label>风格备注<input name="style_note" maxlength="500"></label>
+        </div>
+        <div class="actions"><button>保存档案</button><button type="button" class="secondary" id="profiles-reload">刷新档案</button></div>
+      </form>
+      <ul id="profiles" class="records"></ul>
+    </section>
+    <section id="vault-board" class="board full" aria-labelledby="vault-title" hidden>
+      <div class="block-head"><p class="eyebrow">MEMORY VAULT</p><h2 id="vault-title">记忆与冷归档</h2></div>
+      <form id="lookup" class="stack">
+        <div class="fields">
+          <label>用户 ID<input required name="user_id" pattern="[A-Za-z0-9_\-]{1,128}"></label>
+          <label>淘汰与重建范围<input required name="zone" value="personal" pattern="[A-Za-z0-9_\-]{1,128}"></label>
+        </div>
+        <div class="actions"><button>检索记录</button><button class="secondary" id="prune" type="button">淘汰低频记忆</button><button class="secondary" id="rebuild" type="button">重建归档索引</button></div>
+      </form>
+      <div class="vault-lists" id="vault-results" hidden>
+        <div><h3>记忆</h3><ul id="memory" class="records"></ul></div>
+        <div><h3>冷归档</h3><ul id="archive" class="records"></ul></div>
+      </div>
+    </section>
+    <section id="drafts-board" class="board full" aria-labelledby="drafts-title" hidden>
+      <div class="block-head"><p class="eyebrow">OUTBOX</p><h2 id="drafts-title">外部草稿审批</h2></div>
+      <button class="secondary" id="drafts-reload" type="button">刷新队列</button>
+      <ul id="drafts" class="records"></ul>
+    </section>
+    <section id="access-board" class="board full stack" aria-labelledby="access-title" hidden>
+      <header class="block-head"><p class="eyebrow">CHANNEL ACCESS</p><h2 id="access-title">渠道对话授权</h2><p class="lede">记忆与档案统一由管理员维护。</p></header>
+      <dl class="access-details">
+        <div><dt>当前状态</dt><dd id="access-status">加载中</dd></div>
+        <div><dt>允许渠道</dt><dd id="access-channels">—</dd></div>
+        <div id="access-note-row" hidden><dt>管理员备注</dt><dd id="access-note"></dd></div>
+      </dl>
+    </section>
+  </div>
+  <aside id="sidecar" class="sidecar" aria-label="章节与像素助理" hidden>
+    <div id="dock-tile" class="dock-tile pixel-stage">
+      <button type="button" class="stage-art" aria-label="与像素助理交互" aria-controls="dock-bubble" aria-expanded="false">
+        <canvas width="48" height="40" data-stage="dock" aria-hidden="true"></canvas>
+      </button>
+      <div id="dock-bubble" class="bubble" role="status" hidden></div>
+    </div>
+    <nav id="section-rail" class="section-rail" aria-label="章节轨道"></nav>
+  </aside>
+  </div>
+</main>
+<script>
+'use strict';
+const byId = id => document.getElementById(id);
+const channelNames = new Map([['feishu', '飞书'], ['qq', 'QQ']]);
+const roleViews = new Map([
+  ['admin', ['让知识与记忆，直连', 'Agent 工作台。']],
+  ['reviewer', ['让每一份草稿，', '安心发布。']],
+  ['member', ['让每一次对话，', '从授权开始。']],
+]);
+const states = new Map([
+  ['pending', '待审批'], ['approved', '已通过'], ['rejected', '已驳回'],
+  ['sending', '发送中'], ['posted', '已发送'], ['uncertain', '待核实'],
+]);
+let credential = '';
+let currentIdentity;
+let statusTimer;
+let vaultRequest = 0;
+let viewRevision = 0;
+const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+const sectionNames = new Map([
+  ['config', '运行配置'], ['grants', '渠道授权'], ['profiles', '用户档案'],
+  ['vault', '记忆库'], ['drafts', '外部草稿'], ['access', '个人授权'],
+]);
+const stageDescriptions = new Map([
+  ['admin', '在一个控制台查看实时运行状态，配置 Agent，并管理成员渠道、用户档案与记忆。'],
+  ['reviewer', '集中审阅准备发送的草稿，检查内容后再决定是否放行。'],
+  ['member', '查看已授权的对话渠道和管理员备注，了解当前账号的使用范围。'],
+]);
+
+const spritePalette = {
+  X: '#16203a', D: '#1e3d8a', B: '#2f62cc', H: '#5c95f5', L: '#9cc4ff',
+  W: '#ffffff', S: '#d7e4f8', U: '#3c95ff', G: '#f6c76d',
+  F: '#ffe9d6', P: '#f2c4a9', R: '#f07c74', M: '#a24f59',
+  N: '#112b66', Q: '#277bdd', C: '#38b6ff', A: '#8ae3ff',
+  K: '#9e5d39', T: '#e5a65d', J: '#f5c682', E: '#f6c954', V: '#fff0a6',
+};
+const spriteWidth = 48;
+const spriteHeight = 40;
+
+// Each row starts at its first occupied column. Dots are transparent, including the eye cutouts.
+const maidHead = [
+  [12, 'XX'],
+  [11, 'XHHXX'],
+  [12, 'XLLHBXX....XX.XXXX.XX'],
+  [14, 'XHHBXXXXXXSWXWWSXWXX'],
+  [15, 'XHXXSWWXWWSWWWSSWWSSXX'],
+  [12, 'XXXDXXSWWSWLLHLLLHSWWSWXXX'],
+  [10, 'XXWSSXDXSWLLHHHHHBHHLSWWSSXXX'],
+  [9, 'XWWSXDHHLHHHBBHBBBBHBHLSWWSWXX'],
+  [8, 'XWWSXDHLHHHBBBHBBBBHBHBBHLSWSSX'],
+  [8, 'XSSXDHLHHHBBHBBDBBBHBBHBBBBHSXX'],
+  [8, 'XXDDHLHHHBBBHBBDBBBBHBDBBBBHBBXX'],
+  [8, 'XDDBHLHHHBBBHBBDBBDBHBBDBBBBHBDXX'],
+  [5, 'XXXDDBHLHHHBBBHBBDBBDBHBBDBBBBHBBXDXX'],
+  [4, 'XHUUXDDBLHHHBBBHBDXDBDHBBDBBBBHBBDXXXXXX'],
+  [5, 'XUHHUXDBHHHBBBHBDXPDXDBHDBBBBHBBDXUUXHX'],
+  [4, 'XWUSSUXDBHHBBBHBDXFFPXDXDBBBHBBDXUHUULX'],
+  [5, 'XWSWSSXDBHBBBHBDXPFFFFFPXDBBBBBDXHGHHX'],
+  [6, 'XSWSXDBHBBBHBDXPFFPFFFXDBHBBBDXUUGUX'],
+  [7, 'XXDDBHBBBBBDXMPFFFFFPMPXDBHBBDXWWUX'],
+  [8, 'XDBHBBBBDXPMMFFFFFFFFMMPXDBBBDXSX'],
+  [8, 'XDBHBBBDXPFFFFFPPPPPFFFPFXDBBDXX'],
+  [8, 'XDBHBBDXPFF...FFFFFFFF...FPXDBBDX'],
+  [8, 'XDBHBDXPFF.....FFFFFF.....FPXDBBX'],
+  [8, 'XDBHBDXPFF.....FFFFFF.....FFXDBBX'],
+  [8, 'XDBBBDXPFF.....FFFFFF.....FPXDBBX'],
+  [8, 'XDBBBDXPFF.....FFFFFF.....FPXDBBXX'],
+  [8, 'XDBBDXPFFF.....FFFFFF.....FPFXDBBDX'],
+  [8, 'XDBBDXPFRFR...FFFFPFFF...RFRPXDBHBDX'],
+  [8, 'XDBBDXPFRFRFFFFFFFFFFFFRFRFPXDBBHBDX'],
+  [8, 'XDBBDXPPFFFFFFFFMMFFFFFFFPPXDBBBHBDX'],
+  [8, 'XDBBDDXPPFFFFFFFFMFFFFFFPPXXDBHBBHBDX'],
+  [8, 'XDBBBDDXSPPFFFFFFFFFFPPPXSDDBBBHBBXX'],
+  [8, 'XDDBBDDXXSSPPPPPPPPPPXXSSDXDBBBBDX'],
+  [9, 'XXDDBBDXXWSSXXXXXXXXXXSSWXXDBBDX'],
+  [11, 'XXXXXXXXXWSSXDXWSDXXSSWXXXXXX'],
+];
+const wood = [
+  [5, 'KKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKK'],
+  [3, 'KKJJJJJJJJJJJJJJJJJJJJJJJJJJJJJJJJJJJJJKK'],
+  [2, 'KJTTTTJJTTTTTJTTTTTTTTJJTTTTTTTTJTTTTTTTJK'],
+  [3, 'KKTTKTTTTTTTTTTTJKTTTTTTTKTTTTTTTKTTTTTKK'],
+  [5, 'KKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKK'],
+];
+const teaGlass = [
+  [2, 'SWWWWWWWWS'],
+  [2, 'SWVVVVVWWS'],
+  [2, 'SWEVEEEVES'],
+  [2, 'SWEVEVEEES'],
+  [2, 'SWEETETEES'],
+  [3, 'SWEEETEES'],
+  [3, 'SWVVEEES'],
+  [3, 'XSSWWSSX'],
+];
+const teaHand = [[0, 'XPPX'], [0, 'XFFPX'], [0, 'XFFPPX'], [1, 'XFFPPX'], [2, 'XXPPX']];
+const openEye = [[1, 'XXX'], [0, 'XNNNX'], [0, 'XNQNX'], [0, 'XQQQX'], [0, 'XCCCX'], [0, 'XACAX'], [1, 'XXX']];
+const closedEye = [[0, 'X...X'], [1, 'XXX']];
+const walkMaid = [
+  [5, 'XHXX'], [6, 'XHBSXXWWXX'], [4, 'XXXDHWWSWWWWSX'], [3, 'XWSXDHLHHHBBHSSX'],
+  [2, 'XUWSXDHBBDBBBHBXX'], [3, 'XSXDBBXPXPXBBBUDX'], [3, 'XDBDXFWFXWCXFFXBGX'],
+  [3, 'XDBDXFCFRFFRFFXDXX'], [3, 'XDBBDXPFFMFFPPXDXX'], [3, 'XDSBDXXPPPPPXXBDX'],
+  [0, 'WWWWXDBXWWSSWXDBX'], [0, 'SEVESXDXDSSSDXXX'], [0, 'SEEEFPXDSWWDSX'],
+  [1, 'SSSPPXDSWWWDSX'], [5, 'XDDXSSSSSSX'], [7, 'XDXXXDDXX'], [7, 'XX...XX'],
+];
+
+function spriteCells(rows, x = 0, y = 0) {
+  const cells = [];
+  rows.forEach(([offset, row], dy) => {
+    [...row].forEach((glyph, dx) => {
+      if (glyph !== '.') cells.push([x + offset + dx, y + dy, spritePalette[glyph]]);
+    });
+  });
+  return cells;
+}
+
+function pixelLayer(cells, mosaic) {
+  const canvas = document.createElement('canvas');
+  const unit = mosaic ? 9 : 1;
+  canvas.width = spriteWidth * unit;
+  canvas.height = spriteHeight * unit;
+  const ctx = canvas.getContext('2d');
+  for (const [x, y, color] of cells) {
+    ctx.fillStyle = color;
+    if (mosaic) {
+      ctx.beginPath();
+      if (ctx.roundRect) ctx.roundRect(x * unit, y * unit, 8, 8, 1.2);
+      else ctx.rect(x * unit, y * unit, 8, 8);
+      ctx.fill();
+    } else ctx.fillRect(x, y, 1, 1);
+  }
+  return canvas;
+}
+
+function sceneAssets(mosaic) {
+  const eyes = (rows, y) => [...spriteCells(rows, 18, y), ...spriteCells(rows, 29, y)];
+  return {
+    head: pixelLayer(spriteCells(maidHead), mosaic),
+    eyes: pixelLayer(eyes(openEye, 21), mosaic),
+    blink: pixelLayer([
+      ...eyes(Array.from({length: 7}, (_, i) => [0, i === 0 || i === 6 ? '.FFF.' : 'FFFFF']), 21),
+      ...eyes(closedEye, 25),
+    ], mosaic),
+    wood: pixelLayer(spriteCells(wood, 0, 33), mosaic),
+    tea: pixelLayer([...spriteCells(teaGlass, 2, 27), ...spriteCells(teaHand, 11, 30)], mosaic),
+    walk: mosaic ? null : pixelLayer(spriteCells(walkMaid), false),
+  };
+}
+
+function stageScenes() {
+  const mosaic = sceneAssets(true);
+  const crisp = sceneAssets(false);
+  const stages = [...document.querySelectorAll('canvas[data-stage]')].map(canvas => ({
+    canvas, ctx: canvas.getContext('2d'), visible: false, x: 0, y: 0, eyeX: 0, eyeY: 0,
+  })).filter(stage => stage.ctx);
+  let pointer;
+  let frame = 0;
+  function paint(stage, time, still) {
+    const { canvas, ctx } = stage;
+    const { width, height } = canvas;
+    const type = canvas.dataset.stage;
+    ctx.clearRect(0, 0, width, height);
+    ctx.imageSmoothingEnabled = false;
+    if (type === 'interlude') {
+      const travel = still ? .31 : (1 - Math.cos(time / 1950)) / 2;
+      const x = Math.round(10 + travel * Math.max(0, width - 65));
+      const hop = still ? 0 : Math.round(Math.abs(Math.sin(time / 255)) * 6);
+      ctx.fillStyle = '#31856a70';
+      for (let px = 0; px < width - 4; px += 9) ctx.fillRect(px, 42, 4, 1);
+      ctx.fillStyle = '#31856a26';
+      ctx.fillRect(x + 9, 43, 30, 2);
+      ctx.drawImage(crisp.walk, 0, 0, 21, 17, x, 6 - hop, 42, 34);
+      return;
+    }
+    const hero = type === 'hero';
+    const layers = hero ? mosaic : crisp;
+    const u = width / spriteWidth;
+    const headX = hero ? stage.x * 1.3 : Math.round(stage.x);
+    const headY = hero ? stage.y * 1.1 : Math.round(stage.y);
+    const cheerful = stage.canvas.closest('.stage-art').classList.contains('is-cheerful');
+    const blink = !still && !cheerful && (time + (hero ? 0 : 350)) % 4550 > 4420;
+    const sprite = (image, dx = 0, dy = 0) => ctx.drawImage(image, Math.round(dx * u), Math.round(dy * u), width, height);
+    const pixel = (color, x, y, size = 1) => {
+      ctx.fillStyle = color;
+      const side = Math.max(1, Math.round(u * size) - (hero ? 1 : 0));
+      ctx.fillRect(Math.round(x * u), Math.round(y * u), side, side);
+    };
+    if (hero) {
+      for (const [i, [x, y]] of [[4, 12], [40, 7], [4, 22], [44, 21], [42, 29], [2, 30], [35, 3], [3, 7]].entries()) {
+        const drift = still ? 0 : Math.sin(time / 700 + i) * .6;
+        pixel(i % 3 ? '#47bba68c' : '#ffffff', x, y + drift, i % 3 ? .43 : .7);
+      }
+    }
+    sprite(layers.head, headX, headY);
+    sprite(blink ? layers.blink : layers.eyes, headX, headY);
+    if (!blink) {
+      for (const x of [19, 30]) {
+        const eyeX = x + headX + 1.28 + stage.eyeX * .72;
+        const eyeY = 22.3 + headY + stage.eyeY * .64;
+        pixel(spritePalette.N, eyeX + .73, eyeY + 1.05, 1.2);
+        pixel(spritePalette.W, eyeX, eyeY, cheerful ? 1.23 : 1);
+        pixel(cheerful ? spritePalette.V : spritePalette.A, eyeX + 1.86, eyeY + 2.05, hero ? .59 : .8);
+        if (cheerful) pixel(spritePalette.W, eyeX + 2.1, eyeY - .35, .5);
+      }
+    }
+    sprite(layers.wood);
+    sprite(layers.tea);
+    for (const [i, [x, y]] of [[6, 25], [8.5, 22], [6.2, 19]].entries()) {
+      const drift = still ? 0 : Math.sin(time / 460 + i * 1.9) * .65;
+      pixel('#72aeb7a8', x + .23, y + drift + .23, i === 1 ? 1.16 : .82);
+      pixel(spritePalette.W, x, y + drift, i === 1 ? 1.16 : .82);
+    }
+    pixel(spritePalette.V, 7.3, 30.2 + (still ? 0 : Math.sin(time / 530) * .26), .53);
+  }
+  function tick(time) {
+    frame = 0;
+    const still = reducedMotion.matches;
+    for (const stage of stages) {
+      if (!stage.visible) continue;
+      const box = stage.canvas.getBoundingClientRect();
+      const clamp = value => Math.max(-1, Math.min(1, value));
+      const px = pointer && !still ? clamp((pointer.x - box.left - box.width * .53) / Math.max(80, box.width * .55)) : 0;
+      const py = pointer && !still ? clamp((pointer.y - box.top - box.height * .53) / Math.max(70, box.height * .6)) : 0;
+      stage.x = still ? 0 : stage.x + (px - stage.x) * .09;
+      stage.y = still ? 0 : stage.y + (py - stage.y) * .09;
+      stage.eyeX = still ? 0 : stage.eyeX + (px - stage.eyeX) * .23;
+      stage.eyeY = still ? 0 : stage.eyeY + (py - stage.eyeY) * .23;
+      paint(stage, time, still);
+    }
+    if (!still && stages.some(stage => stage.visible)) schedule();
+  }
+  function schedule() { if (!frame) frame = requestAnimationFrame(tick); }
+  // Paint synchronously so the first frame and observer-free clients always have full artwork.
+  for (const stage of stages) paint(stage, 0, true);
+  if ('IntersectionObserver' in window) {
+    const observer = new IntersectionObserver(entries => {
+      for (const entry of entries) stages.find(stage => stage.canvas === entry.target).visible = entry.isIntersecting;
+      schedule();
+    });
+    for (const { canvas } of stages) observer.observe(canvas);
+  }
+  window.addEventListener('pointermove', event => { pointer = { x: event.clientX, y: event.clientY }; }, { passive: true });
+  document.documentElement.addEventListener('pointerleave', () => { pointer = undefined; });
+  reducedMotion.addEventListener('change', schedule);
+  byId('secret').addEventListener('focus', () => {
+    const box = byId('secret').getBoundingClientRect();
+    pointer = { x: box.right, y: box.top + box.height / 2 };
+  });
+  for (const stage of stages) {
+    stage.canvas.closest('.stage-art')?.addEventListener('expressionchange', () => {
+      if (reducedMotion.matches || !stage.visible) paint(stage, 0, true);
+    });
+  }
+  const interlude = stages.find(stage => stage.canvas.dataset.stage === 'interlude');
+  if ('ResizeObserver' in window && interlude) new ResizeObserver(() => {
+    const width = interlude.canvas.clientWidth;
+    if (!width || width === interlude.canvas.width) return;
+    interlude.canvas.width = width;
+    paint(interlude, 0, true);
+    schedule();
+  }).observe(interlude.canvas);
+}
+
+function stageMessage() {
+  if (currentIdentity?.role === 'admin') return `控制台在线 · kb_epoch ${byId('runtime-epoch').textContent}`;
+  if (currentIdentity?.role === 'member') return `渠道授权：${byId('access-status').textContent} · ${byId('access-channels').textContent}`;
+  if (currentIdentity?.role === 'reviewer') return '草稿审批已连接。';
+  return '输入管理员令牌即可连接控制台。';
+}
+
+function stageBubbles() {
+  for (const button of document.querySelectorAll('.stage-art')) {
+    const bubble = byId(button.getAttribute('aria-controls'));
+    const pin = active => {
+      button.classList.toggle('is-cheerful', active);
+      button.dispatchEvent(new Event('expressionchange'));
+    };
+    const show = visible => {
+      if (visible) bubble.textContent = stageMessage();
+      bubble.hidden = !visible;
+      button.setAttribute('aria-expanded', String(visible));
+    };
+    button.addEventListener('pointerenter', event => { if (event.pointerType === 'mouse') show(true); });
+    const close = () => { pin(false); show(false); };
+    button.addEventListener('pointerleave', () => { if (!button.classList.contains('is-cheerful')) show(false); });
+    button.addEventListener('click', () => {
+      const pinned = !button.classList.contains('is-cheerful');
+      pin(pinned);
+      show(pinned);
+    });
+    button.addEventListener('blur', close);
+    button.addEventListener('keydown', event => { if (event.key === 'Escape') close(); });
+  }
+}
+
+let activeSections = [];
+let scrollFrame = 0;
+function updateScroll() {
+  if (scrollFrame) return;
+  scrollFrame = requestAnimationFrame(() => {
+    scrollFrame = 0;
+    const root = document.documentElement;
+    const mast = document.querySelector('.nav').offsetHeight;
+    root.style.scrollPaddingTop = `${mast + 25}px`;
+    const span = root.scrollHeight - root.clientHeight;
+    root.style.setProperty('--progress', span > 0 ? Math.max(0, Math.min(1, window.scrollY / span)) : 0);
+    if (!activeSections.length) return;
+    byId('sidecar').classList.toggle('is-active', byId('hero').getBoundingClientRect().bottom <= mast + 24);
+    const marker = Math.max(mast + 48, window.innerHeight * .37);
+    let selected = activeSections[0];
+    let best = Infinity;
+    for (const section of activeSections) {
+      const bounds = section.getBoundingClientRect();
+      const distance = Math.abs(bounds.top - marker) + (bounds.bottom < marker ? window.innerHeight : 0);
+      if (distance < best) { best = distance; selected = section; }
+    }
+    if (span > 0 && window.scrollY >= span - 3) selected = activeSections.at(-1);
+    for (const link of document.querySelectorAll('[data-section-link]')) {
+      if (link.dataset.sectionLink === selected.id) link.setAttribute('aria-current', 'location');
+      else link.removeAttribute('aria-current');
+    }
+  });
+}
+
+function sectionNavigation(pages) {
+  const top = byId('nav-links');
+  const rail = byId('section-rail');
+  top.replaceChildren();
+  rail.replaceChildren();
+  activeSections = [];
+  for (const [name, visible] of pages) {
+    if (!visible || !sectionNames.has(name)) continue;
+    const section = byId(`${name}-board`);
+    activeSections.push(section);
+    for (const nav of [top, rail]) {
+      const link = document.createElement('a');
+      const label = document.createElement('span');
+      link.href = `#${section.id}`;
+      link.dataset.sectionLink = section.id;
+      label.textContent = sectionNames.get(name);
+      link.append(label);
+      nav.append(link);
+    }
+  }
+  top.hidden = !activeSections.length;
+  byId('sidecar').hidden = !activeSections.length;
+  updateScroll();
+}
+
+function watchSections() {
+  if (!('IntersectionObserver' in window)) return;
+  const observer = new IntersectionObserver(entries => {
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue;
+      // Sections already visible on first paint should have full contrast.
+      if (entry.boundingClientRect.top >= window.innerHeight * .7) entry.target.classList.add('is-visible');
+      observer.unobserve(entry.target);
+    }
+  }, { threshold: .02 });
+  for (const section of document.querySelectorAll('#interlude, #console .board')) {
+    section.classList.add('reveal');
+    observer.observe(section);
+  }
+}
+
+function terminalTabs() {
+  const tabs = [...document.querySelectorAll('.terminal-tabs [role="tab"]')];
+  function selectTab(selected) {
+    for (const tab of tabs) {
+      tab.setAttribute('aria-selected', String(tab === selected));
+      tab.tabIndex = tab === selected ? 0 : -1;
+      byId(tab.getAttribute('aria-controls')).hidden = tab !== selected;
+    }
+  }
+  byId('runtime-board').addEventListener('reset-tabs', () => selectTab(tabs[0]));
+  for (const [index, tab] of tabs.entries()) {
+    tab.onclick = () => selectTab(tab);
+    tab.onkeydown = event => {
+      if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+      event.preventDefault();
+      const step = event.key === 'ArrowLeft' ? -1 : 1;
+      const selected = event.key === 'Home' ? tabs[0] : event.key === 'End' ? tabs.at(-1)
+        : tabs[(index + step + tabs.length) % tabs.length];
+      selectTab(selected);
+      selected.focus();
+    };
+  }
+}
+
+function report(message, error = false) {
+  const status = byId('status');
+  clearTimeout(statusTimer);
+  status.textContent = message;
+  status.classList.toggle('error', error);
+  status.classList.add('incoming');
+  if (!error) statusTimer = setTimeout(() => { status.textContent = ''; }, 5000);
+}
+
+function connection(online, message) {
+  byId('connection').dataset.online = String(online);
+  byId('connection-text').textContent = message;
+}
+
+async function api(path, method = 'GET', body) {
+  const headers = credential ? {Authorization: `Bearer ${credential}`} : {};
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  const response = await fetch(path, {
+    method, headers, cache: 'no-store', redirect: 'manual',
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (!response.ok) {
+    const message = response.type === 'opaqueredirect' ? '门户会话已变更，请刷新页面' : `操作失败（${response.status}）`;
+    const error = new Error(message);
+    error.status = response.status;
+    throw error;
+  }
+  return response.json();
+}
+
+function run(callback) {
+  return async event => {
+    event?.preventDefault();
+    const control = event?.submitter || event?.currentTarget;
+    if (control?.disabled) return;
+    if (control?.tagName === 'BUTTON') control.disabled = true;
+    try { await callback(); }
+    catch (error) { report(error.message, true); }
+    finally { if (control?.tagName === 'BUTTON') control.disabled = false; }
+  };
+}
+
+function render(id, items, make) {
+  const list = byId(id);
+  const fragment = document.createDocumentFragment();
+  if (!items.length) {
+    const empty = document.createElement('li');
+    empty.className = 'empty';
+    empty.textContent = '暂无记录';
+    fragment.append(empty);
+  }
+  for (const item of items) {
+    const row = document.createElement('li');
+    make(row, item);
+    fragment.append(row);
+  }
+  list.replaceChildren(fragment);
+}
+
+function record(row, title, details, status) {
+  const heading = document.createElement('strong');
+  heading.textContent = title;
+  row.append(heading);
+  if (status) {
+    const tag = document.createElement('span');
+    tag.className = 'tag record-state';
+    tag.textContent = status;
+    row.append(tag);
+  }
+  if (details) {
+    const body = document.createElement('p');
+    body.className = 'record-body';
+    body.textContent = details;
+    row.append(body);
+  }
+}
+
+function recordActions(row, ...actions) {
+  const container = document.createElement('div');
+  container.className = 'actions';
+  for (const [label, callback, style = 'secondary'] of actions) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = style;
+    button.textContent = label;
+    button.onclick = run(callback);
+    container.append(button);
+  }
+  row.append(container);
+}
+
+function query(userId) { return `?user_id=${encodeURIComponent(userId)}`; }
+function currentScope() {
+  const form = byId('lookup');
+  if (!form.reportValidity()) throw new Error('请输入有效的用户 ID 和范围');
+  return Object.fromEntries(new FormData(form));
+}
+
+function showRuntime(settings) {
+  byId('runtime-epoch').textContent = settings.kb_epoch;
+  byId('runtime-rag').textContent = settings.rag_mode;
+  byId('runtime-model').textContent = settings.chat_model;
+  const memory = byId('runtime-memory');
+  memory.textContent = settings.use_memory ? '启用' : '关闭';
+  memory.dataset.state = settings.use_memory ? 'on' : 'off';
+  const { kb_epoch, rag_mode, chat_model, use_memory } = settings;
+  byId('runtime-json').textContent = JSON.stringify({
+    kb_epoch, rag_mode, chat_model, use_memory, capabilities: currentIdentity?.capabilities,
+  }, null, 2);
+}
+
+async function loadConfig() {
+  const revision = viewRevision;
+  const [settings, models] = await Promise.all([api('/api/config'), api('/api/models')]);
+  if (revision !== viewRevision) return;
+  const fields = byId('config').elements;
+  fields.chat_model.replaceChildren(...models.map(model => new Option(model, model)));
+  for (const [key, value] of Object.entries(settings)) {
+    const field = fields.namedItem(key);
+    if (!field) continue;
+    if (field.type === 'checkbox') field.checked = value;
+    else field.value = value;
+  }
+  showRuntime(settings);
+}
+
+function channelLabels(channels) {
+  return channels.map(channel => channelNames.get(channel)).filter(Boolean).join('、') || '无';
+}
+
+async function loadGrants() {
+  const revision = viewRevision;
+  const grants = await api('/api/channel-grants');
+  if (revision !== viewRevision) return;
+  render('grants', grants, (row, grant) => {
+    record(row, grant.user_id, `所选渠道：${channelLabels(grant.channels)}${grant.note ? '\n' + grant.note : ''}`, grant.enabled ? '已开启' : '已关闭');
+    const fields = byId('grant-form').elements;
+    recordActions(row, ['编辑', () => {
+      fields.user_id.value = grant.user_id;
+      fields.enabled.checked = grant.enabled;
+      fields.note.value = grant.note;
+      for (const channel of channelNames.keys()) fields[channel].checked = grant.channels.includes(channel);
+      fields.user_id.focus();
+    }], ['撤销', async () => {
+      if (!confirm('撤销此成员的渠道对话授权？')) return;
+      await api('/api/channel-grants' + query(grant.user_id), 'DELETE');
+      if (fields.user_id.value === grant.user_id) byId('grant-form').reset();
+      await loadGrants();
+      report('渠道授权已撤销');
+    }, 'danger']);
+  });
+}
+
+async function loadAccess() {
+  const revision = viewRevision;
+  const access = await api('/api/my/access');
+  if (revision !== viewRevision) return;
+  const names = access.enabled ? channelLabels(access.channels) : '无';
+  byId('access-status').textContent = names === '无' ? '尚未开放' : '管理员已开放';
+  byId('access-channels').textContent = names;
+  byId('access-note').textContent = access.note;
+  byId('access-note-row').hidden = !access.note;
+}
+
+async function loadProfiles() {
+  const revision = viewRevision;
+  const profiles = await api('/api/profiles');
+  if (revision !== viewRevision) return;
+  render('profiles', profiles, (row, profile) => {
+    record(row, `${profile.display_name} · ${profile.user_id}`, profile.style_note);
+    recordActions(row, ['编辑', () => {
+      const fields = byId('profile').elements;
+      for (const key of ['user_id', 'display_name', 'style_note']) fields[key].value = profile[key];
+      fields.display_name.focus();
+    }], ['删除', async () => {
+      if (!confirm('删除此用户档案？')) return;
+      await api('/api/profiles' + query(profile.user_id), 'DELETE');
+      await loadProfiles();
+    }, 'danger']);
+  });
+}
+
+async function lookup(userId = currentScope().user_id) {
+  const revision = viewRevision;
+  const request = ++vaultRequest;
+  const filter = query(userId);
+  const [memory, archive] = await Promise.all([api('/api/memory' + filter), api('/api/archive' + filter)]);
+  if (revision !== viewRevision || request !== vaultRequest || byId('lookup').elements.user_id.value !== userId) return;
+  render('memory', memory, (row, item) => {
+    record(row, item.zone, item.content);
+    recordActions(row, ['删除', async () => {
+      if (!confirm('删除这条记忆？')) return;
+      await api(`/api/memory/${encodeURIComponent(item.memory_id)}${filter}`, 'DELETE');
+      await Promise.all([lookup(userId), loadConfig()]);
+    }, 'danger']);
+  });
+  render('archive', archive, (row, item) => {
+    record(row, item.path, '', item.synchronized ? '已同步' : '待同步');
+    const path = item.path.replace(/\.md$/, '').split('/').map(encodeURIComponent).join('/');
+    recordActions(row, ['删除', async () => {
+      if (!confirm('删除这份归档？')) return;
+      await api(`/api/archive/${path}${filter}`, 'DELETE');
+      await Promise.all([lookup(userId), loadConfig()]);
+    }, 'danger']);
+  });
+  byId('vault-results').hidden = false;
+}
+
+async function loadDrafts() {
+  const revision = viewRevision;
+  const drafts = await api('/api/drafts');
+  if (revision !== viewRevision) return;
+  render('drafts', drafts, (row, draft) => {
+    record(row, `${draft.platform} · ${draft.thread_id}`, draft.content, states.get(draft.status) || draft.status);
+    if (draft.status === 'pending') {
+      recordActions(row, ...[['approve', '通过'], ['reject', '驳回']].map(([path, label]) => [label, async () => {
+        await api(`/api/drafts/${encodeURIComponent(draft.id)}/${path}`, 'POST');
+        await loadDrafts();
+        report(`草稿已${label}`);
+      }]));
+    }
+  });
+}
+
+function navigationUrl(value, sameOrigin = false) {
+  if (typeof value !== 'string' || !value) return null;
+  try {
+    const url = new URL(value, window.location.origin);
+    const allowedOrigin = !sameOrigin || url.origin === window.location.origin;
+    return allowedOrigin && ['https:', 'http:'].includes(url.protocol) && !url.username && !url.password ? url.href : null;
+  } catch { return null; }
+}
+
+async function enterWorkbench() {
+  if (currentIdentity?.role !== 'admin' || !currentIdentity.capabilities.dsh_launch || !currentIdentity.dsh_available) return;
+  if (!credential) {
+    const destination = navigationUrl('/api/dsh/enter', true);
+    if (!destination) throw new Error('DSH 工作台地址无效');
+    window.location.assign(destination);
+    return;
+  }
+  const revision = viewRevision;
+  const {launch_url} = await api('/api/dsh/launch', 'POST');
+  if (revision !== viewRevision) return;
+  // This URL comes from the server's configured DSH public base, which may have a separate origin.
+  const destination = navigationUrl(launch_url);
+  if (!destination) throw new Error('DSH 工作台地址无效');
+  window.location.assign(destination);
+}
+
+function clearView() {
+  viewRevision++;
+  currentIdentity = undefined;
+  for (const id of ['console', 'identity', 'dsh-enter', 'logout', 'vault-results', 'nav-links', 'sidecar']) byId(id).hidden = true;
+  byId('sidecar').classList.remove('is-active');
+  byId('runtime-board').dispatchEvent(new Event('reset-tabs'));
+  activeSections = [];
+  for (const bubble of document.querySelectorAll('.bubble')) bubble.hidden = true;
+  for (const button of document.querySelectorAll('.stage-art')) {
+    button.setAttribute('aria-expanded', 'false');
+    button.classList.remove('is-cheerful');
+  }
+  byId('runtime-access').textContent = '—';
+  byId('runtime-json').textContent = '等待配置…';
+  updateScroll();
+  for (const id of ['config', 'profile', 'lookup', 'grant-form']) byId(id).reset();
+  for (const id of ['profiles', 'grants', 'memory', 'archive', 'drafts']) byId(id).replaceChildren();
+  for (const id of ['login-user', 'login-role', 'access-note', 'runtime-capabilities']) byId(id).textContent = '';
+  for (const id of ['access-status', 'access-channels', 'runtime-epoch', 'runtime-rag', 'runtime-model', 'runtime-memory']) byId(id).textContent = '—';
+  byId('access-note-row').hidden = true;
+}
+
+async function connect() {
+  clearView();
+  const revision = viewRevision;
+  let me;
+  try { me = await api('/api/me'); }
+  catch (error) {
+    if (revision !== viewRevision) return;
+    const hadCredential = Boolean(credential);
+    credential = '';
+    byId('login-panel').hidden = false;
+    connection(false, '未连接');
+    if (hadCredential || error.status !== 403) throw error;
+    return;
+  }
+  if (revision !== viewRevision) return;
+  currentIdentity = me;
+  const capabilities = me.capabilities;
+  const admin = me.role === 'admin';
+  const dshReady = admin && capabilities.dsh_launch && me.dsh_available;
+  const [title, accent] = roleViews.get(me.role);
+  const user = me.user_id || (me.auth_mode === 'dev' ? '本地开发' : '管理员');
+  byId('view-lede').textContent = stageDescriptions.get(me.role);
+  if (dshReady && me.auth_mode === 'gateway' && !credential) {
+    const next = new URLSearchParams(window.location.search).getAll('next');
+    if (next.length === 1 && next[0] === 'dsh') {
+      connection(true, '已连接');
+      report('正在打开 DSH 工作台…');
+      await enterWorkbench();
+      return;
+    }
+  }
+  byId('view-kicker').textContent = `Open Agent Kit · ${me.role} · ${user}`;
+  const emphasis = document.createElement('em');
+  emphasis.textContent = accent;
+  byId('view-title').replaceChildren(title, document.createElement('br'), emphasis);
+  byId('login-user').textContent = user;
+  byId('login-role').textContent = me.role;
+  byId('login-panel').hidden = true;
+  byId('identity').hidden = false;
+  byId('logout').hidden = false;
+  byId('dsh-enter').hidden = !dshReady;
+  byId('hero-dsh').hidden = !dshReady;
+  byId('hero-refresh').hidden = !(admin && capabilities.config);
+  const permissionLabels = [
+    [capabilities.config, '配置'], [capabilities.profiles_all, '档案'], [capabilities.memory_all, '记忆'],
+    [capabilities.channel_grants, '渠道'], [capabilities.drafts, '审批'], [capabilities.dsh_launch && me.dsh_available, 'DSH'],
+  ].filter(([allowed]) => allowed).map(([, label]) => label);
+  byId('runtime-capabilities').textContent = permissionLabels.join(' · ') || '—';
+  byId('runtime-access').textContent = `账号  ${user}\n角色  ${me.role}\n允许  ${permissionLabels.join('、') || '无'}\nDSH   ${dshReady ? '可用' : '不可用'}`;
+  const pages = [
+    ['runtime', admin && capabilities.config],
+    ['config', admin && capabilities.config, loadConfig],
+    ['grants', admin && capabilities.channel_grants, loadGrants],
+    ['profiles', admin && capabilities.profiles_all, loadProfiles],
+    ['vault', admin && capabilities.memory_all],
+    ['drafts', (admin || me.role === 'reviewer') && capabilities.drafts, loadDrafts],
+    ['access', me.role === 'member' && capabilities.self_access, loadAccess],
+  ];
+  const loads = [];
+  for (const [name, visible, load] of pages) {
+    byId(`${name}-board`).hidden = !visible;
+    if (visible && load) loads.push(load());
+  }
+  byId('console').classList.toggle('compact', !admin);
+  const firstBoard = pages.find(([name, visible]) => name !== 'runtime' && visible)?.[0];
+  const next = byId('hero-next');
+  next.hidden = !firstBoard;
+  if (firstBoard) {
+    next.href = `#${firstBoard}-board`;
+    next.textContent = `前往${firstBoard === 'config' ? '配置看板' : sectionNames.get(firstBoard)} ↓`;
+  }
+  byId('interlude').hidden = !(capabilities.config && admin);
+  if (firstBoard) byId('interlude').querySelector('a').href = next.hash;
+  byId('console').hidden = false;
+  sectionNavigation(pages);
+  connection(true, '在线');
+  if (credential) report('登录成功');
+  if (credential) byId('hero').focus({ preventScroll: true });
+  await Promise.all(loads);
+  if (revision === viewRevision) updateScroll();
+}
+
+byId('login').onsubmit = run(async () => {
+  credential = byId('secret').value;
+  byId('secret').value = '';
+  await connect();
+});
+byId('logout').onclick = run(() => {
+  const logout = currentIdentity?.auth_mode === 'gateway' ? navigationUrl(currentIdentity.logout_url) : null;
+  credential = '';
+  clearView();
+  connection(false, '未连接');
+  if (logout) window.location.assign(logout);
+  else {
+    byId('login-panel').hidden = false;
+    report('已清除页面会话');
+    byId('secret').focus();
+  }
+});
+byId('dsh-enter').onclick = run(enterWorkbench);
+byId('hero-dsh').onclick = run(enterWorkbench);
+byId('config').onsubmit = run(async () => {
+  const updates = {};
+  for (const field of byId('config').elements) {
+    if (field.name) updates[field.name] = field.type === 'checkbox' ? field.checked : field.value;
+  }
+  const revision = viewRevision;
+  const settings = await api('/api/config', 'PUT', updates);
+  if (revision !== viewRevision) return;
+  showRuntime(settings);
+  report('配置已保存');
+});
+byId('grant-form').onsubmit = run(async () => {
+  const fields = byId('grant-form').elements;
+  const channels = [...channelNames.keys()].filter(channel => fields[channel].checked);
+  await api('/api/channel-grants', 'PUT', {user_id: fields.user_id.value, enabled: fields.enabled.checked, channels, note: fields.note.value});
+  await loadGrants();
+  report('渠道授权已保存');
+});
+byId('profile').onsubmit = run(async () => {
+  await api('/api/profiles', 'PUT', Object.fromEntries(new FormData(byId('profile'))));
+  await loadProfiles();
+  report('档案已保存');
+});
+const refreshCache = run(async () => {
+  await api('/api/cache/refresh', 'POST');
+  await loadConfig();
+  report('缓存版本已更新');
+});
+byId('refresh').onclick = refreshCache;
+byId('hero-refresh').onclick = refreshCache;
+byId('grants-reload').onclick = run(loadGrants);
+byId('profiles-reload').onclick = run(loadProfiles);
+byId('drafts-reload').onclick = run(loadDrafts);
+byId('lookup').onsubmit = run(lookup);
+byId('lookup').elements.user_id.oninput = () => {
+  vaultRequest++;
+  byId('vault-results').hidden = true;
+};
+byId('prune').onclick = run(async () => {
+  const scope = currentScope();
+  if (!confirm('淘汰指定范围内的低频记忆？')) return;
+  const result = await api('/api/retention/prune', 'POST', scope);
+  await Promise.all([lookup(scope.user_id), loadConfig()]);
+  report(`已淘汰 ${result.deleted.length} 条，归档 ${result.promoted.length} 条`);
+});
+byId('rebuild').onclick = run(async () => {
+  const scope = currentScope();
+  const result = await api('/api/archive/rebuild', 'POST', scope);
+  await Promise.all([lookup(scope.user_id), loadConfig()]);
+  report(`已重建 ${result.rebuilt} 份归档`);
+});
+stageScenes();
+stageBubbles();
+terminalTabs();
+watchSections();
+window.addEventListener('scroll', updateScroll, { passive: true });
+window.addEventListener('resize', updateScroll);
+if ('ResizeObserver' in window) new ResizeObserver(updateScroll).observe(document.body);
+run(connect)();
+</script>
+</body>
+</html>

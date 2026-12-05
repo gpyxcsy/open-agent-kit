@@ -1,0 +1,251 @@
+"""Incrementally index MinerU/Docling Markdown exports."""
+import argparse
+from contextlib import closing, nullcontext
+from functools import lru_cache
+import hashlib
+import json
+from pathlib import Path
+import re
+import sqlite3
+from uuid import uuid4
+
+from mcp_hub.milvus_backend import BGE_MODEL
+
+MAX_TOKENS = 400
+CHUNKING_REVISION = 2
+HEADER = re.compile(r'^ {0,3}(#{1,6})\s+(.*\S)\s*$')
+FENCE = re.compile(r'^ {0,3}(`{3,}|~{3,})')
+TABLE_DIVIDER = re.compile(r'^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$')
+
+
+@lru_cache(maxsize=1)
+def bge_token_counter():
+    try:
+        from transformers import AutoTokenizer
+        tokenizer = AutoTokenizer.from_pretrained(BGE_MODEL, local_files_only=True, trust_remote_code=False)
+    except (ImportError, OSError, ValueError, RuntimeError):
+        # Three extra positions cover framing. UTF-8 byte count bounds BGE subwords conservatively.
+        return lambda text: len(text.encode('utf-8')) + 3
+    return lambda text: len(tokenizer.encode(text, add_special_tokens=True, truncation=False, verbose=False))
+
+
+def _markdown_blocks(markdown):
+    lines = markdown.splitlines()
+    stack = []
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        i += 1
+        if not line.strip():
+            continue
+        if (header := HEADER.fullmatch(line)):
+            level = len(header[1])
+            stack = [(depth, title) for depth, title in stack if depth < level]
+            stack.append((level, f'{header[1]} {header[2]}'))
+            continue
+        prefix = '\n'.join(title for _, title in stack)
+        block = [line]
+        kind, closer = 'prose', ''
+        if (fence := FENCE.match(line)):
+            kind = 'code'
+            end = re.compile(r'^ {0,3}' + re.escape(fence[1][0]) + '{' + str(len(fence[1])) + r',}\s*$')
+            while i < len(lines):
+                block.append(lines[i])
+                i += 1
+                if end.fullmatch(block[-1]):
+                    closer = block.pop()
+                    break
+            closer = closer or fence[1]
+        elif '|' in line and i < len(lines) and TABLE_DIVIDER.fullmatch(lines[i]):
+            kind = 'table'
+            block.append(lines[i])
+            i += 1
+            while i < len(lines) and '|' in lines[i] and not (HEADER.fullmatch(lines[i]) or FENCE.match(lines[i])):
+                block.append(lines[i])
+                i += 1
+        else:
+            while i < len(lines) and lines[i].strip() and not HEADER.fullmatch(lines[i]) and not FENCE.match(lines[i]):
+                if '|' in lines[i] and i + 1 < len(lines) and TABLE_DIVIDER.fullmatch(lines[i + 1]):
+                    break
+                block.append(lines[i])
+                i += 1
+        yield prefix, kind, block, closer
+    if stack and HEADER.fullmatch(next((item for item in reversed(lines) if item.strip()), '')):
+        yield '\n'.join(title for _, title in stack), 'prose', [], ''
+
+
+def _split_text(text, render, fits, *, allow_character_split):
+    while not fits(render(text)):
+        low, high, fit = 1, len(text) - 1, 0
+        while low <= high:
+            mid = (low + high) // 2
+            if fits(render(text[:mid])):
+                fit = mid
+                low = mid + 1
+            else:
+                high = mid - 1
+        if fit == 0:
+            raise ValueError('Markdown framing leaves no token budget for content')
+        edge = max(text.rfind(separator, 0, fit) for separator in (' ', '\n', '\t'))
+        if edge >= (fit // 2 if allow_character_split else 0) and fits(render(text[:edge + 1])):
+            fit = edge + 1
+        elif not allow_character_split and text[fit] not in ' \n\t':
+            raise ValueError('Markdown line exceeds the token gate at an indivisible word')
+        yield text[:fit]
+        text = text[fit:]
+    yield text
+
+
+def _structured_chunks(lines, render, render_line, fits, *, split_long_lines):
+    pending = []
+    for line in lines:
+        if pending and not fits(render([*pending, line])):
+            yield render(pending)
+            pending.clear()
+        if fits(render([line])):
+            pending.append(line)
+        else:
+            for part in _split_text(line, render_line, fits, allow_character_split=split_long_lines):
+                yield render_line(part)
+    if pending:
+        yield render(pending)
+
+
+def chunk_markdown(markdown, token_counter=None, *, max_tokens=MAX_TOKENS, split_long_lines=False):
+    count = token_counter or bge_token_counter()
+    if type(max_tokens) is not int or not 1 <= max_tokens <= MAX_TOKENS:
+        raise ValueError('max_tokens must be between 1 and 400')
+
+    def fits(text):
+        return count(text) <= max_tokens
+
+    chunks = []
+    for prefix, kind, lines, closer in _markdown_blocks(markdown):
+        def decorate(body):
+            return '\n\n'.join(part for part in (prefix, body) if part)
+
+        body = '\n'.join([*lines, closer] if closer else lines)
+        if fits(decorate(body)):
+            chunks.append(decorate(body))
+        elif kind == 'code' and len(lines) > 1:
+            def render_code(rows):
+                return decorate('\n'.join([lines[0], *rows, closer]))
+
+            chunks.extend(_structured_chunks(lines[1:], render_code, lambda row: render_code([row]), fits,
+                                             split_long_lines=split_long_lines))
+        elif kind == 'table' and len(lines) > 2:
+            def render_table(rows):
+                return decorate('\n'.join([*lines[:2], *rows]))
+
+            chunks.extend(_structured_chunks(lines[2:], render_table,
+                                             lambda row: render_table([f'| {row.strip().strip("|")} |']), fits,
+                                             split_long_lines=split_long_lines))
+        elif kind == 'prose' and body:
+            chunks.extend(decorate(part) for part in _split_text(body, decorate, fits, allow_character_split=True))
+        else:
+            raise ValueError('Markdown heading, code fence or table header exceeds the token gate')
+    return chunks
+
+
+class IngestPipeline:
+    def __init__(self, backend, increment_epoch, manifest, *, token_counter=None):
+        self.backend, self.increment_epoch = backend, increment_epoch
+        self.manifest = Path(manifest).resolve()
+        self.token_counter = token_counter
+
+    def _read(self):
+        if not self.manifest.exists():
+            return {'version': 1, 'files': {}}
+        manifest = json.loads(self.manifest.read_text(encoding='utf-8'))
+        if manifest['version'] != 1 or not isinstance(manifest['files'], dict):
+            raise ValueError('unsupported manifest')
+        return manifest
+
+    def _write(self, manifest):
+        temporary = self.manifest.with_name(f'.{self.manifest.name}.{uuid4().hex}.tmp')
+        try:
+            temporary.write_text(json.dumps(manifest, indent=2, ensure_ascii=False, sort_keys=True) + '\n', encoding='utf-8')
+            temporary.replace(self.manifest)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+    def _apply(self, source, dry_run, split_long_lines):
+        manifest = self._read()
+        previous = manifest['files']
+        same_chunking = manifest.get('chunking_revision') == CHUNKING_REVISION
+        current, upsert, delete = {}, [], []
+        stats = dict(added=0, modified=0, deleted=0, unchanged=0, chunks=0, kb_epoch=None)
+        for path in sorted(source.rglob('*.md')):
+            if not path.is_file() or path.is_symlink() or not path.resolve().is_relative_to(source):
+                continue
+            relative = path.relative_to(source).as_posix()
+            data = path.read_bytes()
+            digest = hashlib.sha256(data).hexdigest()
+            old = previous.get(relative)
+            if same_chunking and old and old['sha256'] == digest:
+                current[relative] = old
+                stats['unchanged'] += 1
+                continue
+            try:
+                texts = chunk_markdown(data.decode('utf-8-sig'), self.token_counter, split_long_lines=split_long_lines)
+            except (UnicodeError, ValueError) as error:
+                raise ValueError(f'{relative}: {error}') from error
+            rows = [{'id': hashlib.sha256(f'{CHUNKING_REVISION}\0{relative}\0{digest}\0{i}'.encode()).hexdigest(),
+                     'source': relative, 'text': text}
+                    for i, text in enumerate(texts)]
+            current[relative] = {'sha256': digest, 'chunk_ids': [row['id'] for row in rows]}
+            upsert.extend(rows)
+            if old:
+                delete.extend(old['chunk_ids'])
+            stats['modified' if old else 'added'] += 1
+        for relative in previous.keys() - current.keys():
+            delete.extend(previous[relative]['chunk_ids'])
+            stats['deleted'] += 1
+        stats['chunks'] = len(upsert)
+        if not dry_run and any(stats[key] for key in ('added', 'modified', 'deleted')):
+            if upsert:
+                self.backend.upsert_docs(upsert)
+            if delete:
+                self.backend.delete_docs(delete)
+            # Commit the cache version first so every on-disk manifest implies invalidation.
+            stats['kb_epoch'] = self.increment_epoch()
+            self._write({'version': 1, 'chunking_revision': CHUNKING_REVISION, 'files': current})
+        return stats
+
+    def run(self, source_dir, *, dry_run=False, split_long_lines=False):
+        source = Path(source_dir).resolve(strict=True)
+        if not source.is_dir():
+            raise ValueError('Source must be an existing Markdown directory')
+        if not dry_run:
+            self.manifest.parent.mkdir(parents=True, exist_ok=True)
+        lock_path = self.manifest.with_name(self.manifest.name + '.lock.sqlite')
+        context = nullcontext(None) if dry_run else closing(sqlite3.connect(lock_path, timeout=60))
+        with context as lock:
+            if lock is not None:
+                lock.execute('BEGIN IMMEDIATE')
+            return self._apply(source, dry_run, split_long_lines)
+
+
+def main():
+    from mcp_hub.mcp_server import build_service, data_dir
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--source-dir', type=Path, required=True)
+    parser.add_argument('--manifest', type=Path)
+    parser.add_argument('--dry-run', action='store_true')
+    parser.add_argument('--split-long-lines', action=argparse.BooleanOptionalAction, default=True,
+                        help='Allow splitting oversized code lines and table rows inside words (default: enabled).')
+    args = parser.parse_args()
+    service = None if args.dry_run else build_service()
+    pipeline = IngestPipeline(service.document_backend if service else None,
+                              service.config_store.increment_epoch if service else None,
+                              args.manifest or data_dir() / 'docs_manifest.json')
+    try:
+        stats = pipeline.run(args.source_dir, dry_run=args.dry_run, split_long_lines=args.split_long_lines)
+        print(json.dumps(stats, ensure_ascii=False))
+    finally:
+        if service:
+            service.memory.close()
+
+
+if __name__ == '__main__':
+    main()

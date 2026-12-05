@@ -1,0 +1,19 @@
+[Unit]
+Description=Open Agent Kit %i gateway
+After=oak-mcp.service oak-mcp-public.service
+Wants=oak-mcp.service oak-mcp-public.service
+
+[Service]
+User=open-agent-kit
+Group=open-agent-kit
+WorkingDirectory=/opt/open-agent-kit
+EnvironmentFile=/etc/open-agent-kit/open-agent-kit.env
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/open-agent-kit/.venv/bin/python -m gateways.worker %i
+Restart=on-failure
+RestartSec=15
+MemoryMax=750M
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

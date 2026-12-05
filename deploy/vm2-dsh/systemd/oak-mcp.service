@@ -1,0 +1,19 @@
+[Unit]
+Description=Open Agent Kit private MCP
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=open-agent-kit
+Group=open-agent-kit
+WorkingDirectory=/opt/open-agent-kit
+EnvironmentFile=/etc/open-agent-kit/open-agent-kit.env
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/open-agent-kit/.venv/bin/uvicorn mcp_hub.mcp_server:create_app --factory --host 127.0.0.1 --port 8071 --no-access-log
+Restart=on-failure
+MemoryMax=500M
+UMask=0077
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

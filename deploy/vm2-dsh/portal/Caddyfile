@@ -1,0 +1,84 @@
+# Replace the example name before use. On private networks without public DNS,
+# use `tls internal` with the CA trusted by clients, or `tls <cert> <key>`.
+# Configure Caddy's service environment with the same ADMIN_GATEWAY_TOKEN as Admin.
+https://portal.example.invalid {
+	tls internal
+
+	# route preserves this order. Never accept identity or authz metadata from a client.
+	route {
+		request_header -Authorization
+		request_header -X-Admin-Role
+		request_header -X-User-Id
+		request_header -X-User-Roles
+		request_header -Remote-User
+		request_header -Remote-Groups
+		request_header -X-Forwarded-Method
+		request_header -X-Forwarded-URI
+		request_header -X-Original-URL
+		request_header -X-Original-Method
+		request_header -X-Forwarded-Proto
+		request_header -X-Forwarded-Host
+		request_header -X-Forwarded-For
+
+		# Leave access logging disabled for the launch-token URL and its query.
+		header Referrer-Policy no-referrer
+
+		redir /auth /auth/ 302
+		# Caddy reaches this endpoint directly via loopback, never via the public site.
+		@authz path /auth/api/authz /auth/api/authz/*
+		respond @authz 404
+		handle /auth/* {
+			# Authelia is configured to serve this prefix itself.
+			reverse_proxy 127.0.0.1:9091
+		}
+
+		redir /dsh /dsh/ 302
+		@dsh path /dsh/*
+		handle @dsh {
+			route {
+				# Authorize the browser-facing URL before stripping /dsh.
+				forward_auth 127.0.0.1:9091 {
+					uri /auth/api/authz/forward-auth
+					copy_headers Remote-User Remote-Groups
+				}
+				@not_admin not header_regexp Remote-Groups `(^|[,\s])admins([,\s]|$)`
+				respond @not_admin 403
+				handle_path /dsh/* {
+					# Match the stripped entry paths. Token redemptions and API calls
+					# must keep their original status even when DSH returns 401.
+					@dsh_entry {
+						method GET HEAD
+						path / /index.html
+						not query token=*
+					}
+					reverse_proxy 127.0.0.1:3080 {
+						# Caddy handles WebSocket Upgrade and Connection automatically.
+						header_up Host {http.request.hostport}
+						# Loopback HTTP lacks Secure, so set it on the external TLS leg.
+						header_down Set-Cookie `(?i)(;\s*Path=)/(;|$)` `$1/dsh/; Secure$2`
+						@dsh_unauthenticated status 401
+						handle_response @dsh_unauthenticated {
+							route {
+								header @dsh_entry Cache-Control no-store
+								redir @dsh_entry /api/dsh/enter 302
+								copy_response
+							}
+						}
+					}
+				}
+			}
+		}
+
+		handle {
+			route {
+				forward_auth 127.0.0.1:9091 {
+					uri /auth/api/authz/forward-auth
+					copy_headers Remote-User Remote-Groups
+				}
+				reverse_proxy 127.0.0.1:8080 {
+					header_up Authorization "Bearer {$ADMIN_GATEWAY_TOKEN}"
+				}
+			}
+		}
+	}
+}

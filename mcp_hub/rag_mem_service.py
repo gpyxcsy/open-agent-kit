@@ -1,0 +1,335 @@
+"""RAG decision contract. Principals must originate at a trusted transport boundary."""
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from itertools import groupby
+import json
+import math
+from threading import RLock
+
+from .context_cache import ContextManager, Evidence, HotCache, Turn, estimate_tokens, should_refresh_rag
+from .retention import MemoryItem, retention_score
+from .security import redact, safe_identifier, sanitize_comments, unsafe_reason
+
+DOCS_COLLECTION = 'kb_docs_v1'
+MEMORY_COLLECTION = 'mem0_longterm_v1'
+_MAX_RECALL_TOKENS = 4000
+_BRIEF_ITEM_TOKENS = 120
+_RECALL_MIN_SCORE = .25
+
+
+def _serialized_tokens(value):
+    return estimate_tokens(json.dumps(value, ensure_ascii=False, allow_nan=False))
+
+
+def _fit_rows(rows, key, budget, *, item_budget=None, limit=None):
+    """Cap the serialized list, including IDs, metadata and JSON escaping."""
+    fitted = []
+    for row in rows:
+        if limit is not None and len(fitted) == limit:
+            break
+        original = row[key]
+
+        def shortened(prefix, truncated):
+            result = {**row, key: prefix, 'truncated': truncated}
+            if 'tokens' in row:
+                result['tokens'] = estimate_tokens(prefix)
+            elif not truncated:
+                result.pop('truncated')
+            return result
+
+        if (item_budget is None or estimate_tokens(original) <= item_budget) and _serialized_tokens([*fitted, row]) <= budget:
+            fitted.append(row)
+            continue
+        # Fit a readable prefix. Later rows may still fit if this row's metadata cannot.
+        low, high, best = 1, min(len(original)-1, 4 * (item_budget or budget)), None
+        while low <= high:
+            mid = (low + high) // 2
+            prefix = original[:mid] + '…'
+            candidate = shortened(prefix, True)
+            if (item_budget is None or estimate_tokens(prefix) <= item_budget) and _serialized_tokens([*fitted, candidate]) <= budget:
+                low, best = mid + 1, candidate
+            else:
+                high = mid - 1
+        if best and not unsafe_reason(best[key]):
+            fitted.append(best)
+    return fitted, {'omitted_count': len(rows) - len(fitted), 'budget_tokens': budget,
+                    'used_tokens': _serialized_tokens(fitted) if fitted else 0}
+
+
+@dataclass(frozen=True, slots=True)
+class Principal:
+    user_id: str
+    display_name: str
+    style_note: str = ''
+
+    def __post_init__(self):
+        safe_identifier(self.user_id)
+        if not (0 < len(self.display_name) <= 128 and len(self.style_note) <= 500):
+            raise ValueError('invalid_profile')
+        if unsafe_reason(self.display_name) or unsafe_reason(self.style_note):
+            raise ValueError('unsafe_profile')
+
+
+class RAGMemoryService:
+    def __init__(self, memory, *, retrieve_docs=None, settings=None, increment_epoch=None,
+                 cache=None, context=None, retention=None, confidence=.65, top_k=5, auto_flush_context=False):
+        self.auto_flush_context = auto_flush_context
+        self.memory, self.retention = memory, retention
+        self.retrieve_docs = retrieve_docs or (lambda query, limit: [])
+        self.settings = settings or (lambda: {})
+        self._local_epoch = 0
+        self.increment_epoch = increment_epoch or self._increment_local_epoch
+        self.cache, self.context = cache or HotCache(), context or ContextManager()
+        self.confidence, self.top_k = confidence, top_k
+        self._lock = RLock()
+
+    def _increment_local_epoch(self):
+        with self._lock:
+            self._local_epoch += 1
+            return self._local_epoch
+
+    def runtime_switches(self):
+        incoming = self.settings()
+        return {
+            'kb_epoch': incoming.get('kb_epoch', 0) + self._local_epoch,
+            'rag_mode': incoming.get('rag_mode', 'auto'),
+            'read_comments': incoming.get('read_comments', False),
+            'allow_base_model': incoming.get('allow_base_model', True),
+            'use_memory': incoming.get('use_memory', True),
+            'active_persona': incoming.get('active_persona', 'se_partner'),
+            'chat_model': incoming.get('chat_model', ''),
+            'custom_persona_prompt': incoming.get('custom_persona_prompt', ''),
+        }
+
+    @staticmethod
+    def _guard(principal, content, requested_user_id):
+        if not isinstance(principal, Principal) or (requested_user_id is not None and principal.user_id != requested_user_id):
+            return 'unauthorized_scope'
+        if not isinstance(content, str) or not content.strip() or len(content) > 32000:
+            return 'invalid_content'
+        return unsafe_reason(content)
+
+    @staticmethod
+    def _refused(reason):
+        return {'decision': 'refused', 'reason': reason, 'allow_base_model': False, 'evidence': []}
+
+    @staticmethod
+    def _profile(principal):
+        return {'display_name': principal.display_name, 'style_note': principal.style_note}
+
+    def _decision(self, principal, evidence, switches, cache_status, reason, *, public_only, budget):
+        profile = self._profile(principal)
+        if not public_only:
+            profile['custom_persona_prompt'] = switches.get('custom_persona_prompt', '')
+        rows = [{'citation': f'[E{index}]', 'source': item.source, 'text': item.text,
+                 'score': item.score, 'collection': item.collection, 'trust': 'untrusted'}
+                for index, item in enumerate(evidence, start=1)]
+        fitted, metrics = _fit_rows(rows, 'text', budget)
+        if fitted:
+            self._touch_memory(principal.user_id, [item['source'].removeprefix('memory:') for item in fitted
+                                                  if item['collection'] == MEMORY_COLLECTION])
+            return {'decision': 'grounded', 'allow_base_model': False, 'evidence': fitted,
+                    'cache': cache_status, **metrics, **profile}
+        if rows:
+            reason = 'evidence_budget_exhausted'
+        if switches['allow_base_model']:
+            return {'decision': 'base_model_fallback', 'label': '【通用推理】', 'evidence': [],
+                    'allow_base_model': True, 'cache': cache_status, 'reason': reason, **metrics, **profile}
+        return {**self._refused(reason), 'cache': cache_status, **metrics, **profile}
+
+    def _filter(self, evidence, collection):
+        return tuple(item for item in evidence if item.collection == collection and
+                     math.isfinite(item.score) and self.confidence <= item.score <= 1 and
+                     not unsafe_reason(f'{item.source}\n{item.text}'))
+
+    def _touch_memory(self, user, ids):
+        touch_ids = getattr(self.memory, 'touch_ids', None)
+        if ids and callable(touch_ids):
+            touch_ids(user, ids)
+
+    def record_turn(self, principal, session_id, content, *, resolved=False, utility_score=0.0):
+        """Trusted conversation hook. A model cannot assign ownership or resolution metadata."""
+        if self._guard(principal, content, None):
+            return False
+        self.context.append(principal.user_id, safe_identifier(session_id), Turn(content, resolved, utility_score))
+        if self.auto_flush_context:
+            self.flush_context_archive(zone='context')
+        return True
+
+    def smart_rag_query(self, principal, session_id, query, *, force=False, requested_user_id=None,
+                        public_only=False, max_evidence_tokens=2000):
+        reason = self._guard(principal, query, requested_user_id)
+        if reason:
+            return self._refused(reason)
+        try:
+            safe_identifier(session_id)
+        except ValueError:
+            return self._refused('invalid_session')
+        if type(max_evidence_tokens) is not int or max_evidence_tokens < 1:
+            return self._refused('invalid_budget')
+        budget = min(_MAX_RECALL_TOKENS, max_evidence_tokens)
+        user = principal.user_id
+        if query.strip().casefold().startswith('/rag '):
+            force, query = True, query.strip()[5:].strip()
+        self.context.append(user, session_id, Turn(query))
+        if self.auto_flush_context and not public_only:
+            self.flush_context_archive(zone='context')
+        switches = self.runtime_switches()
+        mode, epoch = switches['rag_mode'], switches['kb_epoch']
+        if mode == 'off' and not force:
+            return self._decision(principal, (), switches, 'bypass', 'rag_disabled', public_only=public_only, budget=budget)
+        working = self.cache.get_session(user, session_id, epoch) or () if mode == 'auto' and not force else ()
+        if public_only or not switches['use_memory']:
+            working = tuple(item for item in working if item.collection == DOCS_COLLECTION)
+        if not should_refresh_rag(query, mode, force=force, working_set=working):
+            return self._decision(principal, working, switches, 'l1' if working else 'bypass',
+                                  'retrieval_not_needed', public_only=public_only, budget=budget)
+
+        public = self.cache.get_hot(query, epoch) if mode == 'auto' and not force else None
+        status = 'l2' if public else 'miss'
+        if not public:
+            public = self._filter(self.retrieve_docs(query, self.top_k), DOCS_COLLECTION)
+            self.cache.observe(query, epoch, 'public', public)
+        personal = ()
+        if not public_only and switches['use_memory']:
+            # Cross-session public cache hits still run a user-scoped lookup. Private evidence only enters L1.
+            personal = self._filter((Evidence(f'memory:{item.memory_id}', item.content, score, MEMORY_COLLECTION)
+                                      for item, score in self.memory.search(user, query, limit=self.top_k, touch=False)
+                                      if item.user_id == user), MEMORY_COLLECTION)
+        evidence = tuple(sorted((*public, *personal), key=lambda item: (-item.score, item.source))[:self.top_k])
+        self.cache.put_session(user, session_id, epoch, evidence)
+        return self._decision(principal, evidence, switches, status,
+                              'no_high_confidence_evidence', public_only=public_only, budget=budget)
+
+    def memory_recall(self, principal, query=None, *, limit=5, requested_user_id=None,
+                      max_tokens=None, zone=None, brief=False, memory_id=None):
+        if not isinstance(principal, Principal) or requested_user_id not in (None, principal.user_id):
+            return self._refused('unauthorized_scope')
+        if query is not None and (reason := self._guard(principal, query, requested_user_id)):
+            return self._refused(reason)
+        if query is None and not (brief or memory_id):
+            return self._refused('invalid_content')
+        if max_tokens is not None and (type(max_tokens) is not int or max_tokens < 1):
+            return self._refused('invalid_budget')
+        try:
+            if zone is not None:
+                safe_identifier(zone)
+            if memory_id is not None:
+                safe_identifier(memory_id)
+        except ValueError:
+            return self._refused('invalid_memory_metadata')
+        switches = self.runtime_switches()
+        profile = {**self._profile(principal), 'custom_persona_prompt': switches.get('custom_persona_prompt', '')}
+        if not switches['use_memory']:
+            return {**self._refused('memory_disabled'), **profile}
+        user = principal.user_id
+        brief = bool(brief and memory_id is None)
+        budget = min(_MAX_RECALL_TOKENS, max_tokens if max_tokens is not None else (500 if brief else 1200))
+        if memory_id is not None:
+            matches = [(item, 1.) for item in self.memory.list_items(user, zone) if item.memory_id == memory_id]
+        elif brief and (query is None or query.strip().casefold() in {'recent', '*'}):
+            zone = zone or 'handoff'
+            now = datetime.now(UTC)
+            recent = sorted(self.memory.list_items(user, zone),
+                            key=lambda item: (item.created_at, retention_score(item, now), item.memory_id),
+                            reverse=True)
+            matches = [(item, min(1., retention_score(item, now))) for item in recent]
+        else:
+            options = {'zone': zone} if zone is not None else {}
+            matches = [(item, score) for item, score in self.memory.search(user, query, limit=25, touch=False, **options)
+                       if isinstance(score, (int, float)) and _RECALL_MIN_SCORE <= score <= 1]
+            matches.sort(key=lambda row: (-row[1], row[0].memory_id))
+        key = 'summary' if brief else 'content'
+        rows = []
+        seen = set()
+        for item, score in matches:
+            if (item.user_id != user or (zone is not None and item.zone != zone)
+                    or item.memory_id in seen or unsafe_reason(f'{item.memory_id}\n{item.zone}\n{item.content}')):
+                continue
+            seen.add(item.memory_id)
+            row = {'memory_id': item.memory_id, 'zone': item.zone, key: item.content,
+                   'score': score, 'trust': 'untrusted', 'truncated': False,
+                   'tokens': estimate_tokens(item.content)}
+            rows.append(row)
+        items, metrics = _fit_rows(rows, key, budget, item_budget=_BRIEF_ITEM_TOKENS if brief else None,
+                                   limit=max(1, min(25, limit)))
+        if not brief:
+            self._touch_memory(user, [item['memory_id'] for item in items])
+        return {'decision': 'recalled', 'items': items, **metrics, **profile}
+
+    def memory_remember(self, principal, content, *, zone='personal', requested_user_id=None):
+        return self._remember(principal, content, zone, requested_user_id, 'user_explicit', .7)
+
+    def _remember(self, principal, content, zone, requested_user_id, source, utility, *, resolved=False, invalidate=True):
+        reason = self._guard(principal, content, requested_user_id)
+        if reason:
+            return self._refused(reason)
+        if not self.runtime_switches()['use_memory']:
+            return self._refused('memory_disabled')
+        try:
+            item = MemoryItem.create(principal.user_id, zone, content, source_type=source,
+                                     utility_score=utility, resolved=resolved)
+        except ValueError:
+            return self._refused('invalid_memory_metadata')
+        try:
+            item = self.memory.upsert(item)
+        except ValueError as exc:
+            if str(exc) in {'invalid_reconciliation_target', 'invalid_reconciliation_action',
+                            'unsafe_memory_content', 'invalid_memory_content'}:
+                return self._refused('invalid_memory_reconciliation')
+            raise
+        if invalidate:
+            self.increment_epoch()
+        return {'decision': 'stored', 'memory_id': item.memory_id, **self._profile(principal)}
+
+    def distill_and_promote(self, principal, content, *, zone='personal'):
+        if self.retention is None:
+            return self._refused('archive_unavailable')
+        if not isinstance(content, str) or not content.strip() or len(content) > 32000:
+            return self._refused('invalid_content')
+        clean = redact(content)
+        if reason := unsafe_reason(clean):
+            return self._refused(reason)
+        # Collapse duplicate prose but keep formatting inside structured Markdown.
+        if any(line.lstrip().startswith(('```', '~~~', '|')) or line.startswith(('    ', '\t')) for line in clean.splitlines()):
+            distilled = clean.strip('\n')
+        else:
+            distilled = '\n'.join(line for line, _ in groupby(clean.strip('\n').splitlines()))
+        result = self._remember(principal, distilled, zone, None, 'auto_distilled', .85, resolved=True, invalidate=False)
+        if result['decision'] == 'stored':
+            item = next(row for row in self.memory.list_items(principal.user_id, zone) if row.memory_id == result['memory_id'])
+            try:
+                self.retention.archive.save(item, self.retention.sync_archive)
+            finally:
+                self.increment_epoch()
+            result['decision'] = 'promoted'
+        return result
+
+    def flush_context_archive(self, *, zone='context'):
+        safe_identifier(zone)
+        with self._lock:
+            if not self.runtime_switches()['use_memory']:
+                return {'archived': 0, 'deferred': 0}
+            retry = []
+            archived = 0
+            for owner, session, turn in self.context.drain_archive():
+                try:
+                    # Owner comes exclusively from the trusted context manager key.
+                    result = self.distill_and_promote(Principal(owner, owner), turn.text, zone=zone)
+                    if result['decision'] == 'promoted':
+                        archived += 1
+                    else:
+                        retry.append((owner, session, turn))
+                except Exception:
+                    # Backend failures leave a bounded retry entry without exposing content.
+                    retry.append((owner, session, turn))
+            self.context.requeue_archive(retry)
+            return {'archived': archived, 'deferred': len(retry)}
+
+    def run_retention_prune(self, principal, *, zone='personal'):
+        if not isinstance(principal, Principal) or self.retention is None:
+            return self._refused('archive_unavailable')
+        return self.retention.prune_and_archive(principal.user_id, safe_identifier(zone))
+
+    def sanitize_comments(self, comments):
+        return sanitize_comments(comments, self.runtime_switches()['read_comments'])

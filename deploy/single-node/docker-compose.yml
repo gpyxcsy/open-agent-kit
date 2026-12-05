@@ -1,0 +1,28 @@
+name: open-agent-kit-local
+x-app: &app
+  build: {context: ../.., dockerfile: deploy/single-node/Dockerfile}
+  volumes: [kit_data:/data]
+  mem_limit: 300m
+  restart: unless-stopped
+services:
+  mcp-hub:
+    <<: *app
+    command: [uvicorn, 'mcp_hub.mcp_server:create_app', --factory, --host, 0.0.0.0, --port, '8071', --no-access-log]
+    environment:
+      MCP_HTTP_TOKEN: ${MCP_HTTP_TOKEN:?set MCP_HTTP_TOKEN}
+      MCP_TRUST_HTTP_IDENTITY: "1"
+    ports: ['127.0.0.1:8071:8071']
+  mcp-public:
+    <<: *app
+    command: [uvicorn, 'mcp_hub.mcp_server:create_app', --factory, --host, 0.0.0.0, --port, '8072', --no-access-log]
+    environment:
+      MCP_READ_ONLY: "1"
+    ports: ['127.0.0.1:8072:8072']
+  admin-panel:
+    <<: *app
+    command: [uvicorn, 'admin_panel.app:create_app', --factory, --host, 0.0.0.0, --port, '8080', --no-access-log]
+    environment:
+      ADMIN_TOKEN: ${ADMIN_TOKEN:?set ADMIN_TOKEN}
+    ports: ['127.0.0.1:8080:8080']
+volumes:
+  kit_data: {}

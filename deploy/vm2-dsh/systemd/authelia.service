@@ -1,0 +1,20 @@
+[Unit]
+Description=Authelia login portal for Open Agent Kit
+After=network.target
+
+[Service]
+User=authelia
+Group=authelia
+StateDirectory=authelia
+StateDirectoryMode=0700
+EnvironmentFile=/etc/authelia/authelia.env
+ExecStart=/usr/local/bin/authelia --config /etc/authelia/configuration.yml
+Restart=on-failure
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+
+[Install]
+WantedBy=multi-user.target

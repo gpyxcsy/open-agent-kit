@@ -1,0 +1,54 @@
+# Authelia v4.39+ (modern server and per-domain session syntax).
+# Provide AUTHELIA_SESSION_SECRET_FILE and AUTHELIA_STORAGE_ENCRYPTION_KEY_FILE
+# via the service environment. Generate unique secrets and keep a protected backup.
+server:
+  address: 'tcp://127.0.0.1:9091/auth'
+  endpoints:
+    authz:
+      forward-auth:
+        implementation: 'ForwardAuth'
+
+log:
+  level: 'warn'
+
+authentication_backend:
+  password_reset:
+    disable: true
+  file:
+    path: '/etc/authelia/users_database.yml'
+    watch: true
+    password:
+      algorithm: 'argon2'
+      argon2:
+        variant: 'argon2id'
+
+session:
+  name: 'authelia_session'
+  same_site: 'lax'
+  cookies:
+    - domain: 'portal.example.invalid'
+      authelia_url: 'https://portal.example.invalid/auth/'
+      default_redirection_url: 'https://portal.example.invalid/'
+
+storage:
+  local:
+    path: '/var/lib/authelia/db.sqlite'
+
+# For first-factor template deployments. Switch to SMTP if using email flows.
+notifier:
+  filesystem:
+    filename: '/var/lib/authelia/notification.txt'
+
+access_control:
+  default_policy: 'deny'
+  rules:
+    - domain: 'portal.example.invalid'
+      resources: ['^(?i:/dsh)([/?].*)?$']
+      subject: ['group:admins']
+      policy: 'one_factor'
+    - domain: 'portal.example.invalid'
+      resources: ['^(?i:/dsh)([/?].*)?$']
+      policy: 'deny'
+    - domain: 'portal.example.invalid'
+      resources: ['^/($|\?)', '^/api([/?].*)?$', '^/healthz(\?.*)?$']
+      policy: 'one_factor'

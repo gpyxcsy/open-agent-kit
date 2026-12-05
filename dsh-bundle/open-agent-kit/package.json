@@ -1,0 +1,9 @@
+{
+  "name": "@local/open-agent-kit",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "exports": {"./locale/*.json": "./locale/*.json", "./icon": "./icon.svg"},
+  "files": ["cordis.patch.yml", "presets", "locale/*.json", "docs", "icon.svg"],
+  "dsh": {"bundle": {"patch": ["./cordis.patch.yml", "./presets/se-partner.patch.yml", "./presets/sister.patch.yml", "./presets/tieba-readonly.patch.yml"]}}
+}

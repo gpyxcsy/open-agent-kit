@@ -1,0 +1,19 @@
+[Unit]
+Description=Open Agent Kit public-evidence MCP
+After=network-online.target
+
+[Service]
+User=open-agent-kit
+Group=open-agent-kit
+WorkingDirectory=/opt/open-agent-kit
+EnvironmentFile=/etc/open-agent-kit/open-agent-kit.env
+Environment=MCP_READ_ONLY=1 PYTHONDONTWRITEBYTECODE=1
+UnsetEnvironment=MCP_HTTP_TOKEN MCP_TRUST_HTTP_IDENTITY MCP_TRUSTED_USER_ID MEM0_URL MEM0_TOKEN OAK_MCP_TOKEN ADMIN_TOKEN DEEPSEEK_API_KEY
+ExecStart=/opt/open-agent-kit/.venv/bin/uvicorn mcp_hub.mcp_server:create_app --factory --host 127.0.0.1 --port 8072 --no-access-log
+Restart=on-failure
+MemoryMax=400M
+UMask=0077
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

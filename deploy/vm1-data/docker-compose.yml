@@ -1,0 +1,91 @@
+name: open-agent-kit-data
+services:
+  etcd:
+    image: quay.io/coreos/etcd:v3.5.18
+    command: [etcd, --advertise-client-urls=http://etcd:2379, --listen-client-urls=http://0.0.0.0:2379, --data-dir=/etcd, --auto-compaction-mode=revision, --auto-compaction-retention=1000, --quota-backend-bytes=268435456]
+    volumes: [etcd_data:/etcd]
+    mem_limit: 220m
+    healthcheck:
+      test: [CMD, etcdctl, endpoint, health]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+  minio:
+    image: minio/minio:RELEASE.2024-12-18T13-15-44Z
+    command: [server, /data]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?set MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?set MINIO_ROOT_PASSWORD}
+    volumes: [minio_data:/data]
+    mem_limit: 360m
+    healthcheck:
+      test: [CMD, curl, -fsS, http://localhost:9000/minio/health/live]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+  milvus-standalone:
+    image: milvusdb/milvus:v2.5.15
+    command: [milvus, run, standalone]
+    environment:
+      ETCD_ENDPOINTS: etcd:2379
+      MINIO_ADDRESS: minio:9000
+      MINIO_ACCESS_KEY_ID: ${MINIO_ROOT_USER:?set MINIO_ROOT_USER}
+      MINIO_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:?set MINIO_ROOT_PASSWORD}
+      COMMON_SECURITY_AUTHORIZATIONENABLED: "true"
+      GOMAXPROCS: "2"
+    volumes: [milvus_data:/var/lib/milvus]
+    ports: ["${DATA_BIND_IP:-127.0.0.1}:19530:19530"]
+    mem_limit: 1350m
+    depends_on:
+      etcd: {condition: service_healthy}
+      minio: {condition: service_healthy}
+    healthcheck:
+      test: [CMD, curl, -fsS, http://localhost:9091/healthz]
+      interval: 20s
+      timeout: 8s
+      retries: 8
+      start_period: 60s
+    restart: unless-stopped
+  bge-server:
+    build: {context: ../.., dockerfile: deploy/vm1-data/Dockerfile, target: bge}
+    environment:
+      BGE_TOKEN: ${BGE_TOKEN:?set BGE_TOKEN}
+      BGE_ENABLE_RERANK: ${BGE_ENABLE_RERANK:-0}
+    volumes: [bge_model:/model]
+    ports: ["${DATA_BIND_IP:-127.0.0.1}:8081:8080"]
+    mem_limit: 2900m
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://localhost:8080/healthz')"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+  mem0-api:
+    build: {context: ../.., dockerfile: deploy/vm1-data/Dockerfile, target: mem0}
+    environment:
+      OAK_DATA_DIR: /data
+      MILVUS_URI: http://milvus-standalone:19530
+      MILVUS_TOKEN: ${MILVUS_TOKEN:?set MILVUS_TOKEN}
+      BGE_EMBEDDINGS_URL: http://bge-server:8080/v1/embeddings
+      BGE_TOKEN: ${BGE_TOKEN:?set BGE_TOKEN}
+      MEM0_TOKEN: ${MEM0_TOKEN:?set MEM0_TOKEN}
+    volumes: [mem0_data:/data]
+    ports: ["${DATA_BIND_IP:-127.0.0.1}:8082:8080"]
+    mem_limit: 320m
+    depends_on:
+      milvus-standalone: {condition: service_healthy}
+      bge-server: {condition: service_healthy}
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://localhost:8080/healthz')"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+volumes:
+  etcd_data: {}
+  minio_data: {}
+  milvus_data: {}
+  bge_model: {}
+  mem0_data: {}

@@ -1,0 +1,344 @@
+"""Deterministic SQLite TF-IDF repository and optional Mem0 vector adapter."""
+from collections import Counter
+from dataclasses import asdict, replace
+from datetime import UTC, datetime
+import json
+import math
+import re
+import sqlite3
+from threading import RLock
+
+from .context_cache import terms
+from .retention import MemoryItem, reinforce
+from .security import canonical, safe_identifier, unsafe_reason
+
+_MEMORY = 'mem0_longterm_v1'
+_HIGH_SIMILARITY = .78
+_REPLACEMENT = re.compile(r'改用|改为|不再|放弃|换成|更新为|改看')
+_TOPIC_PREFIX = re.compile(r'\s*(?:(?:排障|排查|诊断)(?:时|的时候)?)?\s*\Z')
+_NEGATION = re.compile(r'不再|不要|不使用|不看|不希望|禁止|避免|\b(?:not|no|never|avoid|disable)\b', re.I)
+_LITERAL = re.compile(r'[a-z0-9]+(?:[._-][a-z0-9]+)*')
+
+
+def _reconciliation_terms(content):
+    # Treat common variants of this topic-introducing phrase identically.
+    return terms(re.sub(r'(排障|排查|诊断)(?:时|的时候)', r'\1', canonical(content)))
+
+
+def _similarity(left, right):
+    if not left or not right:
+        return 0.
+    return len(left & right) / math.sqrt(len(left) * len(right))
+
+
+def _topic_update(content, old_content):
+    # A short old preference may share few terms with the full replacement sentence.
+    # Match the explicitly negated topic instead of sharing generic words like "看".
+    negative = re.search(r'(?:不再|放弃)(?:优先|继续|使用|查看|关注|看|用)?\s*([^，,。；;]+)', content)
+    if negative:
+        previous = _REPLACEMENT.split(negative[1], maxsplit=1)[0]
+        topic = terms(previous)
+        if topic and topic <= terms(old_content):
+            return True
+    marker = _REPLACEMENT.search(content)
+    if marker:
+        prefix = re.split(r'[，,。；;]', content[:marker.start()])[-1]
+        topic = terms(_TOPIC_PREFIX.sub('', prefix))
+        if topic and topic <= terms(old_content):
+            return True
+    return False
+
+
+def _default_decision(content, ranked):
+    normalized = canonical(content).casefold()
+    replacements = tuple(_REPLACEMENT.findall(normalized))
+    for old, score in ranked:
+        old_text = canonical(old.content).casefold()
+        if (score >= _HIGH_SIMILARITY and replacements == tuple(_REPLACEMENT.findall(old_text))
+                and bool(_NEGATION.search(normalized)) == bool(_NEGATION.search(old_text))):
+            new_words, old_words = _reconciliation_terms(normalized), _reconciliation_terms(old_text)
+            new_literals, old_literals = set(_LITERAL.findall(normalized)), set(_LITERAL.findall(old_text))
+            if ((new_words <= old_words and new_literals <= old_literals) or
+                    (new_literals == old_literals and new_literals and len(new_words & old_words) >= 3)):
+                return 'NOOP', old.memory_id
+    if replacements:
+        for old, score in ranked:
+            old_text = canonical(old.content).casefold()
+            if _topic_update(normalized, old_text) or (score >= _HIGH_SIMILARITY and not _REPLACEMENT.search(old_text)):
+                return 'UPDATE', old.memory_id
+    return 'ADD', None
+
+
+class SQLiteMemoryAdapter:
+    def __init__(self, path, *, reconciler=None):
+        self.reconciler = reconciler
+        self._db = sqlite3.connect(path, check_same_thread=False, timeout=10)
+        self._lock = RLock()
+        self._db.execute('PRAGMA journal_mode = WAL')
+        self._db.execute('''CREATE TABLE IF NOT EXISTS memories (
+            user_id TEXT NOT NULL, zone TEXT NOT NULL, id TEXT PRIMARY KEY,
+            digest TEXT NOT NULL, payload TEXT NOT NULL, UNIQUE(user_id, zone, digest)
+        )''')
+        self._db.commit()
+
+    def close(self):
+        self._db.close()
+
+    @staticmethod
+    def _encode(item):
+        data = asdict(item)
+        for field in ('created_at', 'last_accessed_at', 'last_reinforced_at'):
+            if data[field] is not None:
+                data[field] = data[field].isoformat()
+        return json.dumps(data, ensure_ascii=False)
+
+    @staticmethod
+    def _decode(payload):
+        data = json.loads(payload)
+        for field in ('created_at', 'last_accessed_at'):
+            data[field] = datetime.fromisoformat(data[field])
+        if 'last_reinforced_at' not in data:
+            data['last_reinforced_at'] = data['last_accessed_at']
+        elif data['last_reinforced_at'] is not None:
+            data['last_reinforced_at'] = datetime.fromisoformat(data['last_reinforced_at'])
+        return MemoryItem(**data)
+
+    def upsert(self, item, *, reconcile=True):
+        return self._upsert(item, reconcile=reconcile)
+
+    def _upsert(self, item, *, synchronize=None, reconcile=True):
+        for value in (item.user_id, item.zone, item.memory_id):
+            safe_identifier(value)
+        if unsafe_reason(item.content):
+            raise ValueError('unsafe_memory_content')
+        with self._lock, self._db:
+            # Reserve the SQLite writer before reading candidates, including across processes.
+            self._db.execute('BEGIN IMMEDIATE')
+            items = self.list_items(item.user_id, item.zone)
+            old = next((row for row in items if row.content_hash == item.content_hash), None)
+            if old is not None:
+                action = 'NOOP'
+                result = self._merge_metadata(old, item) if reconcile else old
+                if not reconcile and old.memory_id != item.memory_id:
+                    # Import must never update or synchronize a pre-existing row.
+                    return old
+            elif reconcile:
+                action, old, result = self._reconcile(item, items)
+            else:
+                action, result = 'ADD', item
+            if action == 'DELETE':
+                self._db.execute('DELETE FROM memories WHERE user_id=? AND zone=? AND id=?',
+                                 (old.user_id, old.zone, old.memory_id))
+            if action in {'ADD', 'DELETE'}:
+                self._db.execute('INSERT INTO memories VALUES (?, ?, ?, ?, ?)',
+                                 (result.user_id, result.zone, result.memory_id, result.content_hash, self._encode(result)))
+            elif result != old:
+                self._save(result)
+            if synchronize is not None:
+                synchronize(action, old, result)
+            return result
+
+    @staticmethod
+    def _merge_metadata(old, item):
+        return replace(old, utility_score=max(old.utility_score, item.utility_score),
+                       resolved=old.resolved or item.resolved)
+
+    def _reconcile(self, item, items):
+        query = _reconciliation_terms(item.content)
+        ranked = sorted(((old, _similarity(query, _reconciliation_terms(old.content))) for old in items),
+                        key=lambda match: (-match[1], match[0].memory_id))[:3]
+        scoped = {old.memory_id: old for old, _ in ranked}
+        merged = None
+        if self.reconciler is None:
+            action, target = _default_decision(item.content, ranked)
+        else:
+            decision = self.reconciler(item.content, tuple(scoped.values()))
+            if not isinstance(decision, dict) or decision.get('action') not in ('ADD', 'UPDATE', 'DELETE', 'NOOP'):
+                raise ValueError('invalid_reconciliation_action')
+            action, target, merged = decision['action'], decision.get('target_id'), decision.get('merged_content')
+        if action in {'UPDATE', 'DELETE', 'NOOP'} and (not isinstance(target, str) or target not in scoped):
+            raise ValueError('invalid_reconciliation_target')
+        old = scoped.get(target) if action in {'UPDATE', 'DELETE', 'NOOP'} else None
+        if action == 'NOOP':
+            return action, old, self._merge_metadata(old, item)
+        if merged is not None:
+            if not isinstance(merged, str) or unsafe_reason(merged):
+                raise ValueError('unsafe_memory_content')
+            content = MemoryItem.create(item.user_id, item.zone, merged)
+            item = replace(item, content=content.content, content_hash=content.content_hash)
+        if action == 'UPDATE':
+            item = replace(self._merge_metadata(old, item), content=item.content, content_hash=item.content_hash)
+        return action, old, item
+
+    def _save(self, item):
+        self._db.execute('UPDATE memories SET digest=?, payload=? WHERE user_id=? AND zone=? AND id=?',
+                         (item.content_hash, self._encode(item), item.user_id, item.zone, item.memory_id))
+
+    def list_items(self, user_id, zone=None):
+        safe_identifier(user_id)
+        sql = 'SELECT payload FROM memories WHERE user_id=?'
+        args = [user_id]
+        if zone is not None:
+            args.append(safe_identifier(zone))
+            sql += ' AND zone=?'
+        with self._lock:
+            return [self._decode(row[0]) for row in self._db.execute(sql + ' ORDER BY id', args)]
+
+    def list_users(self):
+        with self._lock:
+            return [row[0] for row in self._db.execute('SELECT DISTINCT user_id FROM memories ORDER BY user_id')]
+
+    def delete_ids(self, user_id, ids):
+        safe_identifier(user_id)
+        valid_ids = [safe_identifier(mid) for mid in ids]
+        with self._lock, self._db:
+            return [mid for mid in valid_ids if self._db.execute('DELETE FROM memories WHERE user_id=? AND id=?', (user_id, mid)).rowcount]
+
+    def touch_ids(self, user_id, ids, *, now=None, cooldown_hours=12.0):
+        safe_identifier(user_id)
+        valid_ids = dict.fromkeys(safe_identifier(mid) for mid in ids)
+        timestamp = now or datetime.now(UTC)
+        touched = {}
+        with self._lock, self._db:
+            self._db.execute('BEGIN IMMEDIATE')
+            for mid in valid_ids:
+                row = self._db.execute('SELECT payload FROM memories WHERE user_id=? AND id=?',
+                                       (user_id, mid)).fetchone()
+                if row is not None:
+                    item = reinforce(self._decode(row[0]), timestamp, cooldown_hours=cooldown_hours)
+                    self._save(item)
+                    touched[mid] = item
+        return touched
+
+    def search(self, user_id, query, *, limit=5, zone=None, touch=False):
+        if limit <= 0:
+            return []
+        with self._lock:
+            items = self.list_items(user_id, zone)
+            documents = [terms(item.content) for item in items]
+            relevant = terms(query)
+            if not relevant or not documents:
+                return []
+            df = Counter(term for words in documents for term in words)
+            weighted = {term: (1 + math.log((1 + len(items)) / (1 + count)))**2 for term, count in df.items()}
+            query_norm = sum(weighted.get(term, 1) for term in relevant)
+            results = []
+            for item, words in zip(items, documents, strict=True):
+                numerator = sum(weighted[term] for term in relevant & words)
+                if numerator:
+                    doc_norm = sum(weighted[term] for term in words)
+                    results.append((item, numerator / math.sqrt(query_norm * doc_norm)))
+            results.sort(key=lambda result: (-result[1], result[0].memory_id))
+            ranked = results[:limit]
+            if touch:
+                touched = self.touch_ids(user_id, (item.memory_id for item, _ in ranked))
+                return [(touched[item.memory_id], score) for item, score in ranked if item.memory_id in touched]
+            return ranked
+
+    def sync_archive(self, item, path):
+        # The offline active store already indexes the source, and verifies ownership.
+        if not any(x.memory_id == item.memory_id for x in self.list_items(item.user_id, item.zone)):
+            raise ValueError('archive_item_not_indexed')
+
+
+class Mem0Adapter:
+    """Mem0 indexes content. SQLite preserves exact IDs and retention metadata.
+
+    Raw Mem0 operations use deterministic ownership metadata and never forward
+    model-supplied filters. Provision a dedicated collection and backend token.
+    """
+    def __init__(self, path, config, *, client=None, reconciler=None):
+        self.metadata = SQLiteMemoryAdapter(path, reconciler=reconciler)
+        if client is None:
+            from mem0 import Memory
+            if config['vector_store']['provider'] != 'milvus' or config['vector_store']['config']['collection_name'] != _MEMORY:
+                raise ValueError('invalid_memory_collection')
+            client = Memory.from_config(config)
+        self.client = client
+
+    def close(self):
+        self.metadata.close()
+
+    def list_items(self, user_id, zone=None):
+        return self.metadata.list_items(user_id, zone)
+
+    def _remote_matches(self, user_id):
+        result = self.client.get_all(user_id=user_id, limit=1000)
+        return result['results'] if isinstance(result, dict) else result
+
+    @staticmethod
+    def _belongs(row, user_id, local_id=None):
+        metadata = row.get('metadata') or {}
+        return metadata.get('owner') == user_id and (local_id is None or metadata.get('local_id') == local_id)
+
+    def upsert(self, item, *, reconcile=True):
+        return self.metadata._upsert(item, synchronize=self._synchronize, reconcile=reconcile)
+
+    def _synchronize(self, action, old, item):
+        owner, zone = item.user_id, item.zone
+        rows = [row for row in self._remote_matches(owner)
+                if self._belongs(row, owner) and row['metadata'].get('zone') == zone]
+        if action == 'DELETE':
+            for row in rows:
+                if self._belongs(row, owner, old.memory_id):
+                    self.client.delete(row['id'])
+        matches = [row for row in rows if self._belongs(row, owner, item.memory_id)]
+        if matches:
+            if action == 'UPDATE':
+                for row in matches:
+                    self.client.update(row['id'], item.content)
+        else:
+            self.client.add(item.content, user_id=owner, infer=False,
+                            metadata={'owner': owner, 'local_id': item.memory_id, 'zone': zone})
+
+    def search(self, user_id, query, *, limit=5, zone=None, touch=False):
+        if limit <= 0:
+            return []
+        safe_identifier(user_id)
+        known = {x.memory_id: x for x in self.list_items(user_id, zone)}
+        result = self.client.search(query, user_id=user_id, limit=limit)
+        rows = result['results'] if isinstance(result, dict) else result
+        selected = {}
+        for row in rows:
+            if not self._belongs(row, user_id):
+                continue
+            item = known.get(row['metadata'].get('local_id'))
+            score = float(row.get('score', 0))
+            if item and math.isfinite(score):
+                selected[item.memory_id] = (item, max(score, selected.get(item.memory_id, (item, 0))[1]))
+        ranked = sorted(selected.values(), key=lambda value: (-value[1], value[0].memory_id))[:limit]
+        if touch:
+            touched = self.touch_ids(user_id, (item.memory_id for item, _ in ranked))
+            return [(touched[item.memory_id], score) for item, score in ranked if item.memory_id in touched]
+        return ranked
+
+    def touch_ids(self, user_id, ids, *, now=None, cooldown_hours=12.0):
+        return self.metadata.touch_ids(user_id, ids, now=now, cooldown_hours=cooldown_hours)
+
+    def delete_ids(self, user_id, ids):
+        known = {item.memory_id for item in self.list_items(user_id)}
+        selected = known.intersection(ids)
+        if not selected:
+            return []
+        for row in self._remote_matches(user_id):
+            if self._belongs(row, user_id) and row['metadata'].get('local_id') in selected:
+                self.client.delete(row['id'])
+        return self.metadata.delete_ids(user_id, sorted(selected))
+
+    def delete_import_id(self, user_id, zone, memory_id):
+        """Remove a ledger-owned import, including any remote orphan after a failed local commit."""
+        for value in (user_id, zone, memory_id):
+            safe_identifier(value)
+        for row in self._remote_matches(user_id):
+            if self._belongs(row, user_id, memory_id) and row['metadata'].get('zone') == zone:
+                self.client.delete(row['id'])
+        return self.metadata.delete_ids(user_id, [memory_id])
+
+    def sync_archive(self, item, path):
+        owner = safe_identifier(item.user_id)
+        for row in self._remote_matches(owner):
+            if self._belongs(row, owner, item.memory_id):
+                self.client.update(row['id'], path.read_text(encoding='utf-8'))
+                return
+        self.client.add(path.read_text(encoding='utf-8'), user_id=owner, infer=False,
+                        metadata={'owner': owner, 'local_id': item.memory_id, 'zone': item.zone})

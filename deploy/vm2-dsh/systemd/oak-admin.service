@@ -1,0 +1,18 @@
+[Unit]
+Description=Open Agent Kit administrator panel
+After=network-online.target
+
+[Service]
+User=open-agent-kit
+Group=open-agent-kit
+WorkingDirectory=/opt/open-agent-kit
+EnvironmentFile=/etc/open-agent-kit/open-agent-kit.env
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/open-agent-kit/.venv/bin/uvicorn admin_panel.app:create_app --factory --host 127.0.0.1 --port 8080 --no-access-log
+Restart=on-failure
+MemoryMax=450M
+UMask=0077
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

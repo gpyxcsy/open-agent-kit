@@ -1,0 +1,15 @@
+[Unit]
+Description=Open Agent Kit retention and archive maintenance
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=open-agent-kit
+Group=open-agent-kit
+WorkingDirectory=/opt/open-agent-kit
+EnvironmentFile=/etc/open-agent-kit/open-agent-kit.env
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/open-agent-kit/.venv/bin/python -m admin_panel.maintenance
+MemoryMax=450M
+UMask=0077
+NoNewPrivileges=yes

@@ -1,0 +1,192 @@
+"""Shared SQLite runtime controls, profiles and draft decisions."""
+from contextlib import closing, contextmanager
+from datetime import UTC, datetime
+import json
+import os
+from pathlib import Path
+import sqlite3
+from uuid import uuid4
+
+from mcp_hub.rag_mem_service import Principal
+from mcp_hub.security import safe_identifier, unsafe_reason
+
+DEFAULTS = {
+    'active_persona': 'se_partner', 'custom_persona_prompt': '', 'chat_model': 'gpt-6.2-sol',
+    'rag_mode': 'auto', 'read_comments': False, 'use_memory': True, 'allow_base_model': True,
+    'auto_reply_tieba': False, 'kb_epoch': 0,
+}
+
+
+CHANNELS = frozenset({'feishu', 'qq'})
+
+
+class ConfigStore:
+    def __init__(self, path):
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.models = {'gpt-6.2-sol', 'gpt-6.1-sol', 'gpt-6.2-astra', 'deepseek-chat'}
+        self.models.update(model.strip() for model in os.getenv('OAK_CHAT_MODELS', '').split(',') if model.strip())
+        with self._connect() as db:
+            db.execute('PRAGMA journal_mode=WAL')
+            db.executescript('''
+                CREATE TABLE IF NOT EXISTS config (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS users_profile (user_id TEXT PRIMARY KEY, display_name TEXT NOT NULL, style_note TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS channel_grants (user_id TEXT PRIMARY KEY, enabled INTEGER NOT NULL,
+                    channels TEXT NOT NULL, note TEXT NOT NULL, updated_at TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS pending_drafts (id TEXT PRIMARY KEY, platform TEXT NOT NULL,
+                    thread_id TEXT NOT NULL, content TEXT NOT NULL, status TEXT NOT NULL,
+                    created_at TEXT NOT NULL, posted_at REAL);
+            ''')
+            defaults = DEFAULTS.copy()
+            default_model = os.getenv('OAK_DEFAULT_CHAT_MODEL', defaults['chat_model'])
+            if default_model not in self.models:
+                raise ValueError('invalid OAK_DEFAULT_CHAT_MODEL')
+            defaults['chat_model'] = default_model
+            db.executemany('INSERT OR IGNORE INTO config VALUES (?, ?)',
+                           ((key, json.dumps(value)) for key, value in defaults.items()))
+
+    @contextmanager
+    def _connect(self):
+        with closing(sqlite3.connect(self.path, timeout=15)) as db, db:
+            db.row_factory = sqlite3.Row
+            yield db
+
+    def get_config(self):
+        with self._connect() as db:
+            return {key: json.loads(value) for key, value in db.execute('SELECT key,value FROM config')}
+
+    def update_config(self, updates):
+        for key, value in updates.items():
+            if key not in DEFAULTS or key == 'kb_epoch' or type(value) is not type(DEFAULTS[key]):
+                raise ValueError(f'invalid config field: {key}')
+            choices = {'active_persona': {'se_partner', 'sister', 'strict_ops'},
+                       'rag_mode': {'auto', 'strict', 'off'}, 'chat_model': self.models}
+            if key in choices and value not in choices[key]:
+                raise ValueError(f'invalid choice: {key}')
+            if key == 'custom_persona_prompt' and len(value) > 8000:
+                raise ValueError('custom persona prompt exceeds 8000 characters')
+        with self._connect() as db:
+            db.executemany('UPDATE config SET value=? WHERE key=?', ((json.dumps(value), key) for key, value in updates.items()))
+            return {key: json.loads(value) for key, value in db.execute('SELECT key,value FROM config')}
+
+    def increment_epoch(self):
+        with self._connect() as db:
+            return db.execute("UPDATE config SET value=CAST(value AS INTEGER)+1 WHERE key='kb_epoch' RETURNING CAST(value AS INTEGER)").fetchone()[0]
+
+    def list_profiles(self):
+        with self._connect() as db:
+            return [dict(row) for row in db.execute('SELECT * FROM users_profile ORDER BY user_id')]
+
+    def get_profile(self, user_id):
+        with self._connect() as db:
+            row = db.execute('SELECT * FROM users_profile WHERE user_id=?', (safe_identifier(user_id),)).fetchone()
+            return dict(row) if row else None
+
+    def upsert_profile(self, user_id, display_name, style_note=''):
+        principal = Principal(user_id, display_name, style_note)
+        with self._connect() as db:
+            row = db.execute('''INSERT INTO users_profile VALUES (?,?,?) ON CONFLICT(user_id)
+                             DO UPDATE SET display_name=excluded.display_name,style_note=excluded.style_note RETURNING *''',
+                             (principal.user_id, principal.display_name, principal.style_note)).fetchone()
+            return dict(row)
+
+    def delete_profile(self, user_id):
+        with self._connect() as db:
+            return bool(db.execute('DELETE FROM users_profile WHERE user_id=?', (safe_identifier(user_id),)).rowcount)
+
+    @staticmethod
+    def _channel_grant(row):
+        return {**dict(row), 'enabled': bool(row['enabled']), 'channels': json.loads(row['channels'])}
+
+    def list_channel_grants(self):
+        with self._connect() as db:
+            return [self._channel_grant(row) for row in db.execute('SELECT * FROM channel_grants ORDER BY user_id')]
+
+    def get_channel_grant(self, user_id):
+        with self._connect() as db:
+            row = db.execute('SELECT * FROM channel_grants WHERE user_id=?', (safe_identifier(user_id),)).fetchone()
+            return self._channel_grant(row) if row is not None else None
+
+    def upsert_channel_grant(self, user_id, enabled, channels=(), note=''):
+        user_id = safe_identifier(user_id)
+        if type(enabled) is not bool:
+            raise ValueError('invalid_channel_grant_enabled')
+        if not isinstance(channels, (list, tuple)) or any(
+            not isinstance(channel, str) or channel not in CHANNELS for channel in channels
+        ):
+            raise ValueError('invalid_channels')
+        if not isinstance(note, str) or len(note) > 500 or unsafe_reason(note):
+            raise ValueError('invalid_channel_grant_note')
+        with self._connect() as db:
+            row = db.execute('''INSERT INTO channel_grants (user_id, enabled, channels, note, updated_at)
+                VALUES (?, ?, ?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET enabled=excluded.enabled,
+                channels=excluded.channels, note=excluded.note, updated_at=excluded.updated_at RETURNING *''',
+                (user_id, enabled, json.dumps(list(dict.fromkeys(channels))), note, datetime.now(UTC).isoformat())).fetchone()
+            return self._channel_grant(row)
+
+    def delete_channel_grant(self, user_id):
+        with self._connect() as db:
+            return bool(db.execute('DELETE FROM channel_grants WHERE user_id=?', (safe_identifier(user_id),)).rowcount)
+
+    def is_channel_authorized(self, user_id, channel):
+        if not isinstance(channel, str) or channel not in CHANNELS:
+            return False
+        try:
+            grant = self.get_channel_grant(user_id)
+        except ValueError:
+            return False
+        return bool(grant and grant['enabled'] and channel in grant['channels'])
+
+    def create_draft(self, platform, thread_id, content):
+        safe_identifier(platform)
+        if not thread_id or len(thread_id) > 300 or not content.strip() or len(content) > 32000 or unsafe_reason(content):
+            raise ValueError('invalid_draft')
+        with self._connect() as db:
+            row = db.execute('INSERT INTO pending_drafts VALUES (?,?,?,?,?,?,NULL) RETURNING *',
+                             (uuid4().hex, platform, thread_id, content, 'pending', datetime.now(UTC).isoformat())).fetchone()
+            return dict(row)
+
+    def get_draft(self, draft_id):
+        with self._connect() as db:
+            row = db.execute('SELECT * FROM pending_drafts WHERE id=?', (safe_identifier(draft_id),)).fetchone()
+            return dict(row) if row else None
+
+    def list_drafts(self):
+        with self._connect() as db:
+            return [dict(row) for row in db.execute('SELECT * FROM pending_drafts ORDER BY created_at DESC LIMIT 500')]
+
+    def set_draft_status(self, draft_id, status):
+        if status not in ('approved', 'rejected'):
+            raise ValueError('invalid_draft_status')
+        with self._connect() as db:
+            row = db.execute("UPDATE pending_drafts SET status=? WHERE id=? AND status='pending' RETURNING *",
+                             (status, safe_identifier(draft_id))).fetchone()
+            if row is None:
+                raise LookupError('draft_unavailable')
+            return dict(row)
+
+    def claim_draft(self, draft_id, *, now, day_start, cooldown, daily_limit):
+        """Reserve a global per-platform send slot before starting external I/O."""
+        with self._connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            draft = db.execute("SELECT * FROM pending_drafts WHERE id=? AND status='approved'",
+                               (safe_identifier(draft_id),)).fetchone()
+            if draft is None:
+                return None
+            count, latest, inflight = db.execute('''SELECT count(CASE WHEN posted_at>=? THEN 1 END), max(posted_at),
+                count(CASE WHEN status='sending' THEN 1 END) FROM pending_drafts
+                WHERE platform=? AND status IN ('sending','posted','uncertain')''', (day_start, draft['platform'])).fetchone()
+            if inflight or count >= daily_limit or (latest is not None and now - latest < cooldown):
+                return None
+            return dict(db.execute("UPDATE pending_drafts SET status='sending',posted_at=? WHERE id=? RETURNING *",
+                                   (now, draft_id)).fetchone())
+
+    def finish_draft(self, draft_id, *, sent):
+        with self._connect() as db:
+            return dict(db.execute("UPDATE pending_drafts SET status=? WHERE id=? AND status='sending' RETURNING *",
+                                   ('posted' if sent else 'uncertain', safe_identifier(draft_id))).fetchone())
+
+    def defer_draft(self, draft_id):
+        with self._connect() as db:
+            return dict(db.execute("UPDATE pending_drafts SET status='pending' WHERE id=? AND status='approved' RETURNING *",
+                                   (safe_identifier(draft_id),)).fetchone())

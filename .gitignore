@@ -1,0 +1,14 @@
+__pycache__/
+*.pyc
+.venv/
+data/
+.env
+.env.*
+!.env.example
+ip_alias_map.local.json
+*.sqlite*
+*.pem
+*.key
+*.log
+.tmp*
+*.tar.gz
