@@ -1284,18 +1284,28 @@ byId('philosophy-upload').onsubmit = run(async () => {
   });
   const headers = credential ? {Authorization: `Bearer ${credential}`} : {};
   headers['Content-Type'] = 'application/octet-stream';
-  byId('philosophy-status').textContent = `正在清洗切片并向量化 ${file.name}…`;
-  const response = await fetch(`/api/philosophy/upload?${params}`, {
-    method: 'POST', headers, cache: 'no-store', redirect: 'manual', body: file,
-  });
-  if (!response.ok) throw new Error(`上传入库失败（${response.status}）`);
-  const data = await response.json();
-  const res = data.result || {};
-  const ingest = res.ingest || {};
-  byId('philosophy-status').textContent = `完成：${data.file}｜生成切片 ${res.chunks || 0} 条，新增 ${ingest.added || 0}、更新 ${ingest.modified || 0}、未变 ${ingest.unchanged || 0}、跳过扫描页 ${data.skipped_scan_pages || 0}，当前 kb_epoch=${ingest.kb_epoch ?? '—'}`;
-  form.reset();
-  await loadConfig();
-  report(`已入库 ${data.file}（${res.chunks || 0} 条切片）`);
+  const statusEl = byId('philosophy-status');
+  statusEl.textContent = `正在清洗切片并向量化 ${file.name}…`;
+  try {
+    const response = await fetch(`/api/philosophy/upload?${params}`, {
+      method: 'POST', headers, cache: 'no-store', redirect: 'manual', body: file,
+    });
+    if (!response.ok) {
+      let detail = '';
+      try { detail = (await response.json()).detail || ''; } catch {}
+      throw new Error(`上传入库失败（${response.status}${detail ? ': ' + detail : ''}）`);
+    }
+    const data = await response.json();
+    const res = data.result || {};
+    const ingest = res.ingest || {};
+    statusEl.textContent = `完成：${data.file}｜生成切片 ${res.chunks || 0} 条，新增 ${ingest.added || 0}、更新 ${ingest.modified || 0}、未变 ${ingest.unchanged || 0}、跳过扫描页 ${data.skipped_scan_pages || 0}，当前 kb_epoch=${ingest.kb_epoch ?? '—'}`;
+    form.reset();
+    await loadConfig();
+    report(`已入库 ${data.file}（${res.chunks || 0} 条切片）`);
+  } catch (error) {
+    statusEl.textContent = error.message;
+    throw error;
+  }
 });
 stageScenes();
 stageBubbles();

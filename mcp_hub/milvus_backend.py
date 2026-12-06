@@ -132,9 +132,9 @@ class MilvusBackend:
         self._lock = Lock()
 
     @classmethod
-    def from_env(cls, *, docs_collection=None):
+    def from_env(cls, *, docs_collection=None, token=None):
         from pymilvus import MilvusClient
-        token = os.getenv('MILVUS_TOKEN')
+        token = token or os.getenv('MILVUS_TOKEN')
         client = MilvusClient(uri=os.environ['MILVUS_URI'], **({'token': token} if token else {}))
         bge_url = os.getenv('BGE_EMBEDDINGS_URL')
         bge_token = os.getenv('BGE_TOKEN')

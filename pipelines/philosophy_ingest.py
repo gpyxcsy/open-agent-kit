@@ -536,7 +536,7 @@ class _PhilosophyIndex(IngestPipeline):
 
 
 def run(source_dir, out_md_dir, chunks_jsonl, *, collection=PHILOSOPHY_COLLECTION, manifest=None,
-        ingest=False, max_files=None, dry_run=False, prune_missing=None):
+        ingest=False, max_files=None, dry_run=False, prune_missing=None, milvus_token=None):
     """Prepare a complete offline snapshot. Index the same rows only with explicit opt-in."""
     if collection != PHILOSOPHY_COLLECTION:
         raise ValueError(f'Philosophy ingestion requires the dedicated {PHILOSOPHY_COLLECTION} collection')
@@ -606,7 +606,9 @@ def run(source_dir, out_md_dir, chunks_jsonl, *, collection=PHILOSOPHY_COLLECTIO
     if ingest:
         from admin_panel.config_store import ConfigStore
         root = Path(os.getenv('OAK_DATA_DIR', 'data'))
-        backend = MilvusBackend.from_env(docs_collection=collection)
+        ingest_token = milvus_token or os.getenv('OAK_INGEST_MILVUS_TOKEN')
+        backend = (MilvusBackend.from_env(docs_collection=collection, token=ingest_token)
+                   if ingest_token else MilvusBackend.from_env(docs_collection=collection))
         try:
             root.mkdir(parents=True, exist_ok=True)
             store = ConfigStore(root / 'config.sqlite')

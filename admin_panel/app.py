@@ -421,11 +421,15 @@ def create_app(store=None, service=None, *, admin_token=None, gateway_token=None
             src_dir.mkdir()
             shutil.copy2(target, src_dir / safe_name)
             manifest = data_root / 'philosophy_manifest.json'
-            result = run_philosophy_ingest(
-                src_dir, md_dir, staging_root / 'chunks.jsonl',
-                collection=PHILOSOPHY_COLLECTION, manifest=manifest,
-                ingest=True, prune_missing=False,
-            )
+            try:
+                result = run_philosophy_ingest(
+                    src_dir, md_dir, staging_root / 'chunks.jsonl',
+                    collection=PHILOSOPHY_COLLECTION, manifest=manifest,
+                    ingest=True, prune_missing=False,
+                    milvus_token=os.getenv('OAK_INGEST_MILVUS_TOKEN') or None,
+                )
+            except Exception as error:
+                raise HTTPException(502, f'Philosophy ingest failed: {type(error).__name__}') from None
             if result.get('ingest', {}).get('kb_epoch') is not None:
                 service.increment_epoch()
             ocr_report = json.loads((staging_root / 'ocr_pending_report.json').read_text(encoding='utf-8'))
