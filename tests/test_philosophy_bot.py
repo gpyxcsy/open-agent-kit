@@ -45,6 +45,7 @@ class AurabotDeploymentTests(unittest.TestCase):
             '不主动涉政', '无产阶级女权', '马克思主义女权', '田园女权', '唯物辩证法', '躺平',
             '`/严肃`', '`/日常`', '`/反驳`', '`/停`', '`/模式`', '本轮模块快照',
             '严禁联网搜索、网页抓取', '理论证据只取本地哲学书库', '纯闲聊水群绝不调',
+            '本地哲学知识库', '绝对核心', '以 OAK 召回的记忆为主', '只作辅助参考',
             '先静默调用 `oak_philosophy_search`',
             '`decision=base_model_fallback` 与 `allow_base_model=true`', '`【通用推理】`',
             '`oak_memory_recall`', '`oak_memory_remember`', '本群隔离记忆',

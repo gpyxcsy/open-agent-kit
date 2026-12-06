@@ -131,6 +131,7 @@ test('persona and rules add common boundaries and prompts add only the current m
   const academicMarkers = /严肃模式|认真大姐姐形态|正统马克思主义学者|\[E\d+\]|原文、编者按和脚注|印刷页与 PDF 页序|资料库中暂无对应原文依据/;
   const assertCommon = (text) => {
     assert.match(text, /禁网铁律/);
+    assert.match(text, /本地哲学知识库.*绝对核心.*OAK.*为主.*自带记忆.*辅助/s);
     assert.match(text, /decision=base_model_fallback.*allow_base_model=true.*【通用推理】/);
     assert.match(text, /程序验证并执行的主人命令/);
     assert.match(text, /本群隔离记忆/);
