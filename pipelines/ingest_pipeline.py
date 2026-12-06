@@ -4,6 +4,7 @@ from contextlib import closing, nullcontext
 from functools import lru_cache
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import sqlite3
@@ -20,6 +21,14 @@ TABLE_DIVIDER = re.compile(r'^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$
 
 @lru_cache(maxsize=1)
 def bge_token_counter():
+    tok_file = os.getenv('OAK_BGE_TOKENIZER_FILE') or str(Path(os.getenv('OAK_DATA_DIR', 'data')) / 'bge-tokenizer.json')
+    if Path(tok_file).is_file():
+        try:
+            from tokenizers import Tokenizer
+            tok = Tokenizer.from_file(tok_file)
+            return lambda text: len(tok.encode(text, add_special_tokens=True).ids)
+        except (ImportError, OSError, ValueError, RuntimeError):
+            pass
     try:
         from transformers import AutoTokenizer
         tokenizer = AutoTokenizer.from_pretrained(BGE_MODEL, local_files_only=True, trust_remote_code=False)
