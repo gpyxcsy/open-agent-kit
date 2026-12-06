@@ -469,9 +469,30 @@ class PortalTemplateTests(unittest.TestCase):
         self.assertEqual(config['session']['cookies'][0]['default_redirection_url'],
                          'https://portal.example.invalid/')
         caddy = (portal / 'Caddyfile').read_text(encoding='utf-8')
-        self.assertRegex(caddy, r'(?s)forward_auth.*?respond @not_admin 403.*?handle_path /dsh/\*')
+        self.assertRegex(caddy[caddy.index('handle @dsh'):],
+                         r'(?s)forward_auth.*?respond @not_admin 403.*?handle_path /dsh/\*')
         self.assertRegex(caddy, r'(?s)handle_path /dsh/\*.*?@dsh_entry\s*\{\s*method GET HEAD\s*path / /index\.html\s*not query token=\*\s*\}')
         self.assertRegex(caddy, r'(?s)@dsh_unauthenticated\s+status 401\s*handle_response @dsh_unauthenticated\s*\{\s*route\s*\{\s*header @dsh_entry Cache-Control no-store\s*redir @dsh_entry /api/dsh/enter 302\s*copy_response\s*\}')
+
+        admins_group = re.escape(r'`(^|[,\s])admins([,\s]|$)`')
+        self.assertRegex(
+            caddy,
+            r'@aurabot path /aurabot /aurabot/\*\s*handle @aurabot\s*\{\s*route\s*\{\s*'
+            r'forward_auth 127\.0\.0\.1:9091\s*\{\s*uri /auth/api/authz/forward-auth\s*'
+            r'copy_headers Remote-User Remote-Groups\s*\}\s*'
+            rf'@not_admin_aurabot not header_regexp Remote-Groups {admins_group}\s*'
+            r'respond @not_admin_aurabot 403\s*reverse_proxy 127\.0\.0\.1:3080\s*\{\s*'
+            r'header_up Host \{http\.request\.hostport\}\s*\}\s*\}\s*\}',
+        )
+        self.assertLess(caddy.index('handle @aurabot'), caddy.index('handle @dsh'))
+
+        admins_rule, deny_rule = config['access_control']['rules'][:2]
+        self.assertEqual(admins_rule['subject'], ['group:admins'])
+        self.assertEqual(admins_rule['policy'], 'one_factor')
+        self.assertEqual(deny_rule['policy'], 'deny')
+        self.assertNotIn('subject', deny_rule)
+        for rule in (admins_rule, deny_rule):
+            self.assertIn(r'^(?i:/aurabot)([/?].*)?$', rule['resources'])
 
     def test_release_tree_has_no_credentials_or_internal_endpoints(self):
         required_ignores = {'.venv/', 'data/', '*.sqlite*', '.env', '.env.*', '!.env.example', '*.pem',

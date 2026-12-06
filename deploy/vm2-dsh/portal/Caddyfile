@@ -32,6 +32,21 @@ https://portal.example.invalid {
 			reverse_proxy 127.0.0.1:9091
 		}
 
+		@aurabot path /aurabot /aurabot/*
+		handle @aurabot {
+			route {
+				forward_auth 127.0.0.1:9091 {
+					uri /auth/api/authz/forward-auth
+					copy_headers Remote-User Remote-Groups
+				}
+				@not_admin_aurabot not header_regexp Remote-Groups `(^|[,\s])admins([,\s]|$)`
+				respond @not_admin_aurabot 403
+				reverse_proxy 127.0.0.1:3080 {
+					header_up Host {http.request.hostport}
+				}
+			}
+		}
+
 		redir /dsh /dsh/ 302
 		@dsh path /dsh/*
 		handle @dsh {
