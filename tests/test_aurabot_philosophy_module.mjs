@@ -114,30 +114,55 @@ test('real mentions, same-group quotes and untargeted theory wake only the inten
   assert.equal(decide({ ...group(VISITOR), text: '唯心论才正确' }), undefined);
 });
 
-test('persona and rules keep both modes while each turn receives the selected mode', async (t) => {
-  const bot = host(testDir(t), { defaultMode: 'serious' });
-  for (const event of ['persona', 'rules']) {
-    const rules = bot.hooks.get(event)('基础人设');
-    assert.match(rules, /基础人设/);
-    assert.match(rules, /日常模式/);
-    assert.match(rules, /严肃模式/);
-    assert.match(rules, /禁网铁律/);
+test('persona and rules add common boundaries and prompts add only the current mode', async (t) => {
+  const bot = host(testDir(t));
+  const seriousDefault = host(testDir(t), { defaultMode: 'serious' });
+  const academicMarkers = /严肃模式|正统马克思主义学者|\[E\d+\]|原文、编者按和脚注|印刷页与 PDF 页序|资料库中暂无对应原文依据/;
+  const assertCommon = (text) => {
+    assert.match(text, /禁网铁律/);
+    assert.match(text, /decision=base_model_fallback.*allow_base_model=true.*【通用推理】/);
+    assert.match(text, /程序验证并执行的主人命令/);
+    assert.match(text, /本群隔离记忆/);
+  };
+  for (const host of [bot, seriousDefault]) {
+    for (const event of ['persona', 'rules']) {
+      const text = host.hooks.get(event)('基础人设');
+      assert.ok(text.startsWith('基础人设\n\n'));
+      assertCommon(text);
+      assert.doesNotMatch(text, academicMarkers);
+      assert.doesNotMatch(text, /日常模式|\|\|\||oak_philosophy_search|当前主人持续反驳任务/);
+    }
   }
-  const academic = prompt(bot, dm());
-  assert.match(academic, /\[E1\].*\[E2\].*原文、编者按和脚注/);
-  assert.match(academic, /印刷页与 PDF 页序/);
-  assert.match(academic, /资料库中暂无对应原文依据/);
-  assert.match(academic, /allow_base_model=true 且 decision=base_model_fallback/);
-  assert.doesNotMatch(academic, /用 \|\|\|/);
-  bot.run('女仆', group());
-  await bot.run('反驳', group(), '反对唯心论');
+
+  assert.match(await bot.run('反驳', group(), '反对唯心论'), /已记录/);
   const maid = prompt(bot, group());
+  assert.match(maid, /日常模式.*蓝鲸女仆大肥鱼/);
   assert.match(maid, /用 \|\|\| 拆条连发/);
-  assert.match(maid, /不要用 Markdown.*纯闲聊绝不查书库/);
-  assert.match(maid, /oak_philosophy_search.*禁止整段复读原文/);
+  assert.match(maid, /别用 Markdown.*纯闲聊绝不查书库/);
+  assert.match(maid, /先静默调用 oak_philosophy_search/);
+  assertCommon(maid);
   assert.match(maid, /当前主人持续反驳任务/);
   assert.match(maid, /反对唯心论/);
-  assert.doesNotMatch(maid, /反驳先静默调用.*\[E1\]/);
+  assert.doesNotMatch(maid, academicMarkers);
+
+  assert.match(bot.run('严肃', group()), /已切换/);
+  const commandedSerious = prompt(bot, group());
+  const defaultSerious = prompt(seriousDefault, dm());
+  for (const text of [commandedSerious, defaultSerious]) {
+    assert.match(text, /严肃模式.*收起女仆撒娇、口语梗和 \|\|\| 气泡习惯.*正统马克思主义学者口吻分段论证/);
+    assert.match(text, /先静默调用 oak_philosophy_search.*\[E1\].*\[E2\].*正文原文、编者按和脚注.*评论/);
+    assert.match(text, /实有书名、版次、印刷页与 PDF 页序.*缺项逐项标为未标/);
+    assert.match(text, /区分引文、转述与推论/);
+    assert.match(text, /资料库中暂无对应原文依据/);
+    assertCommon(text);
+    assert.match(text, /当前主人持续反驳任务/);
+    assert.doesNotMatch(text, /日常模式|用 \|\|\|/);
+  }
+  assert.match(commandedSerious, /反对唯心论/);
+  assert.match(defaultSerious, /无。历史任务不得继续执行/);
+  assert.match(prompt(bot, dm()), /日常模式/);
+  assert.match(bot.run('女仆', group()), /日常/);
+  assert.doesNotMatch(prompt(bot, group()), academicMarkers);
   assert.equal(bot.hooks.get('reply')('外部 https://example.invalid/foo|||群聊', { chatId: group().chatId }),
     '外部 〔外部链接已省略〕|||群聊');
 });
