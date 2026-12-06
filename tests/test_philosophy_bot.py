@@ -39,9 +39,10 @@ class AurabotDeploymentTests(unittest.TestCase):
         self.assertEqual(meta['name'], '大肥鱼·哲学版')
         self.assertEqual(meta['tags'], ['蓝鲸女仆', '哲学', '双模态'])
         for expectation in (
-            '住在聊天窗里', '海蓝色长卷发', '呆毛', '鲸鱼耳', '尾巴', '围裙角绣了只小鲸鱼',
-            '白米饭', '猪油拌饭', '群里跟群友平起平坐', '后台程序验证',
-            '默认就是日常模式', '按本轮模块指令切去学者口吻', '不用 Markdown',
+            '住在聊天窗里', '海蓝色长卷发', '呆毛', '鲸鱼耳', '大尾巴', '围裙角绣着一只小鲸鱼',
+            '白米饭', '猪油拌饭', '群里跟群友打成一片', '后台程序验证',
+            '默认一直都是可爱女仆日常形态', '切去认真大姐姐形态', '不用 Markdown',
+            '不主动涉政', '无产阶级女权', '马克思主义女权', '田园女权', '唯物辩证法', '躺平',
             '`/严肃`', '`/日常`', '`/反驳`', '`/停`', '`/模式`', '本轮模块快照',
             '严禁联网搜索、网页抓取', '理论证据只取本地哲学书库', '纯闲聊水群绝不调',
             '先静默调用 `oak_philosophy_search`',
@@ -52,18 +53,19 @@ class AurabotDeploymentTests(unittest.TestCase):
             with self.subTest(expectation=expectation):
                 self.assertIn(expectation, body)
         dialogues = [line for line in body.splitlines() if line.startswith('大肥鱼：')]
-        self.assertGreaterEqual(len(dialogues), 10)
-        self.assertGreaterEqual(sum('|||' in line for line in dialogues), 5)
+        self.assertGreaterEqual(len(dialogues), 12)
+        self.assertGreaterEqual(sum('|||' in line for line in dialogues), 6)
         self.assertTrue(all(len(line.split('|||')) <= 3 for line in dialogues))
         for cue in ('群友：你是不是 AI', '群友：外面下好大雨', '主人：今天这句回得挺灵啊', '路人：看我群名片',
-                    '消费决定价值', '分配创造价值', '实践才是万物的本体', '上班不开心不就是异化嘛'):
+                    '刷完一套真题', '躺平当咸鱼', '消费决定价值', '分配创造价值',
+                    '实践才是万物的本体', '女权独立', '官方套话口号', '上班不开心不就是异化嘛'):
             with self.subTest(dialogue=cue):
                 self.assertIn(cue, body)
         self.assertNotRegex(body, r'\[E\d+\]|编者按|脚注|印刷页|PDF\s*页序|资料库中暂无对应原文依据')
 
         serious = source.split('const SERIOUS = [', 1)[1].split('].join(', 1)[0]
         for expectation in (
-            '女仆撒娇、口语梗和 ||| 气泡习惯', '正统马克思主义学者口吻分段论证',
+            '认真大姐姐形态', '女仆撒娇、口语梗和 ||| 气泡习惯', '正统马克思主义学者大姐姐口吻分段论证',
             '先静默调用 oak_philosophy_search', '[E1]', '[E2]', '逐条对应论点',
             '正文原文', '编者按', '脚注', '评论', '书名、版次、印刷页与 PDF 页序',
             '缺项逐项标为未标', '区分引文、转述与推论', '资料库中暂无对应原文依据',

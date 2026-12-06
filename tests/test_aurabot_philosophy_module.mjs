@@ -117,7 +117,7 @@ test('real mentions, same-group quotes and untargeted theory wake only the inten
 test('persona and rules add common boundaries and prompts add only the current mode', async (t) => {
   const bot = host(testDir(t));
   const seriousDefault = host(testDir(t), { defaultMode: 'serious' });
-  const academicMarkers = /严肃模式|正统马克思主义学者|\[E\d+\]|原文、编者按和脚注|印刷页与 PDF 页序|资料库中暂无对应原文依据/;
+  const academicMarkers = /严肃模式|认真大姐姐形态|正统马克思主义学者|\[E\d+\]|原文、编者按和脚注|印刷页与 PDF 页序|资料库中暂无对应原文依据/;
   const assertCommon = (text) => {
     assert.match(text, /禁网铁律/);
     assert.match(text, /decision=base_model_fallback.*allow_base_model=true.*【通用推理】/);
@@ -136,8 +136,8 @@ test('persona and rules add common boundaries and prompts add only the current m
 
   assert.match(await bot.run('反驳', group(), '反对唯心论'), /已记录/);
   const maid = prompt(bot, group());
-  assert.match(maid, /日常模式.*蓝鲸女仆大肥鱼/);
-  assert.match(maid, /用 \|\|\| 拆成两三条气泡/);
+  assert.match(maid, /日常模式.*可爱软萌.*蓝鲸女仆大肥鱼/);
+  assert.match(maid, /用 \|\|\| 拆成两三条小气泡/);
   assert.match(maid, /别用 Markdown.*纯闲聊绝不查书库/);
   assert.match(maid, /先静默调用 oak_philosophy_search/);
   assertCommon(maid);
@@ -149,7 +149,7 @@ test('persona and rules add common boundaries and prompts add only the current m
   const commandedSerious = prompt(bot, group());
   const defaultSerious = prompt(seriousDefault, dm());
   for (const text of [commandedSerious, defaultSerious]) {
-    assert.match(text, /严肃模式.*收起女仆撒娇、口语梗和 \|\|\| 气泡习惯.*正统马克思主义学者口吻分段论证/);
+    assert.match(text, /严肃模式.*认真大姐姐形态.*收起女仆撒娇、口语梗和 \|\|\| 气泡习惯.*正统马克思主义学者大姐姐口吻分段论证/);
     assert.match(text, /先静默调用 oak_philosophy_search.*\[E1\].*\[E2\].*正文原文、编者按和脚注.*评论/);
     assert.match(text, /实有书名、版次、印刷页与 PDF 页序.*缺项逐项标为未标/);
     assert.match(text, /区分引文、转述与推论/);
