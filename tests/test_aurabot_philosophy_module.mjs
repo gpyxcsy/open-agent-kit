@@ -59,6 +59,7 @@ function host(dir, settings = {}) {
     run: (name, msg, arg = '') => commands.get(name).run(arg, msg), hooks, quotes, turns, sessions,
     aurabotMemoryAdds,
     emitDsh: (event, ...args) => dshListeners.get(event)?.(...args),
+    emitActivity: (event) => hooks.get('activity')?.(event),
     owner: (value) => { owner = value; },
     dispose: () => dispose(),
     tools(chat, sessionId, level = 'social') {
@@ -335,4 +336,47 @@ test('hard commands /记住 /回忆 use deep mode, compaction auto-stores and re
   assert.equal(mock.requests[4].body.params.name, 'memory_recall');
   const afterCompact = await prompt(bot, dm(), { queryText: '继续' });
   assert.match(afterCompact, /会话刚完成压缩，OAK 自动召回的相关长期记忆.*同步后的记忆内容/s);
+});
+
+test('group half-hour 5-reply cap blocks excess guest triggers and resets when owner chats', async (t) => {
+  const realNow = Date.now;
+  let clock = 1_700_000_000_000;
+  Date.now = () => clock;
+  t.after(() => { Date.now = realNow; });
+
+  const bot = host(testDir(t));
+  const decide = (msg) => bot.hooks.get('group/decide')({ reply: true, mode: 'must', reason: 'test' }, { msg });
+
+  // 5 outgoing replies in group:20001 within 30 minutes
+  for (let i = 0; i < 5; i++) {
+    assert.equal(decide(group(VISITOR)), undefined);
+    bot.emitActivity({ kind: 'out', chatId: group().chatId, reply: `r${i}` });
+    clock += 60_000;
+  }
+  assert.match(bot.run('模式', group()), /本半小时已回 5\/5 次/);
+
+  // 6th visitor message (even with active /反驳 directive) is blocked by half-hour cap
+  await bot.run('反驳', { ...group(), atTargets: [{ qq: VISITOR, name: '路人' }] }, '@路人 论点');
+  const blocked = decide({ ...group(VISITOR), text: '唯心论' });
+  assert.deepEqual(blocked, { reply: false, mode: 'none', reason: 'oak-half-hour-limit-5' });
+
+  // Unrelated group 20002 is unaffected
+  assert.equal(decide(group(VISITOR, '20002')), undefined);
+
+  // Owner chats in group:20001 -> temporarily lifts cap and resets 30-minute timer
+  assert.equal(decide(group(OWNER)), undefined);
+  bot.emitActivity({ kind: 'out', chatId: group().chatId, reply: '主人回复不计入额度' });
+  assert.match(bot.run('模式', group()), /本半小时已回 0\/5 次/);
+
+  // After owner resets timer, visitor gets fresh 5-reply budget
+  const resumed = decide({ ...group(VISITOR), text: '唯心论' });
+  assert.deepEqual(resumed, { reply: true, mode: 'must', reason: 'oak-owner-directive' });
+
+  // After 30 minutes elapse without owner, old timestamps expire automatically
+  for (let i = 0; i < 5; i++) {
+    bot.emitActivity({ kind: 'out', chatId: group().chatId, reply: `r2-${i}` });
+  }
+  assert.equal(decide(group(VISITOR)).reply, false);
+  clock += 30 * 60_000 + 1;
+  assert.equal(decide(group(VISITOR)).reply, true);
 });
