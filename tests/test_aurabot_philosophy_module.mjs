@@ -137,7 +137,7 @@ test('persona and rules add common boundaries and prompts add only the current m
   assert.match(await bot.run('反驳', group(), '反对唯心论'), /已记录/);
   const maid = prompt(bot, group());
   assert.match(maid, /日常模式.*蓝鲸女仆大肥鱼/);
-  assert.match(maid, /用 \|\|\| 拆条连发/);
+  assert.match(maid, /用 \|\|\| 拆成两三条气泡/);
   assert.match(maid, /别用 Markdown.*纯闲聊绝不查书库/);
   assert.match(maid, /先静默调用 oak_philosophy_search/);
   assertCommon(maid);
