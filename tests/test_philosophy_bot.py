@@ -33,8 +33,23 @@ class AurabotDeploymentTests(unittest.TestCase):
         module = deploy / 'aurabot-modules/oak-philosophy/index.mjs'
         persona = deploy / 'aurabot-personas/phil-maid.md'
         self.assertIn("id: 'oak-philosophy'", module.read_text(encoding='utf-8'))
-        head = persona.read_text(encoding='utf-8').split('---', 2)[1]
-        self.assertEqual(yaml.safe_load(head)['name'], '大肥鱼·哲学版')
+        _, head, body = persona.read_text(encoding='utf-8').split('---', 2)
+        meta = yaml.safe_load(head)
+        self.assertEqual(meta['name'], '大肥鱼·哲学版')
+        self.assertEqual(meta['tags'], ['蓝鲸女仆', '哲学', '双模态'])
+        self.assertGreaterEqual(len(body.strip()), 2200)
+        for expectation in (
+            '海蓝色长卷发', '今天吃白米饭没有？', '菜别盖住米饭！', '后台程序验证',
+            '禁止 AI 腔', '`|||`', '三连追问拆台', '对事不对人',
+            '`casual`', '`/严肃` 进入 `serious`', '`/日常` 切回', '`/反驳`',
+            '绝不调用 `oak_philosophy_search`', '先静默调用 `oak_philosophy_search`',
+            '`[E1]`、`[E2]`', '正文（原文）、编者按、脚注与评论', '印刷页码和 PDF 页序',
+            '资料库中暂无对应原文依据', '严禁联网搜索',
+            '`decision=base_model_fallback` 与 `allow_base_model=true`', '`【通用推理】`',
+            '`oak_memory_remember`', '不在群中披露主人私聊记忆',
+        ):
+            with self.subTest(expectation=expectation):
+                self.assertIn(expectation, body)
         guide = (ROOT / 'docs/PHILOSOPHY_BOT_GUIDE.md').read_text(encoding='utf-8')
         self.assertIn('Aurabot + NapCat', guide)
         self.assertIn('aurabot-personas/phil-maid.md', guide)
