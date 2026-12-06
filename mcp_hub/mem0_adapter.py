@@ -141,7 +141,10 @@ class SQLiteMemoryAdapter:
     @staticmethod
     def _merge_metadata(old, item):
         return replace(old, utility_score=max(old.utility_score, item.utility_score),
-                       resolved=old.resolved or item.resolved)
+                       resolved=old.resolved or item.resolved,
+                       is_pinned=old.is_pinned or item.is_pinned,
+                       source_type='verified_case' if 'verified_case' in (old.source_type, item.source_type) else old.source_type,
+                       stability_days=max(old.stability_days, item.stability_days))
 
     def _reconcile(self, item, items):
         query = _reconciliation_terms(item.content)
@@ -194,7 +197,7 @@ class SQLiteMemoryAdapter:
         with self._lock, self._db:
             return [mid for mid in valid_ids if self._db.execute('DELETE FROM memories WHERE user_id=? AND id=?', (user_id, mid)).rowcount]
 
-    def touch_ids(self, user_id, ids, *, now=None, cooldown_hours=12.0):
+    def touch_ids(self, user_id, ids, *, now=None, cooldown_hours=12.0, boost=1.6):
         safe_identifier(user_id)
         valid_ids = dict.fromkeys(safe_identifier(mid) for mid in ids)
         timestamp = now or datetime.now(UTC)
@@ -205,7 +208,7 @@ class SQLiteMemoryAdapter:
                 row = self._db.execute('SELECT payload FROM memories WHERE user_id=? AND id=?',
                                        (user_id, mid)).fetchone()
                 if row is not None:
-                    item = reinforce(self._decode(row[0]), timestamp, cooldown_hours=cooldown_hours)
+                    item = reinforce(self._decode(row[0]), timestamp, cooldown_hours=cooldown_hours, boost=boost)
                     self._save(item)
                     touched[mid] = item
         return touched
@@ -312,8 +315,8 @@ class Mem0Adapter:
             return [(touched[item.memory_id], score) for item, score in ranked if item.memory_id in touched]
         return ranked
 
-    def touch_ids(self, user_id, ids, *, now=None, cooldown_hours=12.0):
-        return self.metadata.touch_ids(user_id, ids, now=now, cooldown_hours=cooldown_hours)
+    def touch_ids(self, user_id, ids, *, now=None, cooldown_hours=12.0, boost=1.6):
+        return self.metadata.touch_ids(user_id, ids, now=now, cooldown_hours=cooldown_hours, boost=boost)
 
     def delete_ids(self, user_id, ids):
         known = {item.memory_id for item in self.list_items(user_id)}

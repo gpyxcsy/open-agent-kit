@@ -34,8 +34,10 @@ TOOLS = {
         query=TEXT, limit={'type': 'integer', 'minimum': 1, 'maximum': 25},
         max_tokens={'type': 'integer', 'minimum': 1, 'maximum': 4000,
                     'description': 'Defaults to 1200, or 500 in brief mode.'}, zone=ID,
-        brief={'type': 'boolean', 'default': False}, memory_id=ID, **OWNER)),
-    'memory_remember': ('Store a verified personal preference or fact.', _schema({'content': TEXT}, zone=ID, **OWNER)),
+        brief={'type': 'boolean', 'default': False}, memory_id=ID,
+        deep={'type': 'boolean', 'default': False}, **OWNER)),
+    'memory_remember': ('Store a verified personal preference or fact.', _schema(
+        {'content': TEXT}, zone=ID, deep={'type': 'boolean', 'default': False}, **OWNER)),
     'distill_and_promote': ('Redact and archive a reproducible case.', _schema({'content': TEXT}, zone=ID, **OWNER)),
     'run_retention_prune': ('Apply retention to the authenticated user’s memory zone.', _schema(zone=ID, **OWNER)),
     'runtime_switches': ('Get hot runtime controls and cache generation.', _schema()),

@@ -145,9 +145,15 @@ class RAGMemoryService:
                      math.isfinite(item.score) and self.confidence <= item.score <= 1 and
                      not unsafe_reason(f'{item.source}\n{item.text}'))
 
-    def _touch_memory(self, user, ids):
+    def _touch_memory(self, user, ids, *, deep=False):
         touch_ids = getattr(self.memory, 'touch_ids', None)
         if ids and callable(touch_ids):
+            if deep:
+                try:
+                    touch_ids(user, ids, cooldown_hours=0.0, boost=2.0)
+                    return
+                except TypeError:
+                    pass
             touch_ids(user, ids)
 
     def record_turn(self, principal, session_id, content, *, resolved=False, utility_score=0.0):
@@ -207,7 +213,7 @@ class RAGMemoryService:
                               'no_high_confidence_evidence', public_only=public_only, budget=budget)
 
     def memory_recall(self, principal, query=None, *, limit=5, requested_user_id=None,
-                      max_tokens=None, zone=None, brief=False, memory_id=None):
+                      max_tokens=None, zone=None, brief=False, memory_id=None, deep=False):
         if not isinstance(principal, Principal) or requested_user_id not in (None, principal.user_id):
             return self._refused('unauthorized_scope')
         if query is not None and (reason := self._guard(principal, query, requested_user_id)):
@@ -229,7 +235,13 @@ class RAGMemoryService:
             return {**self._refused('memory_disabled'), **profile}
         user = principal.user_id
         brief = bool(brief and memory_id is None)
-        budget = min(_MAX_RECALL_TOKENS, max_tokens if max_tokens is not None else (500 if brief else 1200))
+        deep = bool(deep)
+        if deep:
+            limit = max(limit, 12)
+            default_budget = 500 if brief else 2400
+        else:
+            default_budget = 500 if brief else 1200
+        budget = min(_MAX_RECALL_TOKENS, max_tokens if max_tokens is not None else default_budget)
         if memory_id is not None:
             matches = [(item, 1.) for item in self.memory.list_items(user, zone) if item.memory_id == memory_id]
         elif brief and (query is None or query.strip().casefold() in {'recent', '*'}):
@@ -241,8 +253,9 @@ class RAGMemoryService:
             matches = [(item, min(1., retention_score(item, now))) for item in recent]
         else:
             options = {'zone': zone} if zone is not None else {}
+            min_score = 0.08 if deep else _RECALL_MIN_SCORE
             matches = [(item, score) for item, score in self.memory.search(user, query, limit=25, touch=False, **options)
-                       if isinstance(score, (int, float)) and _RECALL_MIN_SCORE <= score <= 1]
+                       if isinstance(score, (int, float)) and min_score <= score <= 1]
             matches.sort(key=lambda row: (-row[1], row[0].memory_id))
         key = 'summary' if brief else 'content'
         rows = []
@@ -259,13 +272,17 @@ class RAGMemoryService:
         items, metrics = _fit_rows(rows, key, budget, item_budget=_BRIEF_ITEM_TOKENS if brief else None,
                                    limit=max(1, min(25, limit)))
         if not brief:
-            self._touch_memory(user, [item['memory_id'] for item in items])
+            self._touch_memory(user, [item['memory_id'] for item in items], deep=deep)
         return {'decision': 'recalled', 'items': items, **metrics, **profile}
 
-    def memory_remember(self, principal, content, *, zone='personal', requested_user_id=None):
+    def memory_remember(self, principal, content, *, zone='personal', requested_user_id=None, deep=False):
+        if deep:
+            return self._remember(principal, content, zone, requested_user_id, 'verified_case', .95,
+                                  resolved=True, is_pinned=True, stability_days=90.0)
         return self._remember(principal, content, zone, requested_user_id, 'user_explicit', .7)
 
-    def _remember(self, principal, content, zone, requested_user_id, source, utility, *, resolved=False, invalidate=True):
+    def _remember(self, principal, content, zone, requested_user_id, source, utility, *,
+                  resolved=False, invalidate=True, is_pinned=False, stability_days=30.0):
         reason = self._guard(principal, content, requested_user_id)
         if reason:
             return self._refused(reason)
@@ -273,7 +290,8 @@ class RAGMemoryService:
             return self._refused('memory_disabled')
         try:
             item = MemoryItem.create(principal.user_id, zone, content, source_type=source,
-                                     utility_score=utility, resolved=resolved)
+                                     utility_score=utility, resolved=resolved,
+                                     is_pinned=is_pinned, stability_days=stability_days)
         except ValueError:
             return self._refused('invalid_memory_metadata')
         try:

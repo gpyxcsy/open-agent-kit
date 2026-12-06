@@ -76,8 +76,32 @@ class ProgressiveRecallTests(unittest.TestCase):
             return server.dispatch({'id': 1, 'jsonrpc': '2.0', 'method': 'tools/call',
                                     'params': {'name': name, 'arguments': arguments}})
         self.assertIn('result', call('memory_recall', {'brief': True, 'zone': 'handoff', 'max_tokens': 500}))
+        self.assertIn('result', call('memory_recall', {'query': 'recent', 'deep': True}))
+        self.assertIn('result', call('memory_remember', {'content': 'deep preference', 'deep': True}))
         self.assertIn('error', call('memory_recall', {'query': 'recent', 'max_tokens': 4001}))
         self.assertIn('result', call('smart_rag_query', {'query': 'Redis', 'session_id': 'x', 'max_evidence_tokens': 75}))
+
+    def test_deep_remember_and_deep_recall_boost_retention_and_budget(self):
+        stored = self.service.memory_remember(self.alice, 'Deep philosophy preference on materialism', deep=True)
+        self.assertEqual(stored['decision'], 'stored')
+        item, = self.memory.list_items('alice', 'personal')
+        self.assertTrue(item.is_pinned)
+        self.assertTrue(item.resolved)
+        self.assertEqual(item.source_type, 'verified_case')
+        self.assertEqual(item.stability_days, 90.0)
+        self.assertGreaterEqual(item.utility_score, .95)
+
+        for index in range(8):
+            self.store(f'Deep note #{index}: materialism context detail', zone='personal')
+        normal = self.service.memory_recall(self.alice, 'materialism', zone='personal')
+        deep = self.service.memory_recall(self.alice, 'materialism', zone='personal', deep=True)
+        self.assertEqual(normal['budget_tokens'], 1200)
+        self.assertEqual(deep['budget_tokens'], 2400)
+        self.assertGreater(len(deep['items']), len(normal['items']))
+        refreshed = next(row for row in self.memory.list_items('alice', 'personal') if row.memory_id == item.memory_id)
+        # Normal recall within 12h cooldown does not reinforce; deep recall bypasses cooldown with 2.0x boost.
+        self.assertEqual(refreshed.access_count, 1)
+        self.assertEqual(refreshed.stability_days, 180.0)
 
     def test_auto_flush_only_after_eviction_and_query_uses_new_epoch(self):
         with tempfile.TemporaryDirectory() as folder:

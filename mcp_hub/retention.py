@@ -49,16 +49,18 @@ class MemoryItem:
                    source_type, utility_score, digest, resolved, float(stability_days))
 
 
-def reinforce(item, now, *, cooldown_hours=12.0):
-    if not math.isfinite(cooldown_hours) or cooldown_hours <= 0:
+def reinforce(item, now, *, cooldown_hours=12.0, boost=1.6):
+    if not math.isfinite(cooldown_hours) or cooldown_hours < 0:
         raise ValueError('invalid_cooldown')
+    if not math.isfinite(boost) or boost < 1.0:
+        raise ValueError('invalid_boost')
     previous = item.last_reinforced_at or item.last_accessed_at
     if now < item.last_accessed_at:
         return item
-    if (now - previous).total_seconds() < cooldown_hours * 3600:
+    if cooldown_hours > 0 and (now - previous).total_seconds() < cooldown_hours * 3600:
         return replace(item, last_accessed_at=now, last_reinforced_at=previous)
     return replace(item, last_accessed_at=now, last_reinforced_at=now,
-                   access_count=item.access_count + 1, stability_days=min(365., item.stability_days * 1.6))
+                   access_count=item.access_count + 1, stability_days=min(365., item.stability_days * boost))
 
 
 def retention_score(item, now, *, half_life_days=None) -> float:

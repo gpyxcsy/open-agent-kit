@@ -52,6 +52,9 @@ class AurabotDeploymentTests(unittest.TestCase):
         ):
             with self.subTest(expectation=expectation):
                 self.assertIn(expectation, body)
+        self.assertIn('/记住', source)
+        self.assertIn('/回忆', source)
+        self.assertIn('compaction/summary', source)
         dialogues = [line for line in body.splitlines() if line.startswith('大肥鱼：')]
         self.assertGreaterEqual(len(dialogues), 12)
         self.assertGreaterEqual(sum('|||' in line for line in dialogues), 6)
