@@ -27,6 +27,19 @@ ROOT = Path(__file__).resolve().parents[1]
 COLLECTION = 'philosophy_chunks_v1'
 
 
+class AurabotDeploymentTests(unittest.TestCase):
+    def test_module_and_persona_are_packaged_and_documented(self):
+        deploy = ROOT / 'deploy/vm2-dsh'
+        module = deploy / 'aurabot-modules/oak-philosophy/index.mjs'
+        persona = deploy / 'aurabot-personas/phil-maid.md'
+        self.assertIn("id: 'oak-philosophy'", module.read_text(encoding='utf-8'))
+        head = persona.read_text(encoding='utf-8').split('---', 2)[1]
+        self.assertEqual(yaml.safe_load(head)['name'], '大肥鱼·哲学版')
+        guide = (ROOT / 'docs/PHILOSOPHY_BOT_GUIDE.md').read_text(encoding='utf-8')
+        self.assertIn('Aurabot + NapCat', guide)
+        self.assertIn('aurabot-personas/phil-maid.md', guide)
+
+
 def make_docx(path, *, author='马克思', title='政治经济学选读', extra_lines=(),
               body_lines=('商品具有使用价值和价值。' * 100,), referenced_text='商品的二重性与生产条件相关。'):
     word = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'

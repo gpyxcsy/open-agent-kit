@@ -41,8 +41,17 @@ python -m pipelines.philosophy_ingest --source-dir .\corpus --out-md-dir .\data\
    ```
 
 2. Web 侧启用仓库 Bundle，在新会话选择“正统马克思主义学者”。独占 Web 实例可通过 `OAK_WEB_USER_ID` 指定可信主体。Admin 侧可将 `active_persona` 设为 `orthodox_marxist`，供 `Gateway` 自动映射为 SDK 的 `orthodox-marxist`。SDK 进程通过哲学专用地址连接。
-3. QQ 接入时，由部署适配器验签并使用真实的平台主体检查 `ConfigStore.is_channel_authorized(user_id, 'qq')`，授权后传给受信代码中的 `gateway.run('qq', user_id, text, preset='orthodox-marxist')`。授权策略应由服务端配置。飞书可以采用同样的经授权路由，现有通用飞书 worker 仍用 `channel-chat`。按平台和主体稳定划分会话。外部用户部署应使用独立 SDK 进程及其工具约束，授权范围按渠道单独配置。
+3. 路线 A 由 QQ 部署适配器验签并使用真实的平台主体检查 `ConfigStore.is_channel_authorized(user_id, 'qq')`，授权后传给受信代码中的 `gateway.run('qq', user_id, text, preset='orthodox-marxist')`。授权策略应由服务端配置。飞书可以采用同样的经授权路由，现有通用飞书 worker 仍用 `channel-chat`。按平台和主体稳定划分会话。外部用户部署应使用独立 SDK 进程及其工具约束，授权范围按渠道单独配置。
 4. 用“商品的二重性是什么”“物质第一性如何理解”检查真实返回的文献类型与定位，并用常规运维问题验证未串库。把同一版次、页码或章节与源文件、JSONL 对照后再对外开放。
+
+## 路线 B：Aurabot + NapCat
+
+1. 在 VM-2 按本页“双 VM 架构”准备哲学私有 MCP。监听 `127.0.0.1:8073`，设置 `OAK_DOCS_COLLECTION=philosophy_chunks_v1`、`MCP_TRUST_HTTP_IDENTITY=1` 和独立的 `MCP_HTTP_TOKEN`。只让受信客户端连接这个服务，勿将可信身份入口发布到公网代理。使用向量记忆时，配置独立的 `MEM0_URL` 和对应的 `MEM0_TOKEN`，并确认 Mem0 服务以 `mem0_longterm_v1` 为向量集合。OAK 负责记忆写入、召回和 FSRS 半衰期留存策略。
+2. 在 Aurabot v1.3.2 的连接面板对接 NapCat 的 OneBot 11 正向 WebSocket，按网关配置认证，设置机器人 QQ、主人 QQ 与允许聊天的私聊和群名单。将 [oak-philosophy 模块目录](../deploy/vm2-dsh/aurabot-modules/oak-philosophy/) 复制到 `~/.dsh/plugins-data/aurabot/modules/`，在“已安装”确认模块已启动。将 [哲学人格卡](../deploy/vm2-dsh/aurabot-personas/phil-maid.md) 复制到同一数据根下的 `personas/`，在“人格”选择“大肥鱼·哲学版”。如 DSH 设置了独立数据根，使用实际 Aurabot 数据目录。
+3. 模块的 `mcpUrl`、`mcpToken` 优先读取 Aurabot 面板设置，空值回退到 `OAK_PHILOSOPHY_MCP_URL`、`OAK_PHILOSOPHY_MCP_TOKEN`。默认地址为 `http://127.0.0.1:8073/mcp`，令牌应与服务端一致。HTTP 只允许回环地址，异机可信端点使用 HTTPS。`defaultMode` 默认为 `casual`。群聊和允许的其他私聊需要使用可调用扩展工具的权限等级，纯聊天等级没有检索工具。
+4. 在运行 Aurabot 的同一 DSH 实例应用下节的禁网补丁。该执行守卫拦截 Web 搜索和抓取工具，模块只访问管理员指定的 MCP 端点。群聊名单、停用、禁言和发送节流仍由 Aurabot 管理。路由、工作区及其他可联网的插件需按部署的出站政策限制。
+5. 主人在目标聊天使用 `/严肃`、`/日常` 切换，用 `/模式` 查看。`/反驳 @目标 论点` 需在 QQ 里实际提及目标，也可写 `@QQ号` 或引用同群发言后发送命令。无具体目标时，模块用本地理论词规则判断群聊唤醒。用 `/停` 清除任务。模式与任务按聊天保存在 `modules-data/oak-philosophy/state.json`。重启后可用 `/模式` 检查状态。
+6. 检索身份由 Aurabot 的会话元数据生成，主人私聊用主人 QQ，群聊用 `group-群号`，其他私聊用 `qq-发送者QQ`。个人向量记忆只在主人私聊开放。群聊里仅当本轮发言者全为主人时可访问当前群自己的隔离记忆，混合轮次及其他私聊一律拒绝记忆调用。现场验收时检查主人与群友同轮不会写入记忆，并在严肃模式核对原文类型和双页码。
 
 ## 禁用联网搜索与网页抓取
 

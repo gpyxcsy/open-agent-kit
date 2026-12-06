@@ -489,6 +489,10 @@ class PortalTemplateTests(unittest.TestCase):
         for directory in ('admin_panel', 'mcp_hub', 'pipelines', 'gateways', 'deploy', 'dsh-bundle', 'docs'):
             files.extend(path for path in (ROOT / directory).rglob('*')
                          if path.is_file() and '__pycache__' not in path.parts)
+        self.assertLessEqual({
+            ROOT / 'deploy/vm2-dsh/aurabot-modules/oak-philosophy/index.mjs',
+            ROOT / 'deploy/vm2-dsh/aurabot-personas/phil-maid.md',
+        }, set(files), 'Aurabot deployment templates must be covered by the release scan')
         allowed_bindings = {'127.0.0.1', '0.0.0.0', '::1', '::'}
         security_module = ROOT / 'mcp_hub/security.py'
         for path in files:
