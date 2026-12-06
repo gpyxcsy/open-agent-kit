@@ -136,11 +136,11 @@ test('real mentions, same-group quotes and untargeted theory wake only the inten
 test('persona and rules add common boundaries and prompts add only the current mode', async (t) => {
   const bot = host(testDir(t));
   const seriousDefault = host(testDir(t), { defaultMode: 'serious' });
-  const academicMarkers = /严肃模式|认真大姐姐形态|正统马克思主义学者|\[E\d+\]|原文、编者按和脚注|印刷页与 PDF 页序|资料库中暂无对应原文依据/;
+  const academicMarkers = /严肃模式|认真大姐姐形态|正统马克思主义学者|\[E\d+\]|原文、编者按和脚注|印刷页与 PDF 页序|资料库中暂无对应原文依据|【通用推理】/;
   const assertCommon = (text) => {
     assert.match(text, /禁网铁律/);
     assert.match(text, /本地哲学知识库.*绝对核心.*OAK.*为主.*自带记忆.*辅助/s);
-    assert.match(text, /decision=base_model_fallback.*allow_base_model=true.*【通用推理】/);
+    assert.match(text, /decision=base_model_fallback 和 allow_base_model=true/);
     assert.match(text, /程序验证并执行的主人命令/);
     assert.match(text, /本群隔离记忆/);
   };
@@ -158,12 +158,14 @@ test('persona and rules add common boundaries and prompts add only the current m
   const maid = await prompt(bot, group());
   assert.match(maid, /日常模式.*可爱软萌.*蓝鲸女仆大肥鱼/);
   assert.match(maid, /分条连发必须用 \|\|\| 隔开/);
-  assert.match(maid, /别用 Markdown.*纯闲聊绝不查书库/);
+  assert.match(maid, /别用 Markdown.*纯日常绝不查书库/);
+  assert.match(maid, /绝不输出【通用推理】等方括号标签.*绝不加“书库里没原文/);
   assert.match(maid, /先静默调用 oak_philosophy_search/);
   assertCommon(maid);
   assert.match(maid, /当前主人持续反驳任务/);
   assert.match(maid, /反对唯心论/);
-  assert.doesNotMatch(maid, academicMarkers);
+  assert.doesNotMatch(maid, /严肃模式|认真大姐姐形态|正统马克思主义学者|\[E\d+\]|原文、编者按和脚注|印刷页与 PDF 页序|资料库中暂无对应原文依据/);
+  assert.doesNotMatch(maid, /才可补充.*【通用推理】/);
 
   assert.match(bot.run('严肃', group()), /已切换/);
   const commandedSerious = await prompt(bot, group());
@@ -173,7 +175,7 @@ test('persona and rules add common boundaries and prompts add only the current m
     assert.match(text, /先静默调用 oak_philosophy_search.*\[E1\].*\[E2\].*正文原文、编者按和脚注.*评论/);
     assert.match(text, /实有书名、版次、印刷页与 PDF 页序.*缺项逐项标为未标/);
     assert.match(text, /区分引文、转述与推论/);
-    assert.match(text, /资料库中暂无对应原文依据/);
+    assert.match(text, /资料库中暂无对应原文依据.*【通用推理】/);
     assertCommon(text);
     assert.match(text, /当前主人持续反驳任务/);
     assert.doesNotMatch(text, /日常模式|用 \|\|\|/);
@@ -182,9 +184,12 @@ test('persona and rules add common boundaries and prompts add only the current m
   assert.match(defaultSerious, /无。历史任务不得继续执行/);
   assert.match(await prompt(bot, dm()), /日常模式/);
   assert.match(bot.run('女仆', group()), /日常/);
-  assert.doesNotMatch(await prompt(bot, group()), academicMarkers);
-  assert.equal(bot.hooks.get('reply')('外部 https://example.invalid/foo|||群聊', { chatId: group().chatId }),
+  assert.doesNotMatch(await prompt(bot, group()), /严肃模式|认真大姐姐形态|正统马克思主义学者|\[E\d+\]|原文、编者按和脚注|印刷页与 PDF 页序|资料库中暂无对应原文依据/);
+  assert.equal(bot.hooks.get('reply')('【通用推理】外部 https://example.invalid/foo|||群聊', { chatId: group().chatId }),
     '外部 〔外部链接已省略〕|||群聊');
+  bot.run('严肃', group());
+  assert.equal(bot.hooks.get('reply')('【通用推理】严谨推演', { chatId: group().chatId }), undefined);
+  bot.run('日常', group());
 });
 
 async function mockMcp(t) {

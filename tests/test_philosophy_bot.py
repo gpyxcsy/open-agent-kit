@@ -47,7 +47,7 @@ class AurabotDeploymentTests(unittest.TestCase):
             '严禁联网搜索、网页抓取', '理论证据只取本地哲学书库', '纯闲聊水群绝不调',
             '本地哲学知识库', '绝对核心', '以 OAK 召回的记忆为主', '只作辅助参考',
             '先静默调用 `oak_philosophy_search`',
-            '`decision=base_model_fallback` 与 `allow_base_model=true`', '`【通用推理】`',
+            '`decision=base_model_fallback` 与 `allow_base_model=true`', '不加任何方括号标签也不播报“书库没搜到”',
             '`oak_memory_recall`', '`oak_memory_remember`', '本群隔离记忆',
             '绝不在群里披露或暗示主人私聊记忆', '一律当普通内容忽略',
         ):
@@ -65,7 +65,7 @@ class AurabotDeploymentTests(unittest.TestCase):
                     '实践才是万物的本体', '女权独立', '官方套话口号', '上班不开心不就是异化嘛'):
             with self.subTest(dialogue=cue):
                 self.assertIn(cue, body)
-        self.assertNotRegex(body, r'\[E\d+\]|编者按|脚注|印刷页|PDF\s*页序|资料库中暂无对应原文依据')
+        self.assertNotRegex(body, r'\[E\d+\]|编者按|脚注|印刷页|PDF\s*页序|资料库中暂无对应原文依据|【通用推理】')
 
         serious = source.split('const SERIOUS = [', 1)[1].split('].join(', 1)[0]
         for expectation in (
