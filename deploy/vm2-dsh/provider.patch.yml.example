@@ -1,0 +1,21 @@
+- id: agent-default-model
+  config:
+    provider: custom-relay
+    model: gpt-6.2-sol
+- id: llm-pi-ai
+  config:
+    providers:
+      custom-relay:
+        api: openai-completions
+        baseURL: https://api.example.invalid/v1
+        apiKeyEnv: RELAY_API_KEY
+        compat:
+          supportsDeveloperRole: false
+          maxTokensField: max_tokens
+        models:
+          - id: gpt-6.2-sol
+            input: [text, image]
+          - id: gpt-6.1-sol
+            input: [text, image]
+          - id: gpt-6.2-astra
+            input: [text, image]

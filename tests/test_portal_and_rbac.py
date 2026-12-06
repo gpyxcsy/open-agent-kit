@@ -513,7 +513,10 @@ class PortalTemplateTests(unittest.TestCase):
         self.assertLessEqual({
             ROOT / 'deploy/vm2-dsh/aurabot-modules/oak-philosophy/index.mjs',
             ROOT / 'deploy/vm2-dsh/aurabot-personas/phil-maid.md',
-        }, set(files), 'Aurabot deployment templates must be covered by the release scan')
+            ROOT / 'deploy/vm2-dsh/philosophy.env.example',
+            ROOT / 'deploy/vm2-dsh/provider.patch.yml.example',
+            ROOT / 'deploy/vm2-dsh/systemd/oak-mcp-philosophy.service',
+        }, set(files), 'Aurabot and philosophy deployment templates must be covered by the release scan')
         allowed_bindings = {'127.0.0.1', '0.0.0.0', '::1', '::'}
         security_module = ROOT / 'mcp_hub/security.py'
         for path in files:

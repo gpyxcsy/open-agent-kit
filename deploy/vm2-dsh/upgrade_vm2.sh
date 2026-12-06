@@ -155,6 +155,9 @@ PY
 shopt -s nullglob
 unit_templates=("$staging/source"/deploy/vm2-dsh/systemd/oak-*.service "$staging/source"/deploy/vm2-dsh/systemd/oak-*.timer)
 (( ${#unit_templates[@]} )) || fail 'No systemd unit templates in staged release.'
+if [[ ! -f /etc/open-agent-kit/philosophy.env ]]; then
+  unit_templates=("${unit_templates[@]//*oak-mcp-philosophy.service}")
+fi
 
 # Copy only release components. Leave local files, systemd drop-ins, and data in place.
 for component in "${components[@]}"; do
