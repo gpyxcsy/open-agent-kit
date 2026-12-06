@@ -135,6 +135,12 @@ const refusal = (message) => ({ ok: false, message });
 const textProperty = { type: 'string', minLength: 1, maxLength: 32000 };
 const validText = (value) => typeof value === 'string' && value.trim() && value.length <= 32000;
 
+function renderToolPayload(payload) {
+  if (!payload || typeof payload !== 'object') return '✓';
+  if (payload.ok === false) return payload.message || '调用失败。';
+  return JSON.stringify(payload);
+}
+
 async function mcpCall(api, name, arguments_, identity, timeoutMs = 35_000) {
   try {
     const { url, token } = mcpConfig(api.settings());
@@ -153,7 +159,9 @@ async function mcpCall(api, name, arguments_, identity, timeoutMs = 35_000) {
     }
     const payload = result.result?.structuredContent;
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return refusal('本地哲学 MCP 返回无效结果。');
-    return { ...payload, ok: payload.decision !== 'refused' };
+    const ok = payload.decision !== 'refused';
+    const message = payload.message || JSON.stringify(payload);
+    return { ...payload, ok, message };
   } catch {
     // Transport exceptions may include the configured URL or headers.
     return refusal('无法访问本地哲学 MCP，请检查服务配置。');
@@ -439,6 +447,7 @@ export default {
       const sessionKey = createHash('sha256').update(`aurabot\0${key}\0${sessionId}`).digest('hex');
       const memoryTool = (name, description, property) => api.defineTool({
         name: `oak_${name}`, description, properties: { [property]: textProperty }, required: [property],
+        render: (_args, value) => [{ type: 'text', text: renderToolPayload(value) }],
         execute(args) {
           // The factory is cached per session. Recheck current authorization on execution.
           if (!live() || (group ? hub.turnSendersAllOwner(sessionId) !== true : !api.isOwner(account))) {
@@ -454,6 +463,7 @@ export default {
         api.defineTool({
           name: 'oak_philosophy_search', description: '查询本地哲学书库。理论问题或主人反驳任务时调用，纯闲聊不调用。',
           properties: { query: textProperty }, required: ['query'],
+          render: (_args, value) => [{ type: 'text', text: renderToolPayload(value) }],
           execute(args) {
             const identity = searchIdentity();
             if (!live() || !identifier(identity) || !validText(args?.query)) return refusal('检索身份或参数无效。');

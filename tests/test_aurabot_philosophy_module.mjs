@@ -48,7 +48,10 @@ function host(dir, settings = {}) {
         commands.set(name, command);
       }
     },
-    defineTool: (tool) => tool, tool: (fn) => { factory = fn; },
+    defineTool: (tool) => ({
+      ...tool,
+      rendered: (args, value) => tool.render ? tool.render(args, value) : [{ type: 'text', text: value?.message || '✓' }],
+    }), tool: (fn) => { factory = fn; },
     core: { hub: {
       chatOfSession: (id) => sessions.get(id),
       turnSendersAllOwner: (id) => Boolean(turns.get(id)?.length && turns.get(id).every((qq) => qq === owner)),
@@ -65,6 +68,10 @@ function host(dir, settings = {}) {
     tools(chat, sessionId, level = 'social') {
       sessions.set(sessionId, chat.chatId);
       return Object.fromEntries(factory({ chat, sessionId, level }).map((tool) => [tool.name, tool.execute]));
+    },
+    toolDefs(chat, sessionId, level = 'social') {
+      sessions.set(sessionId, chat.chatId);
+      return Object.fromEntries(factory({ chat, sessionId, level }).map((tool) => [tool.name, tool]));
     },
   };
 }
@@ -217,6 +224,10 @@ test('real MCP POSTs scope identities, memory is gated on each execution and opt
   const groupTools = bot.tools(group(), 'group-session');
   assert.deepEqual(bot.tools(dm(), 'no-tools', 'chat'), {});
   assert.equal((await privateOwner.oak_philosophy_search({ query: '劳动价值', session_id: 'forged' })).decision, 'grounded');
+  const ragDef = bot.toolDefs(dm(), 'owner-session', 'full').oak_philosophy_search;
+  const ragValue = await ragDef.execute({ query: '劳动价值' });
+  assert.match(ragValue.message, /"decision":"grounded"/);
+  assert.match(ragDef.rendered({ query: '劳动价值' }, ragValue)[0].text, /"decision":"grounded"/);
   assert.equal((await privateOther.oak_philosophy_search({ query: '唯物论', requested_user_id: OWNER })).decision, 'grounded');
   assert.equal((await groupTools.oak_philosophy_search({ query: '辩证法' })).decision, 'grounded');
   assert.equal((await privateOwner.oak_memory_remember({ content: '喜欢蓝色', requested_user_id: VISITOR })).decision, 'stored');
@@ -232,7 +243,7 @@ test('real MCP POSTs scope identities, memory is gated on each execution and opt
   assert.equal((await groupTools.oak_memory_remember({ content: '本群讨论史料' })).decision, 'stored');
   assert.equal((await groupTools.oak_memory_recall({ query: '讨论' })).decision, 'recalled');
   assert.deepEqual(mock.requests.map(({ headers, body }) => [headers['x-user-id'], body.params.name]), [
-    [OWNER, 'smart_rag_query'], [`qq-${VISITOR}`, 'smart_rag_query'], ['group-20001', 'smart_rag_query'],
+    [OWNER, 'smart_rag_query'], [OWNER, 'smart_rag_query'], [`qq-${VISITOR}`, 'smart_rag_query'], ['group-20001', 'smart_rag_query'],
     [OWNER, 'memory_remember'], [OWNER, 'memory_recall'], ['group-20001', 'memory_remember'], ['group-20001', 'memory_recall'],
   ]);
   for (const { method, path, headers, body } of mock.requests) {
@@ -245,13 +256,13 @@ test('real MCP POSTs scope identities, memory is gated on each execution and opt
     assert.match(body.id, /^[a-f\d-]{36}$/u);
     assert.equal(body.params.arguments.requested_user_id, undefined);
   }
-  const searches = mock.requests.slice(0, 3).map((request) => request.body.params.arguments);
+  const searches = mock.requests.slice(0, 4).map((request) => request.body.params.arguments);
   assert.deepEqual(searches.map(({ query, force }) => ({ query, force })),
-    ['劳动价值', '唯物论', '辩证法'].map((query) => ({ query, force: true })));
+    ['劳动价值', '劳动价值', '唯物论', '辩证法'].map((query) => ({ query, force: true })));
   searches.forEach(({ session_id }) => assert.match(session_id, /^[a-f0-9]{64}$/u));
   assert.equal(new Set(searches.map(({ session_id }) => session_id)).size, 3);
-  assert.deepEqual(mock.requests[3].body.params.arguments, { content: '喜欢蓝色' });
-  assert.deepEqual(mock.requests[4].body.params.arguments, { query: '颜色偏好' });
+  assert.deepEqual(mock.requests[4].body.params.arguments, { content: '喜欢蓝色' });
+  assert.deepEqual(mock.requests[5].body.params.arguments, { query: '颜色偏好' });
 
   const oversized = bot.tools(group(OWNER, '1'.repeat(128)), 'oversized');
   assert.equal((await oversized.oak_philosophy_search({ query: '哲学' })).ok, false);
@@ -260,7 +271,7 @@ test('real MCP POSTs scope identities, memory is gated on each execution and opt
   assert.equal((await groupTools.oak_memory_remember({ content: '越权' })).ok, false);
   bot.owner(VISITOR);
   assert.equal((await privateOwner.oak_memory_recall({ query: '颜色偏好' })).ok, false);
-  assert.equal(mock.requests.length, 7);
+  assert.equal(mock.requests.length, 8);
 });
 
 test('environment fallback is live, and redirects cannot forward the token', async (t) => {
