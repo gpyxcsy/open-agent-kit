@@ -40,11 +40,11 @@ fi
 if ! id open-agent-kit >/dev/null 2>&1; then
   useradd --system --user-group --home-dir "$state" --shell /usr/sbin/nologin open-agent-kit
 fi
-install -d -m 0750 -o open-agent-kit -g open-agent-kit "$state" "$state/dsh"
+install -d -m 0750 -o open-agent-kit -g open-agent-kit "$state" "$state/dsh" "$state/philosophy"
 install -d -m 0755 "$app"
 install -d -m 0700 "$config"
 if [[ $repository != "$app" ]]; then
-  cp -a "$repository"/{mcp_hub,admin_panel,pipelines,gateways,deploy,dsh-bundle,requirements.txt} "$app/"
+  cp -a "$repository"/{mcp_hub,admin_panel,pipelines,gateways,deploy,dsh-bundle,tests,docs,README.md,requirements.txt} "$app/"
 fi
 python_bin=${PYTHON_BIN:-python3}
 if ! "$python_bin" -c 'import sys; sys.exit(sys.version_info < (3, 12))'; then
@@ -55,6 +55,9 @@ fi
 "$app/.venv/bin/python" -m pip install -r "$app/requirements.txt"
 if [[ ! -f $config/open-agent-kit.env ]]; then
   install -m 0600 "$app/deploy/vm2-dsh/.env.example" "$config/open-agent-kit.env"
+fi
+if [[ ! -f $config/philosophy.env && -f $app/deploy/vm2-dsh/philosophy.env.example ]]; then
+  install -m 0640 -o root -g open-agent-kit "$app/deploy/vm2-dsh/philosophy.env.example" "$config/philosophy.env"
 fi
 install -m 0644 "$app"/deploy/vm2-dsh/systemd/oak-*.service "$app"/deploy/vm2-dsh/systemd/oak-*.timer /etc/systemd/system/
 systemctl daemon-reload
