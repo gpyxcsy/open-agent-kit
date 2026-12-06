@@ -43,6 +43,17 @@ flowchart TB
 | **Aurabot + `oak-philosophy` 模块** | Aurabot（`dsh-aurabot-qq`，可从上游 `aureth-labs/dsh-aurabot-qq` 安装并配合仓库内插件扩展）管理 QQ 网关与日常社交记忆；`oak-philosophy` 模块负责：<br>1. **双模态规则隔离**：`persona`/`rules` 只挂 `COMMON` 公共红线，`CASUAL`（可爱蓝鲸女仆 + `\|\|\|` 短气泡）与 `SERIOUS`（认真大姐姐学者 + `[E1]`/`[E2]` + 双页码）只在 `prompt` 钩子按会话动态注入；<br>2. **硬命令与强制召回**：主人私聊与全主人群轮次支持 `/记住`、`/回忆`（`deep=True`），并在命中回忆词/理论词/反驳任务时代码前置强制召回 OAK 记忆；<br>3. **压缩闭环同步**：监听 `compaction/summary`（DSH 压缩线 `0.60` / 保留 `0.15`），自动将压缩摘要双写进 OAK SQLite + VM-1 Mem0 向量库，并预召回供下一轮使用；<br>4. **优先级裁决**：哲学知识库 > OAK 长期记忆 > QQ 自带社交记忆。 |
 | **禁网与安全边界** | `oak-no-web` 守卫在原生与 PTC 层拦截 `web_search`/`web_fetch`/`exa_search`/`exa_fetch`；`oak-philosophy` 的 `reply` 钩子剥离外部 URL；所有 QQ 记忆与命令权限由后端程序和会话发送者集合校验，模型无法伪造身份或突破权限。 |
 
+## 新增语料：Web 一键上传 & CLI 增量追加
+
+1. **Web 管理台一键上传（最简单）**：
+   - 登录 Admin 门户（如 `https://oak.<node>/`），进入页面新增的 **「哲学入库（PHILOSOPHY CORPUS）」** 板块。
+   - 选择本地 `.docx` / `.epub` / `.pdf` / `.md` / `.txt` 文件（TXT/MD 可顺便填书名、作者、版次），点击 **「上传并清洗入库」**。
+   - 后端接口 `POST /api/philosophy/upload`（仅 `admin` 权限可用）会自动完成：文本抽取 → 去水印/去广告/去页码孤行 → 按 400 BGE token 切片 → 调 VM-1 BGE 算向量 → **仅追加/更新写入 `philosophy_chunks_v1` 并保留原有 282+ 本全部经典索引（`prune_missing=False`）** → 自动递增 `kb_epoch` 刷新缓存。
+2. **命令行批量增量追加**：如果一次新增整批文件，把新文件放进单独文件夹后加上 `--append-only` 参数，同样只追加/更新而不删除原有书库：
+   ```sh
+   python -m pipelines.philosophy_ingest --source-dir ./extra_books --out-md-dir ./extra_md --chunks-jsonl ./extra_chunks.jsonl --collection philosophy_chunks_v1 --manifest /var/lib/open-agent-kit/philosophy/philosophy_manifest.json --ingest --append-only
+   ```
+
 ## 清洗、审计与导入（本地离线完成，禁止上传语料）
 
 > **注意**：原著 PDF/DOCX/EPUB、切片 JSONL、向量库数据和个人密钥属于私有运行资产，**严禁提交进 Git 仓库**（已由 `.gitignore` 和 `test_release_tree_has_no_credentials_or_internal_endpoints` 测试拦截）。

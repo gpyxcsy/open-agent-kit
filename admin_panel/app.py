@@ -3,16 +3,21 @@ from contextlib import asynccontextmanager
 from dataclasses import asdict, dataclass, replace
 import hashlib
 from hmac import compare_digest
+import json
 import os
 from pathlib import Path
 import re
+import shutil
+import tempfile
 from urllib.parse import urlsplit
+from uuid import uuid4
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, ConfigDict
 
 from mcp_hub.mcp_server import build_service
+from mcp_hub.milvus_backend import PHILOSOPHY_COLLECTION
 from mcp_hub.rag_mem_service import Principal
 from mcp_hub.retention import MemoryItem
 from mcp_hub.security import safe_identifier, unsafe_reason
@@ -57,6 +62,20 @@ _ROLE_GROUPS = {
 }
 _NO_STORE = {'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer'}
 _URL_UNSAFE = re.compile(r'[\x00-\x20\x7f-\x9f\\]|%0[ad]', re.IGNORECASE)
+_UPLOAD_EXTS = {'.docx', '.epub', '.pdf', '.md', '.txt'}
+_MAX_UPLOAD_BYTES = 128 * 1024 * 1024
+
+
+def _safe_upload_name(raw_name: str) -> str:
+    base = Path(str(raw_name or '').replace('\\', '/')).name.strip().lstrip('.')
+    if not base:
+        raise ValueError('Invalid upload filename')
+    suffix = Path(base).suffix.lower()
+    if suffix not in _UPLOAD_EXTS:
+        raise ValueError('Unsupported file format')
+    cleaned = re.sub(r'[^\w .()（）《》\-]+', '_', base).strip(' .')
+    stem = Path(cleaned).stem.strip(' .')[:120] or 'upload'
+    return f'{stem}{suffix}'
 
 
 def _groups(value):
@@ -194,6 +213,7 @@ def create_app(store=None, service=None, *, admin_token=None, gateway_token=None
             'roles': list(identity.roles),
             'auth_mode': identity.auth_mode,
             'dsh_available': privileged and _launch_url(launch_path, public_url) is not None,
+            'philosophy_upload_available': privileged and os.getenv('OAK_DOCS_COLLECTION') == PHILOSOPHY_COLLECTION,
             'logout_url': logout_url,
             'capabilities': {
                 'config': privileged,
@@ -355,5 +375,65 @@ def create_app(store=None, service=None, *, admin_token=None, gateway_token=None
             return store.set_draft_status(draft_id, status)
         except LookupError:
             raise HTTPException(409, 'Draft is no longer pending') from None
+
+    @api.post('/api/philosophy/upload', dependencies=admin)
+    async def upload_philosophy(request: Request, filename: str, author: str = '', title: str = '', edition: str = ''):
+        if os.getenv('OAK_DOCS_COLLECTION') != PHILOSOPHY_COLLECTION:
+            raise HTTPException(400, 'Philosophy collection is not active on this Admin instance')
+        safe_name = _safe_upload_name(filename)
+        payload = bytearray()
+        async for chunk in request.stream():
+            payload.extend(chunk)
+            if len(payload) > _MAX_UPLOAD_BYTES:
+                raise HTTPException(413, 'File exceeds 128 MiB upload limit')
+        if not payload:
+            raise HTTPException(422, 'Empty upload payload')
+        data_root = Path(os.getenv('OAK_DATA_DIR', str(Path(store.path).parent))).resolve()
+        uploads_dir = data_root / 'uploads'
+        uploads_dir.mkdir(parents=True, exist_ok=True)
+        suffix = Path(safe_name).suffix.lower()
+        target = uploads_dir / safe_name
+        if suffix in {'.md', '.txt'} and any((author.strip(), title.strip(), edition.strip())):
+            from pipelines.philosophy_ingest import _decode
+            text = _decode(bytes(payload))
+            header = []
+            if title.strip():
+                header.append(f'书名：{title.strip()}')
+            if author.strip():
+                header.append(f'作者：{author.strip()}')
+            if edition.strip():
+                header.append(f'版本：{edition.strip()}')
+            raw_bytes = ('\n'.join(header) + '\n\n' + text).encode('utf-8')
+        else:
+            raw_bytes = bytes(payload)
+        tmp = target.with_name(f'.{target.name}.{uuid4().hex}.tmp')
+        try:
+            tmp.write_bytes(raw_bytes)
+            tmp.replace(target)
+        finally:
+            tmp.unlink(missing_ok=True)
+
+        from pipelines.philosophy_ingest import run as run_philosophy_ingest
+        with tempfile.TemporaryDirectory(prefix='oak-phil-upload-') as staging:
+            staging_root = Path(staging)
+            src_dir = staging_root / 'src'
+            md_dir = staging_root / 'md'
+            src_dir.mkdir()
+            shutil.copy2(target, src_dir / safe_name)
+            manifest = data_root / 'philosophy_manifest.json'
+            result = run_philosophy_ingest(
+                src_dir, md_dir, staging_root / 'chunks.jsonl',
+                collection=PHILOSOPHY_COLLECTION, manifest=manifest,
+                ingest=True, prune_missing=False,
+            )
+            if result.get('ingest', {}).get('kb_epoch') is not None:
+                service.increment_epoch()
+            ocr_report = json.loads((staging_root / 'ocr_pending_report.json').read_text(encoding='utf-8'))
+        return {
+            'ok': True,
+            'file': safe_name,
+            'result': result,
+            'skipped_scan_pages': len(ocr_report.get('skipped_scan_pages', [])),
+        }
 
     return api

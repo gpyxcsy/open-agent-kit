@@ -345,6 +345,54 @@ class CorpusTests(unittest.TestCase):
             self.assertEqual(len(indexed), 2)
         self.assertEqual(json.loads(manifest.read_text(encoding='utf-8'))['collection'], COLLECTION)
 
+    def test_admin_philosophy_upload_cleans_chunks_appends_without_pruning_and_requires_admin(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            existing_manifest = root / 'philosophy_manifest.json'
+            existing_manifest.write_text(json.dumps({
+                'version': 1, 'chunking_revision': 1, 'collection': COLLECTION,
+                'files': {'existing/book.md': {'sha256': 'abc', 'chunk_ids': ['keep-me']}},
+            }), encoding='utf-8')
+            indexed = {}
+
+            class Backend:
+                docs_collection = COLLECTION
+
+                def upsert_docs(self, chunks):
+                    indexed.update((row['id'], row['text']) for row in chunks)
+
+                def delete_docs(self, ids):
+                    raise AssertionError(f'Append-only upload must not delete existing chunks: {ids}')
+
+            service = build_service(root)
+            try:
+                client = TestClient(create_app(service.config_store, service, admin_token='synthetic-admin',
+                                               gateway_token='synthetic-gateway'))
+                self.assertEqual(client.get('/api/me', headers={'Authorization': 'Bearer synthetic-admin'}).json()['philosophy_upload_available'], False)
+                with patch.dict('os.environ', {'OAK_DOCS_COLLECTION': COLLECTION, 'OAK_DATA_DIR': str(root)}), \
+                     patch.object(MilvusBackend, 'from_env', return_value=Backend()):
+                    self.assertEqual(client.get('/api/me', headers={'Authorization': 'Bearer synthetic-admin'}).json()['philosophy_upload_available'], True)
+                    denied = client.post('/api/philosophy/upload?filename=test.txt',
+                                         headers={'Authorization': 'Bearer synthetic-gateway', 'Remote-User': 'bob', 'Remote-Groups': 'members'},
+                                         content='测试内容'.encode('utf-8'))
+                    self.assertEqual(denied.status_code, 403)
+                    resp = client.post('/api/philosophy/upload?filename=new_note.txt&author=%E5%88%97%E5%AE%81&title=%E6%96%B0%E7%AC%94%E8%AE%B0&edition=%E7%AC%AC1%E7%89%88',
+                                       headers={'Authorization': 'Bearer synthetic-admin'},
+                                       content='物质是不依赖于意识的客观实在。'.encode('utf-8'))
+                    self.assertEqual(resp.status_code, 200, resp.text)
+                    data = resp.json()
+                    self.assertTrue(data['ok'])
+                    self.assertEqual(data['result']['chunks'], 1)
+                    self.assertEqual(data['result']['ingest']['added'], 1)
+                    self.assertEqual(data['result']['ingest']['deleted'], 0)
+            finally:
+                service.memory.close()
+            self.assertEqual(len(indexed), 1)
+            self.assertIn('物质是不依赖于意识的客观实在', next(iter(indexed.values())))
+            saved_manifest = json.loads(existing_manifest.read_text(encoding='utf-8'))
+            self.assertIn('existing/book.md', saved_manifest['files'])
+            self.assertIn('new_note.txt', saved_manifest['files'])
+
 
 class PhilosophyIntegrationTests(unittest.TestCase):
     def test_default_document_collection_and_philosophy_are_mutually_isolated(self):

@@ -379,6 +379,7 @@ class PortalTemplateTests(unittest.TestCase):
         for snippet in ('/api/me', 'capabilities', 'dsh_available', 'logout_url', 'textContent',
                         '/api/dsh/launch', '/api/dsh/enter', '管理员令牌', '/api/my/access',
                         '/api/channel-grants', 'capabilities.self_access', 'capabilities.channel_grants',
+                        '/api/philosophy/upload', 'philosophy-board',
                         '记忆与档案统一由管理员维护', 'feishu', 'qq', 'board-grid', 'eyebrow', 'CONSOLE',
                         'RUNTIME', 'MEMORY VAULT', 'CHANNEL ACCESS', 'OUTBOX', 'kb_epoch',
                         'blur(12px)', 'translateY(-2px)', 'prefers-reduced-motion', 'role="status"'):

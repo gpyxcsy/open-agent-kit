@@ -454,6 +454,24 @@ button:disabled { opacity: .65; cursor: wait; }
         <div><h3>冷归档</h3><ul id="archive" class="records"></ul></div>
       </div>
     </section>
+    <section id="philosophy-board" class="board full" aria-labelledby="philosophy-title" hidden>
+      <div class="block-head">
+        <p class="eyebrow">PHILOSOPHY CORPUS</p><h2 id="philosophy-title">哲学语料一键入库</h2>
+        <p class="lede">上传 DOCX / EPUB / PDF / MD / TXT，自动完成清洗、400 token 切片、BGE 向量化并追加写入 <code>philosophy_chunks_v1</code>。</p>
+      </div>
+      <form id="philosophy-upload" class="stack">
+        <div class="fields">
+          <label>选择文件<input type="file" name="file" required accept=".docx,.epub,.pdf,.md,.txt"></label>
+          <label>书名（TXT/MD 可选补全）<input name="title" maxlength="120" placeholder="留空则从文件名或内容推断"></label>
+          <label>作者（TXT/MD 可选补全）<input name="author" maxlength="80" placeholder="如 马克思 / 列宁"></label>
+        </div>
+        <div class="fields">
+          <label>版次（TXT/MD 可选补全）<input name="edition" maxlength="80" placeholder="如 人民出版社第2版"></label>
+        </div>
+        <div class="actions"><button>上传并清洗入库</button></div>
+        <p id="philosophy-status" class="record-body"></p>
+      </form>
+    </section>
     <section id="drafts-board" class="board full" aria-labelledby="drafts-title" hidden>
       <div class="block-head"><p class="eyebrow">OUTBOX</p><h2 id="drafts-title">外部草稿审批</h2></div>
       <button class="secondary" id="drafts-reload" type="button">刷新队列</button>
@@ -500,7 +518,7 @@ let viewRevision = 0;
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 const sectionNames = new Map([
   ['guide', '使用指引'], ['config', '运行配置'], ['grants', '渠道授权'], ['profiles', '用户档案'],
-  ['vault', '记忆库'], ['drafts', '外部草稿'], ['access', '个人授权'],
+  ['vault', '记忆库'], ['philosophy', '哲学入库'], ['drafts', '外部草稿'], ['access', '个人授权'],
 ]);
 const stageDescriptions = new Map([
   ['admin', '在一个控制台查看实时运行状态，配置 Agent，并管理成员渠道、用户档案与记忆。'],
@@ -1152,6 +1170,7 @@ async function connect() {
     ['grants', admin && capabilities.channel_grants, loadGrants],
     ['profiles', admin && capabilities.profiles_all, loadProfiles],
     ['vault', admin && capabilities.memory_all],
+    ['philosophy', admin && me.philosophy_upload_available],
     ['drafts', (admin || me.role === 'reviewer') && capabilities.drafts, loadDrafts],
     ['access', me.role === 'member' && capabilities.self_access, loadAccess],
   ];
@@ -1252,6 +1271,31 @@ byId('rebuild').onclick = run(async () => {
   const result = await api('/api/archive/rebuild', 'POST', scope);
   await Promise.all([lookup(scope.user_id), loadConfig()]);
   report(`已重建 ${result.rebuilt} 份归档`);
+});
+byId('philosophy-upload').onsubmit = run(async () => {
+  const form = byId('philosophy-upload');
+  const file = form.elements.file.files[0];
+  if (!file) throw new Error('请选择要上传的文件');
+  const params = new URLSearchParams({
+    filename: file.name,
+    title: form.elements.title.value.trim(),
+    author: form.elements.author.value.trim(),
+    edition: form.elements.edition.value.trim(),
+  });
+  const headers = credential ? {Authorization: `Bearer ${credential}`} : {};
+  headers['Content-Type'] = 'application/octet-stream';
+  byId('philosophy-status').textContent = `正在清洗切片并向量化 ${file.name}…`;
+  const response = await fetch(`/api/philosophy/upload?${params}`, {
+    method: 'POST', headers, cache: 'no-store', redirect: 'manual', body: file,
+  });
+  if (!response.ok) throw new Error(`上传入库失败（${response.status}）`);
+  const data = await response.json();
+  const res = data.result || {};
+  const ingest = res.ingest || {};
+  byId('philosophy-status').textContent = `完成：${data.file}｜生成切片 ${res.chunks || 0} 条，新增 ${ingest.added || 0}、更新 ${ingest.modified || 0}、未变 ${ingest.unchanged || 0}、跳过扫描页 ${data.skipped_scan_pages || 0}，当前 kb_epoch=${ingest.kb_epoch ?? '—'}`;
+  form.reset();
+  await loadConfig();
+  report(`已入库 ${data.file}（${res.chunks || 0} 条切片）`);
 });
 stageScenes();
 stageBubbles();

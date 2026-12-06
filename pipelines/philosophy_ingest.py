@@ -536,12 +536,14 @@ class _PhilosophyIndex(IngestPipeline):
 
 
 def run(source_dir, out_md_dir, chunks_jsonl, *, collection=PHILOSOPHY_COLLECTION, manifest=None,
-        ingest=False, max_files=None, dry_run=False):
+        ingest=False, max_files=None, dry_run=False, prune_missing=None):
     """Prepare a complete offline snapshot. Index the same rows only with explicit opt-in."""
     if collection != PHILOSOPHY_COLLECTION:
         raise ValueError(f'Philosophy ingestion requires the dedicated {PHILOSOPHY_COLLECTION} collection')
     if max_files is not None and (type(max_files) is not int or max_files < 1):
         raise ValueError('max_files must be a positive integer')
+    if prune_missing is None:
+        prune_missing = max_files is None
     source = Path(source_dir).resolve(strict=True)
     output = Path(out_md_dir).resolve()
     audit = Path(chunks_jsonl).resolve()
@@ -609,7 +611,7 @@ def run(source_dir, out_md_dir, chunks_jsonl, *, collection=PHILOSOPHY_COLLECTIO
             root.mkdir(parents=True, exist_ok=True)
             store = ConfigStore(root / 'config.sqlite')
             pipeline = _PhilosophyIndex(backend, store.increment_epoch, manifest, collection, records)
-            stats['ingest'] = pipeline.run(source, prune_missing=max_files is None)
+            stats['ingest'] = pipeline.run(source, prune_missing=bool(prune_missing))
         finally:
             close = getattr(getattr(backend, 'client', None), 'close', None)
             if close is not None:
@@ -626,7 +628,13 @@ def main():
     parser.add_argument('--ingest', action='store_true')
     parser.add_argument('--max-files', type=int)
     parser.add_argument('--dry-run', action='store_true')
-    print(json.dumps(run(**vars(parser.parse_args())), ensure_ascii=False))
+    parser.add_argument('--append-only', action='store_true',
+                        help='Add/update files in --source-dir without pruning existing manifest entries.')
+    args = vars(parser.parse_args())
+    append_only = args.pop('append_only', False)
+    if append_only:
+        args['prune_missing'] = False
+    print(json.dumps(run(**args), ensure_ascii=False))
 
 
 if __name__ == '__main__':
