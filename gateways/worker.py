@@ -22,9 +22,10 @@ def main():
     adapter = getattr(importlib.import_module(module), attribute)()
     root = Path(os.getenv('OAK_DATA_DIR', 'data')).resolve()
     repository = Path(__file__).resolve().parents[1]
+    bundle = repository / 'dsh-bundle/open-agent-kit'
     command = shlex.split(os.getenv('OAK_DSH_COMMAND', 'dsh'))
     command.extend(['--profile', 'sdk-minimal', '--patch', str(repository / 'deploy/vm2-dsh/sdk.patch.yml'),
-                    '--patch', str(repository / 'dsh-bundle/open-agent-kit/cordis.patch.yml')])
+                    '--patch', str(bundle / 'cordis.patch.yml'), '--patch', str(bundle / 'no-web.patch.yml')])
     service = build_service(root)
     try:
         def switches():

@@ -20,7 +20,15 @@ flowchart LR
   MCP --> Memory[(SQLite or Mem0 private memory)]
 ```
 
-[实现与数据边界 / Architecture and data boundaries](docs/ARCHITECTURE.md)
+[实现与数据边界 / Architecture and data boundaries](docs/ARCHITECTURE.md) · [详细部署与技术架构指南](docs/DEPLOYMENT_AND_TECH_GUIDE.md) · [哲学机器人部署与语料运维](docs/PHILOSOPHY_BOT_GUIDE.md)
+
+## 核心技术与架构亮点 / Key Technologies
+
+- **混合检索 + Cross-Encoder 精排**：`BAAI/bge-small-zh-v1.5`（512 维 HNSW/IP 语义召回）+ Milvus 原生 BM25（`jieba` 分词与可逆 `oakid<hex>` 编号编码）+ `RRFRanker(k=60)` 倒数排名融合 + `BAAI/bge-reranker-v2-m3` 精排及超时自动降级。
+- **结构化多格式清洗与切片**：`pipelines/ingest_pipeline.py`（400 BGE token 预算，长表重印表头、长代码重印围栏、SHA-256 增量与 `kb_epoch` 失效）；`pipelines/philosophy_ingest.py`（DOCX/EPUB/PDF/MD/TXT 提取，去转换水印与目录点线，同页短段落智能合并，纯扫描/乱码页自动隔离进 `ocr_pending_report.json`，保留双页码与原文/脚注/编者按定位）。
+- **记忆半衰期衰减与冷归档**：借鉴 FSRS 稳定性公式（初始 30 天半衰期，12 小时冷却强化 `×1.6` 至 365 天，来源权重分级），写前 `ADD/UPDATE/NOOP/DELETE` 合并，SQLite 元数据 + Milvus `mem0_longterm_v1` 独立向量库 + 可校验 Markdown 冷归档与重建；支持 60% 上下文自动入列及 `session.v4.jsonl.zstd` 离线蒸馏。
+- **零信任权限与安全防线**：Caddy TLS + Authelia Argon2id 门户三级 RBAC（`admin` / `reviewer` / `member`）；公开只读 MCP（`:8072`）、私有运维 MCP（`:8071`）与哲学专用 MCP（`:8073`）进程/集合/环境完全隔离；Milvus RBAC 运行态读锁；DSH 全局 `oak-no-web` 守卫（[no-web.js](dsh-bundle/open-agent-kit/no-web.js)）在原生工具与 PTC 子调用层彻底禁用联网搜索与网页抓取。
+- **四套人设与多端网关**：Web/SDK 预设包含 `se-partner`、`sister`、`tieba-readonly` 与 `orthodox-marxist`（正统马克思主义学者），内嵌蓝鲸女仆控制台 UI 与快速使用指引；支持飞书/贴吧/QQ 成员级授权控制、原子化发帖限流与草稿人工审批。
 
 ## 本地启动 / Quick start
 

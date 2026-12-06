@@ -452,13 +452,14 @@ class PortalTemplateTests(unittest.TestCase):
             self.assertIn(control, layout.elements)
         self.assertRegex(text, r'\.interlude\s*\{[^}]*grid-column:\s*1\s*/\s*-1;[^}]*width:\s*100%;')
         self.assertRegex(text, r'#status\s*\{[^}]*position:\s*fixed;[^}]*z-index:\s*40;')
-        palette = re.search(r'const spritePalette = \{([^}]+)\};', text).group(1)
-        for color in ('#16203a', '#1e3d8a', '#2f62cc', '#5c95f5', '#9cc4ff', '#d7e4f8', '#f6c76d',
-                      '#e5a65d', '#f5c682', '#f6c954', '#ffe9d6', '#f07c74', '#112b66', '#38b6ff', '#8ae3ff'):
-            self.assertIn(color, palette)
-        for layer in ('maidHead', 'wood', 'teaGlass', 'teaHand', 'openEye', 'walkMaid'):
-            matrix = re.search(rf'const {layer} = \[(.*?)\];', text, re.S).group(1)
-            self.assertRegex(matrix, r"\[\d+, '[A-Z.]{3,}'\]")
+        mascot = re.search(r'const MASCOT_URI = "([^"]+)";', text)
+        self.assertIsNotNone(mascot)
+        self.assertTrue(mascot.group(1).startswith('data:image/webp;base64,'))
+        self.assertGreater(len(mascot.group(1)), 1000)
+        for old_symbol in ('maidHead', 'teaGlass', 'walkMaid', 'spritePalette'):
+            self.assertNotIn(old_symbol, text)
+        for guide_snippet in ('guide-board', '快速使用指引', 'oak_operator', 'lookup-admin'):
+            self.assertIn(guide_snippet, text)
         self.assertNotRegex(text, r'(?i)\burl\(\s*["\']?\s*(?:https?:)?//')
         self.assertNotRegex(text, r'(?i)<[^>]*\son[a-z]+\s*=')
 

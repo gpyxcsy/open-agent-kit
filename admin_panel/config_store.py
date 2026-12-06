@@ -18,6 +18,7 @@ DEFAULTS = {
 
 
 CHANNELS = frozenset({'feishu', 'qq'})
+PERSONAS = frozenset({'se_partner', 'sister', 'strict_ops', 'orthodox_marxist'})
 
 
 class ConfigStore:
@@ -59,7 +60,7 @@ class ConfigStore:
         for key, value in updates.items():
             if key not in DEFAULTS or key == 'kb_epoch' or type(value) is not type(DEFAULTS[key]):
                 raise ValueError(f'invalid config field: {key}')
-            choices = {'active_persona': {'se_partner', 'sister', 'strict_ops'},
+            choices = {'active_persona': PERSONAS,
                        'rag_mode': {'auto', 'strict', 'off'}, 'chat_model': self.models}
             if key in choices and value not in choices[key]:
                 raise ValueError(f'invalid choice: {key}')

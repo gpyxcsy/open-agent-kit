@@ -30,7 +30,9 @@ def rows(row_schema):
 STRING = {'type': 'string', 'minLength': 1}
 BOOL = {'type': 'boolean'}
 IDENTIFIER = {'type': 'string', 'pattern': '^[a-z0-9-]+$'}
-PATCHES = ['./cordis.patch.yml', './presets/se-partner.patch.yml', './presets/sister.patch.yml', './presets/tieba-readonly.patch.yml']
+PATCHES = ['./cordis.patch.yml', './presets/se-partner.patch.yml', './presets/sister.patch.yml', './presets/tieba-readonly.patch.yml',
+           './presets/orthodox-marxist.patch.yml']
+NO_WEB_PATCHES = ['./no-web.patch.yml', './no-web-host.patch.yml', './no-web-presets.patch.yml']
 MCP = obj({'id': IDENTIFIER, 'name': {'const': '@deepseek-ai/dsh-mcp-client'}, 'config': obj({
     'serverName': {'const': 'open-agent-kit'}, 'transport': {'const': 'streamable-http'}, 'url': STRING,
     'failOnStartupError': BOOL}, {'headers': {'oneOf': [{'type': 'object', 'additionalProperties': STRING},
@@ -76,7 +78,7 @@ class BundleTests(unittest.TestCase):
         package = json.loads((BUNDLE / 'package.json').read_text(encoding='utf-8'))
         validate(package, obj({'name': {'const': '@local/open-agent-kit'}, 'version': {'type': 'string', 'pattern': r'^\d+\.\d+\.\d+$'}, 'private': BOOL,
                                'type': {'const': 'module'}, 'exports': obj({'./locale/*.json': {'const': './locale/*.json'}, './icon': {'const': './icon.svg'}}),
-                               'files': {'type': 'array', 'uniqueItems': True, 'items': STRING}, 'dsh': obj({'bundle': obj({'patch': {'const': PATCHES}})})}))
+                               'files': {'type': 'array', 'uniqueItems': True, 'items': STRING}, 'dsh': obj({'bundle': obj({'patch': {'const': PATCHES + NO_WEB_PATCHES}})})}))
         for patch in PATCHES:
             path = BUNDLE / patch
             text = path.read_text(encoding='utf-8')
@@ -119,6 +121,37 @@ class BundleTests(unittest.TestCase):
                     ):
                         self.assertIn(contract, prefix)
                     self.assertNotIn('每轮对话先调用私有 MCP 的 runtime_switches', prefix)
+
+    def test_no_web_policy_is_mounted_by_bundle_and_launchers(self):
+        repository = BUNDLE.parents[1]
+        host = yaml.safe_load((BUNDLE / 'no-web-host.patch.yml').read_text(encoding='utf-8'))
+        self.assertCountEqual(host, [{'id': name, 'disabled': True} for name in (
+            'tool-web', 'web-search-deepseek', 'web-deepseek-api', 'web-fetch-http',
+        )])
+        presets = yaml.load((BUNDLE / 'no-web-presets.patch.yml').read_text(encoding='utf-8'), Loader=Loader)
+        self.assertCountEqual([row['id'] for row in presets],
+                              ['preset-standard', 'preset-ptc', 'preset-cordis', 'preset-minimal'])
+        for row in presets:
+            self.assertEqual(row['config']['id'], row['id'].removeprefix('preset-'))
+            self.assertIn('禁止联网搜索', row['config']['plugins'][0]['config']['prefix'])
+            web = [plugin for plugin in row['config']['plugins'] if plugin['name'] == '@deepseek-ai/dsh-tool-web']
+            self.assertEqual(len(web), 0 if row['id'] == 'preset-minimal' else 1)
+            for plugin in web:
+                self.assertIs(plugin['disabled'], True)
+        policy = yaml.safe_load((BUNDLE / 'no-web.patch.yml').read_text(encoding='utf-8'))
+        self.assertEqual(policy, [{'insert': [{'id': 'oak-no-web', 'name': './no-web.js'}]}])
+        package = json.loads((BUNDLE / 'package.json').read_text(encoding='utf-8'))
+        for filename in ('no-web.patch.yml', 'no-web-host.patch.yml', 'no-web-presets.patch.yml', 'no-web.js'):
+            self.assertIn(filename, package['files'])
+            if filename.endswith('.yml'):
+                self.assertIn(f'./{filename}', package['dsh']['bundle']['patch'])
+        for filename in ('oak-dsh.service', 'oak-dsh.portal.dropin.example'):
+            service = (repository / 'deploy/vm2-dsh/systemd' / filename).read_text(encoding='utf-8')
+            for patch in ('no-web.patch.yml', 'no-web-host.patch.yml', 'no-web-presets.patch.yml',
+                          'presets/orthodox-marxist.patch.yml'):
+                self.assertIn(f'--patch /opt/open-agent-kit/dsh-bundle/open-agent-kit/{patch}', service)
+        worker = (repository / 'gateways/worker.py').read_text(encoding='utf-8')
+        self.assertIn("'--patch', str(bundle / 'no-web.patch.yml')", worker)
 
     def test_metadata_published_and_placeholder_credentials(self):
         metadata = obj({'meta': obj({'title': STRING, 'description': STRING, 'detail': STRING})})

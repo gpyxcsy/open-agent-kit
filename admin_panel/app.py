@@ -232,6 +232,7 @@ def create_app(store=None, service=None, *, admin_token=None, gateway_token=None
 
     @api.put('/api/config', dependencies=admin)
     def put_config(updates: dict):
+        """Update runtime settings, including the orthodox_marxist persona."""
         return store.update_config(updates)
 
     @api.post('/api/cache/refresh', dependencies=admin)

@@ -9,8 +9,8 @@ import re
 import sys
 
 from .mem0_adapter import SQLiteMemoryAdapter
-from .milvus_backend import MilvusBackend, SQLiteDocumentBackend
-from .rag_mem_service import Principal, RAGMemoryService
+from .milvus_backend import MilvusBackend, PHILOSOPHY_COLLECTION, SQLiteDocumentBackend
+from .rag_mem_service import DOCS_COLLECTION, Principal, RAGMemoryService
 from .retention import Archive, MemoryRetentionEngine
 
 PROTOCOLS = ('2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05')
@@ -52,6 +52,9 @@ def build_service(root=None, *, public_only=False, auto_flush_context=None):
     from admin_panel.config_store import ConfigStore
     root = Path(root) if root is not None else data_dir()
     root.mkdir(parents=True, exist_ok=True)
+    philosophy = os.getenv('OAK_DOCS_COLLECTION') == PHILOSOPHY_COLLECTION
+    if philosophy and not os.getenv('MILVUS_URI'):
+        raise ValueError('The philosophy collection requires MILVUS_URI')
     store = ConfigStore(root / 'config.sqlite')
     backend = MilvusBackend.from_env() if os.getenv('MILVUS_URI') else SQLiteDocumentBackend(root / 'docs.sqlite')
     mem0_url = os.getenv('MEM0_URL')
@@ -68,7 +71,9 @@ def build_service(root=None, *, public_only=False, auto_flush_context=None):
         auto_flush_context = os.getenv('OAK_AUTO_FLUSH_CONTEXT') == '1'
     service = RAGMemoryService(memory, retrieve_docs=backend.retrieve_docs, settings=store.get_config,
                                increment_epoch=store.increment_epoch, retention=retention,
-                               auto_flush_context=auto_flush_context and not public_only)
+                               auto_flush_context=auto_flush_context and not public_only,
+                               include_memory_in_rag=not philosophy,
+                               document_namespace=PHILOSOPHY_COLLECTION if philosophy else DOCS_COLLECTION)
     service.config_store = store
     service.document_backend = backend
     return service

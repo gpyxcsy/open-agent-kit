@@ -1,0 +1,4 @@
+# Common policy. All four profiles have the tools registry, including sdk-minimal.
+- insert:
+    - id: oak-no-web
+      name: './no-web.js'

@@ -6,6 +6,7 @@ httpx>=0.28,<1
 PyYAML>=6,<7
 jsonschema>=4.17.3,<5
 zstandard>=0.23,<1
+pypdf>=5,<8
 
 # Production data adapter. VM-2 uses the remote BGE endpoint; the local
 # sentence-transformers encoder is installed only on the embedding service.

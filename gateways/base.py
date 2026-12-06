@@ -29,6 +29,7 @@ class Gateway:
 
 
 _PUBLIC_PRESETS = frozenset({'tieba-readonly', 'channel-chat'})
+_PHILOSOPHY_PRESET = 'orthodox-marxist'
 
 
 class DSHRunner:
@@ -44,8 +45,10 @@ class DSHRunner:
             return self._run(session_id, prompt, preset, switches, workspace, attachments, approve)
 
     def _run(self, session_id, prompt, preset, switches, workspace, attachments, approve):
-        if preset not in ('se-partner', 'sister', 'strict-ops', *_PUBLIC_PRESETS):
+        if preset not in ('se-partner', 'sister', 'strict-ops', _PHILOSOPHY_PRESET, *_PUBLIC_PRESETS):
             raise ValueError('invalid_preset')
+        if preset == _PHILOSOPHY_PRESET and not os.getenv('OAK_PHILOSOPHY_MCP_URL'):
+            raise ValueError('OAK_PHILOSOPHY_MCP_URL is required for orthodox-marxist')
         env = {key: value for key, value in os.environ.items()
                if key in {'PATH', 'SYSTEMROOT', 'WINDIR', 'COMSPEC', 'PATHEXT', 'TEMP', 'TMP', 'TMPDIR',
                           'LANG', 'LC_ALL', 'HOME', 'USERPROFILE', 'LOCALAPPDATA', 'APPDATA', 'DEEPSEEK_API_KEY',
@@ -53,10 +56,15 @@ class DSHRunner:
         for key in os.getenv('OAK_DSH_EXTRA_ENV', '').split(','):
             key = key.strip()
             if key and key not in {'OAK_MCP_TOKEN', 'MCP_HTTP_TOKEN', 'ADMIN_TOKEN', 'ADMIN_GATEWAY_TOKEN',
-                                  'MEM0_TOKEN', 'MILVUS_TOKEN', 'BGE_TOKEN'} and key in os.environ:
+                                  'MEM0_TOKEN', 'MILVUS_TOKEN', 'BGE_TOKEN', 'OAK_PHILOSOPHY_MCP_TOKEN'} and key in os.environ:
                 env[key] = os.environ[key]
         if preset in _PUBLIC_PRESETS:
             env.pop('OAK_MCP_URL', None)
+        elif preset == _PHILOSOPHY_PRESET:
+            env.pop('OAK_MCP_URL', None)
+            env['OAK_PHILOSOPHY_MCP_URL'] = os.environ['OAK_PHILOSOPHY_MCP_URL']
+            if os.getenv('OAK_PHILOSOPHY_MCP_TOKEN'):
+                env['OAK_PHILOSOPHY_MCP_TOKEN'] = os.environ['OAK_PHILOSOPHY_MCP_TOKEN']
         elif os.getenv('OAK_MCP_TOKEN'):
             env['OAK_MCP_TOKEN'] = os.environ['OAK_MCP_TOKEN']
         env['DSH_HOME'] = str(self.home / preset / session_id)

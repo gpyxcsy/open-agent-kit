@@ -169,38 +169,46 @@ class IngestPipeline:
         finally:
             temporary.unlink(missing_ok=True)
 
-    def _apply(self, source, dry_run, split_long_lines):
+    def _sources(self, source):
+        for path in sorted(source.rglob('*.md')):
+            if path.is_file() and not path.is_symlink() and path.resolve().is_relative_to(source):
+                yield path.relative_to(source).as_posix(), path.read_bytes()
+
+    def _rows(self, relative, data, digest, split_long_lines):
+        try:
+            texts = chunk_markdown(data.decode('utf-8-sig'), self.token_counter, split_long_lines=split_long_lines)
+        except (UnicodeError, ValueError) as error:
+            raise ValueError(f'{relative}: {error}') from error
+        return [{'id': hashlib.sha256(f'{CHUNKING_REVISION}\0{relative}\0{digest}\0{i}'.encode()).hexdigest(),
+                 'source': relative, 'text': text} for i, text in enumerate(texts)]
+
+    def _apply(self, source, dry_run, split_long_lines, prune_missing):
         manifest = self._read()
         previous = manifest['files']
         same_chunking = manifest.get('chunking_revision') == CHUNKING_REVISION
         current, upsert, delete = {}, [], []
         stats = dict(added=0, modified=0, deleted=0, unchanged=0, chunks=0, kb_epoch=None)
-        for path in sorted(source.rglob('*.md')):
-            if not path.is_file() or path.is_symlink() or not path.resolve().is_relative_to(source):
-                continue
-            relative = path.relative_to(source).as_posix()
-            data = path.read_bytes()
+        for relative, data in self._sources(source):
             digest = hashlib.sha256(data).hexdigest()
             old = previous.get(relative)
             if same_chunking and old and old['sha256'] == digest:
                 current[relative] = old
                 stats['unchanged'] += 1
                 continue
-            try:
-                texts = chunk_markdown(data.decode('utf-8-sig'), self.token_counter, split_long_lines=split_long_lines)
-            except (UnicodeError, ValueError) as error:
-                raise ValueError(f'{relative}: {error}') from error
-            rows = [{'id': hashlib.sha256(f'{CHUNKING_REVISION}\0{relative}\0{digest}\0{i}'.encode()).hexdigest(),
-                     'source': relative, 'text': text}
-                    for i, text in enumerate(texts)]
-            current[relative] = {'sha256': digest, 'chunk_ids': [row['id'] for row in rows]}
+            rows = self._rows(relative, data, digest, split_long_lines)
+            ids = [row['id'] for row in rows]
+            current[relative] = {'sha256': digest, 'chunk_ids': ids}
             upsert.extend(rows)
             if old:
-                delete.extend(old['chunk_ids'])
+                retained = set(ids)
+                delete.extend(identifier for identifier in old['chunk_ids'] if identifier not in retained)
             stats['modified' if old else 'added'] += 1
         for relative in previous.keys() - current.keys():
-            delete.extend(previous[relative]['chunk_ids'])
-            stats['deleted'] += 1
+            if prune_missing:
+                delete.extend(previous[relative]['chunk_ids'])
+                stats['deleted'] += 1
+            else:
+                current[relative] = previous[relative]
         stats['chunks'] = len(upsert)
         if not dry_run and any(stats[key] for key in ('added', 'modified', 'deleted')):
             if upsert:
@@ -212,7 +220,7 @@ class IngestPipeline:
             self._write({'version': 1, 'chunking_revision': CHUNKING_REVISION, 'files': current})
         return stats
 
-    def run(self, source_dir, *, dry_run=False, split_long_lines=False):
+    def run(self, source_dir, *, dry_run=False, split_long_lines=False, prune_missing=True):
         source = Path(source_dir).resolve(strict=True)
         if not source.is_dir():
             raise ValueError('Source must be an existing Markdown directory')
@@ -223,7 +231,7 @@ class IngestPipeline:
         with context as lock:
             if lock is not None:
                 lock.execute('BEGIN IMMEDIATE')
-            return self._apply(source, dry_run, split_long_lines)
+            return self._apply(source, dry_run, split_long_lines, prune_missing)
 
 
 def main():

@@ -17,6 +17,7 @@ from .rag_mem_service import DOCS_COLLECTION, MEMORY_COLLECTION
 from .security import canonical, safe_identifier
 
 DOCS_HYBRID_COLLECTION = 'kb_docs_hybrid_v1'
+PHILOSOPHY_COLLECTION = 'philosophy_chunks_v1'
 BGE_MODEL = 'BAAI/bge-small-zh-v1.5'
 RERANK_MODEL = 'BAAI/bge-reranker-v2-m3'
 VECTOR_DIM = 512
@@ -131,7 +132,7 @@ class MilvusBackend:
         self._lock = Lock()
 
     @classmethod
-    def from_env(cls):
+    def from_env(cls, *, docs_collection=None):
         from pymilvus import MilvusClient
         token = os.getenv('MILVUS_TOKEN')
         client = MilvusClient(uri=os.environ['MILVUS_URI'], **({'token': token} if token else {}))
@@ -142,10 +143,15 @@ class MilvusBackend:
         if rerank_url is None and bge_url:
             parts = urlsplit(bge_url)
             rerank_url = urlunsplit(parts._replace(path='/v1/rerank', query='', fragment=''))
-        return cls(client, embed, rerank=HTTPReranker(rerank_url, bge_token) if rerank_url else None)
+        return cls(client, embed, docs_collection=docs_collection,
+                   rerank=HTTPReranker(rerank_url, bge_token) if rerank_url else None)
 
     def _validate(self, collection, owner):
-        if collection in {DOCS_COLLECTION, self.docs_collection} and owner is None:
+        if collection == self.docs_collection and owner is None:
+            return
+        if self.docs_collection == PHILOSOPHY_COLLECTION:
+            raise ValueError('invalid_collection_or_owner')
+        if collection == DOCS_COLLECTION and owner is None:
             return
         if collection == MEMORY_COLLECTION and owner is not None:
             safe_identifier(owner)
@@ -228,8 +234,8 @@ class MilvusBackend:
             if math.isfinite(score) and isinstance(text, str) and text:
                 if hybrid:
                     score *= (_RRF_K + 1) / 2  # Two rank-1 matches are the theoretical maximum.
-                # All public document collections use the existing RAG evidence namespace.
-                namespace = MEMORY_COLLECTION if user_id is not None else DOCS_COLLECTION
+                # Preserve the existing namespace for ordinary document deployments.
+                namespace = collection if user_id is not None or collection == PHILOSOPHY_COLLECTION else DOCS_COLLECTION
                 evidence.append(Evidence(entity.get('source') or str(row['id']), text, max(0., min(1., score)), namespace))
         return evidence
 
@@ -282,6 +288,7 @@ class MilvusBackend:
 
     def delete_memory(self, owner, ids):
         if ids:
+            self._validate(MEMORY_COLLECTION, owner)
             self._ensure(MEMORY_COLLECTION)
             self.client.delete(collection_name=MEMORY_COLLECTION, ids=[self._memory_id(owner, item) for item in ids])
 

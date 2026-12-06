@@ -62,6 +62,12 @@ flowchart LR
 - 飞书 Worker 默认拒绝未授权用户。在启用服务前，由适配器把平台已验证的发送者映射到门户成员 ID，再由管理员在控制台为该 ID 开通飞书。适配器应处理 `unauthorized_channel_user`，拒绝时不会创建工作区、下载附件或启动 SDK。已授权会话使用公开 MCP，隔离 SDK 会话目录。QQ 目前只支持存储与展示授权，接入时需在启动 SDK 前使用同一授权门禁并限制会话权限。
 - 贴吧通过 `OAK_TIEBA_ADAPTER` 注入 `run(handle, publish_approved)`、`fetch_thread`、`post_reply`。`read_comments` 控制是否读取评论，净化并转义不可信正文。发布默认走 Admin 草稿审批，SQLite 原子 claim 抵御并发重复发送，默认冷却 300 秒、每日十条。`sending` 或 `uncertain` 先在平台核对结果再恢复发件。真实飞书、贴吧平台适配器由部署者另行安装。 | [Bundle](../dsh-bundle/open-agent-kit/) · [网关](../gateways/base.py) · [飞书](../gateways/feishu_bridge.py) · [贴吧](../gateways/tieba_bridge.py) · [适配器加载](../gateways/worker.py)
 
+### 1.7 哲学语料清洗、独立双 VM 分离与禁网守卫
+
+- **多格式经典著作清洗与合并**：[philosophy_ingest.py](../pipelines/philosophy_ingest.py) 面向大规模经典文献（全集 DOCX、EPUB、文本层 PDF、OCR Markdown），按相同目录同 stem DOCX 优先于 PDF，清除 `S22PDF`/`pdfFactory Pro` 等转换水印、目录点线及页眉页码孤行，从路径/文件名自动回退推断作者与版次；对同一章节同一页内的相邻正文短段落在 **400 BGE token** 预算内自动合并（保留脚注/编者按/评论独立溯源标记），并将纯扫描页或乱码页自动登记进 `ocr_pending_report.json` 隔离。
+- **双套双 VM 物理隔离**：哲学系统独立部署在第二套双 VM 上，与运维文档库完全物理分离：数据节点只加载 `philosophy_chunks_v1`（读）与全新干净的 `mem0_longterm_v1`（个人记忆读写，通过 Milvus RBAC 锁定 `philosophy_chunks_v1` 为运行时只读），应用节点独立运行 `oak-mcp-philosophy`（`:8073`）与专属 `/var/lib/open-agent-kit/philosophy/` 数据目录。详细操作见 [哲学机器人部署与语料运维](PHILOSOPHY_BOT_GUIDE.md)。
+- **全局执行层禁网守卫**：[no-web.js](../dsh-bundle/open-agent-kit/no-web.js) 通过 `ctx.tools.guard` 拦截 `web_search`、`web_fetch`、`exa_search`、`exa_fetch`（覆盖原生与 PTC 子调用），配合 [no-web-host.patch.yml](../dsh-bundle/open-agent-kit/no-web-host.patch.yml) 与 [no-web-presets.patch.yml](../dsh-bundle/open-agent-kit/no-web-presets.patch.yml) 关闭搜索与抓取后端，强制模型仅依托本地知识库证据与严谨推理作答。 | [哲学清洗管道](../pipelines/philosophy_ingest.py) · [禁网守卫](../dsh-bundle/open-agent-kit/no-web.js) · [正统马哲预设](../dsh-bundle/open-agent-kit/presets/orthodox-marxist.patch.yml)
+
 ## 2. 基础验收与单机 Docker
 
 需要 Python 3.12+、Docker Engine 与 Compose v2。以下按 Bash 命令书写，从解包后的项目根目录执行。Python 虚拟环境用于离线单测。Docker 的三个服务各限制 300 MiB。规划 Docker 和系统的额外开销，建议从 2 GiB 起步，DSH 若同机运行另计。

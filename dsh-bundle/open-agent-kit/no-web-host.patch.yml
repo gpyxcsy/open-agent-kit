@@ -1,0 +1,10 @@
+# For profiles backed by @deepseek-ai/dsh-base (web, headless, sdk).
+# Keep the web service so the Web settings page can query an empty provider list.
+- id: tool-web
+  disabled: true
+- id: web-search-deepseek
+  disabled: true
+- id: web-deepseek-api
+  disabled: true
+- id: web-fetch-http
+  disabled: true

@@ -4,6 +4,6 @@
   "private": true,
   "type": "module",
   "exports": {"./locale/*.json": "./locale/*.json", "./icon": "./icon.svg"},
-  "files": ["cordis.patch.yml", "presets", "locale/*.json", "docs", "icon.svg"],
-  "dsh": {"bundle": {"patch": ["./cordis.patch.yml", "./presets/se-partner.patch.yml", "./presets/sister.patch.yml", "./presets/tieba-readonly.patch.yml"]}}
+  "files": ["cordis.patch.yml", "no-web.patch.yml", "no-web-host.patch.yml", "no-web-presets.patch.yml", "no-web.js", "presets", "locale/*.json", "docs", "icon.svg"],
+  "dsh": {"bundle": {"patch": ["./cordis.patch.yml", "./presets/se-partner.patch.yml", "./presets/sister.patch.yml", "./presets/tieba-readonly.patch.yml", "./presets/orthodox-marxist.patch.yml", "./no-web.patch.yml", "./no-web-host.patch.yml", "./no-web-presets.patch.yml"]}}
 }

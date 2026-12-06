@@ -1,11 +1,11 @@
 - insert:
     - id: oak-mcp-host
       name: '@deepseek-ai/dsh-mcp-client'
-      disabled: !!js "!['se-partner', 'sister', 'strict-ops', 'tieba-readonly', 'channel-chat'].includes(process.env.OAK_PRESET)"
+      disabled: !!js "!['se-partner', 'sister', 'strict-ops', 'tieba-readonly', 'channel-chat', 'orthodox-marxist'].includes(process.env.OAK_PRESET)"
       config:
         serverName: open-agent-kit
         transport: streamable-http
-        url: !!js "['tieba-readonly', 'channel-chat'].includes(process.env.OAK_PRESET) ? (process.env.OAK_PUBLIC_MCP_URL || 'http://127.0.0.1:8072/mcp') : (process.env.OAK_MCP_URL || 'http://127.0.0.1:8071/mcp')"
-        headers: !!js "process.env.OAK_PRESET === 'tieba-readonly' || process.env.OAK_PRESET === 'channel-chat' ? {} : {'Authorization': 'Bearer ' + (process.env.OAK_MCP_TOKEN || ''), 'X-User-Id': process.env.OAK_GATEWAY_USER || ''}"
+        url: !!js "process.env.OAK_PRESET === 'orthodox-marxist' ? process.env.OAK_PHILOSOPHY_MCP_URL : ['tieba-readonly', 'channel-chat'].includes(process.env.OAK_PRESET) ? (process.env.OAK_PUBLIC_MCP_URL || 'http://127.0.0.1:8072/mcp') : (process.env.OAK_MCP_URL || 'http://127.0.0.1:8071/mcp')"
+        headers: !!js "process.env.OAK_PRESET === 'tieba-readonly' || process.env.OAK_PRESET === 'channel-chat' ? {} : {'Authorization': 'Bearer ' + ((process.env.OAK_PRESET === 'orthodox-marxist' ? process.env.OAK_PHILOSOPHY_MCP_TOKEN : process.env.OAK_MCP_TOKEN) || ''), 'X-User-Id': process.env.OAK_GATEWAY_USER || ''}"
         failOnStartupError: true
         startupTimeoutMs: 10000

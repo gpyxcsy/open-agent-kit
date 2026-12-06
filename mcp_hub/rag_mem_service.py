@@ -72,8 +72,11 @@ class Principal:
 
 class RAGMemoryService:
     def __init__(self, memory, *, retrieve_docs=None, settings=None, increment_epoch=None,
-                 cache=None, context=None, retention=None, confidence=.65, top_k=5, auto_flush_context=False):
+                 cache=None, context=None, retention=None, confidence=.65, top_k=5, auto_flush_context=False,
+                 include_memory_in_rag=True, document_namespace=DOCS_COLLECTION):
         self.auto_flush_context = auto_flush_context
+        self.include_memory_in_rag = include_memory_in_rag
+        self.document_namespace = document_namespace
         self.memory, self.retention = memory, retention
         self.retrieve_docs = retrieve_docs or (lambda query, limit: [])
         self.settings = settings or (lambda: {})
@@ -179,19 +182,21 @@ class RAGMemoryService:
         if mode == 'off' and not force:
             return self._decision(principal, (), switches, 'bypass', 'rag_disabled', public_only=public_only, budget=budget)
         working = self.cache.get_session(user, session_id, epoch) or () if mode == 'auto' and not force else ()
-        if public_only or not switches['use_memory']:
-            working = tuple(item for item in working if item.collection == DOCS_COLLECTION)
+        search_memory = self.include_memory_in_rag and not public_only and switches['use_memory']
+        if not search_memory:
+            working = tuple(item for item in working if item.collection == self.document_namespace)
         if not should_refresh_rag(query, mode, force=force, working_set=working):
             return self._decision(principal, working, switches, 'l1' if working else 'bypass',
                                   'retrieval_not_needed', public_only=public_only, budget=budget)
 
-        public = self.cache.get_hot(query, epoch) if mode == 'auto' and not force else None
+        scope = 'public' if self.document_namespace == DOCS_COLLECTION else self.document_namespace
+        public = self.cache.get_hot(query, epoch, scope) if mode == 'auto' and not force else None
         status = 'l2' if public else 'miss'
         if not public:
-            public = self._filter(self.retrieve_docs(query, self.top_k), DOCS_COLLECTION)
-            self.cache.observe(query, epoch, 'public', public)
+            public = self._filter(self.retrieve_docs(query, self.top_k), self.document_namespace)
+            self.cache.observe(query, epoch, scope, public)
         personal = ()
-        if not public_only and switches['use_memory']:
+        if search_memory:
             # Cross-session public cache hits still run a user-scoped lookup. Private evidence only enters L1.
             personal = self._filter((Evidence(f'memory:{item.memory_id}', item.content, score, MEMORY_COLLECTION)
                                       for item, score in self.memory.search(user, query, limit=self.top_k, touch=False)
