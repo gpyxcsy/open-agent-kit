@@ -20,14 +20,16 @@ flowchart LR
   MCP --> Memory[(SQLite or Mem0 private memory)]
 ```
 
-[实现与数据边界 / Architecture and data boundaries](docs/ARCHITECTURE.md) · [详细部署与技术架构指南](docs/DEPLOYMENT_AND_TECH_GUIDE.md) · [哲学机器人部署与语料运维](docs/PHILOSOPHY_BOT_GUIDE.md)
+**[工程交接手册 HANDOVER_MANUAL.md](docs/HANDOVER_MANUAL.md)** · [实现与数据边界 / Architecture and data boundaries](docs/ARCHITECTURE.md) · [详细部署与技术架构指南](docs/DEPLOYMENT_AND_TECH_GUIDE.md) · [哲学机器人部署与语料运维](docs/PHILOSOPHY_BOT_GUIDE.md)
+
+交接手册覆盖双 VM 的端口、单元、权限、存储与恢复边界，以及语料导入、QQ 重登、黄金评测、记忆调试与生产迁移。
 
 ## 核心技术与架构亮点 / Key Technologies
 
 - **混合检索 + Cross-Encoder 精排**：`BAAI/bge-small-zh-v1.5`（512 维 HNSW/IP 语义召回）+ Milvus 原生 BM25（`jieba` 分词与可逆 `oakid<hex>` 编号编码）+ `RRFRanker(k=60)` 倒数排名融合 + `BAAI/bge-reranker-v2-m3` 精排及超时自动降级。
 - **结构化多格式清洗与切片**：`pipelines/ingest_pipeline.py`（400 BGE token 预算，长表重印表头、长代码重印围栏、SHA-256 增量与 `kb_epoch` 失效）；`pipelines/philosophy_ingest.py`（DOCX/EPUB/PDF/MD/TXT 提取，去转换水印与目录点线，同页短段落智能合并，纯扫描/乱码页自动隔离进 `ocr_pending_report.json`，保留双页码与原文/脚注/编者按定位）。
 - **记忆半衰期衰减与冷归档**：借鉴 FSRS 稳定性公式（初始 30 天半衰期，12 小时冷却强化 `×1.6` 至 365 天，来源权重分级），写前 `ADD/UPDATE/NOOP/DELETE` 合并，SQLite 元数据 + Milvus `mem0_longterm_v1` 独立向量库 + 可校验 Markdown 冷归档与重建；支持 60% 上下文自动入列及 `session.v4.jsonl.zstd` 离线蒸馏。
-- **零信任权限与安全防线**：Caddy TLS + Authelia Argon2id 门户三级 RBAC（`admin` / `reviewer` / `member`）；公开只读 MCP（`:8072`）、私有运维 MCP（`:8071`）与哲学专用 MCP（`:8073`）进程/集合/环境完全隔离；Milvus RBAC 运行态读锁；DSH 全局 `oak-no-web` 守卫（[no-web.js](dsh-bundle/open-agent-kit/no-web.js)）在原生工具与 PTC 子调用层彻底禁用联网搜索与网页抓取。
+- **权限与安全边界**：Caddy TLS + Authelia Argon2id 门户三级 RBAC（`admin` / `reviewer` / `member`）。公开只读 MCP（`:8072`）、私有运维 MCP（`:8071`）与哲学专用 MCP（`:8073`）用独立进程运行。公开端仅开放文献检索和状态工具。哲学端用专用集合和数据根，Milvus 以 RBAC 区分运行时查询与导入写入。DSH 全局 `oak-no-web` 守卫覆盖原生工具和 PTC 中的联网搜索与网页抓取。 [守卫实现](dsh-bundle/open-agent-kit/no-web.js)
 - **四套人设与多端网关**：Web/SDK 预设包含 `se-partner`、`sister`、`tieba-readonly` 与 `orthodox-marxist`（正统马克思主义学者），内嵌蓝鲸女仆控制台 UI 与快速使用指引；另提供 QQ Aurabot + NapCat 双模态哲学女仆插件 [oak-philosophy](deploy/vm2-dsh/aurabot-modules/oak-philosophy/index.mjs) 与人格卡 [phil-maid](deploy/vm2-dsh/aurabot-personas/phil-maid.md)（日常可爱女仆 / `/严肃` 认真大姐姐双态隔离、`/记住` `/回忆` 深度记忆、会话压缩自动写回与强制召回、群聊半小时 5 次流控、Admin 一键清洗入库，[详细部署与拓扑文档](docs/PHILOSOPHY_BOT_GUIDE.md)）；支持飞书/贴吧/QQ 成员级授权控制、原子化发帖限流与草稿人工审批。
 
 ## QQ 哲学女仆改造与耦合架构 / QQ Philosophy Bot & OAK Coupling
@@ -36,17 +38,34 @@ flowchart LR
 
 ```mermaid
 flowchart LR
-  QQ[QQ 群 / 私聊] <-->|OneBot v11 WS| NapCat[NapCat]
-  NapCat <--> Aurabot[Aurabot v1.3.2<br/>日常社交记忆 / 表情 / 语音]
-  Aurabot -->|加载人设| Persona[phil-maid.md<br/>可爱蓝鲸女仆 / 认真大姐姐]
-  Aurabot -->|加载模块| Mod[oak-philosophy/index.mjs<br/>双模态隔离 · /记住 /回忆 /反驳<br/>压缩写回 · 前置召回 · 半小时5次限流]
-  Aurabot <-->|会话压缩 60%/15%| DSH[DSH :3080 + oak-no-web 禁网守卫]
-  Mod -->|MCP :8073| PhilMCP[oak-mcp-philosophy :8073<br/>oak_app 只读哲学库]
-  Admin[oak-admin :8080<br/>一键上传清洗入库] -->|oak_ingest 写入| Milvus[(VM-1 Milvus<br/>philosophy_chunks_v1<br/>mem0_longterm_v1)]
-  PhilMCP --> PhilDB[(VM-2 philosophy/memory.sqlite<br/>& archive/*.md)]
-  PhilMCP -->|Dense+BM25+RRF+Rerank| Milvus
-  PhilMCP -->|双写向量记忆| Mem0[VM-1 mem0-api :8082]
-  Mem0 --> Milvus
+  QQ["QQ 群 / 私聊"] <--> NapCat
+  Operator["管理员"] --> Portal
+  subgraph VM2["VM-2 应用节点"]
+    NapCat["NapCat OneBot v11"] <-->|正向 WebSocket| Aurabot["Aurabot QQ · 连接 / 社交记忆"]
+    Aurabot <-->|会话与压缩事件| DSH["DSH 3080 · oak-no-web"]
+    Aurabot <-->|人设及模块钩子| Mod["phil-maid + oak-philosophy<br/>日常 / 严肃 · 召回 / 硬命令"]
+    Mod -->|受信主体 /mcp| PhilMCP["哲学 MCP 8073"]
+    DSH -->|按预设| PhilMCP
+    DSH --> Other["私有 MCP 8071 / 公开 MCP 8072"]
+    Portal["Caddy / Authelia"] -->|/aurabot/ 和 /dsh/| DSH
+    Portal --> Admin["Admin 8080 · 主控制台 /<br/>记忆观测台 /memory-studio"]
+    PhilMCP --> PhilDB[("SQLite 父文 / 记忆 / 配置<br/>冷归档及语料清单")]
+    Admin --> PhilDB
+  end
+  subgraph VM1["VM-1 数据节点"]
+    Milvus[("Milvus 19530 · 哲学子卡 / 私有记忆向量")]
+    BGE["BGE 8081 · Dense 嵌入 / 精排"]
+    Mem0["Mem0 8082 · infer=false"]
+    Mem0 --> Milvus
+    Mem0 --> BGE
+    Milvus --> Etcd[("etcd 2379")]
+    Milvus --> MinIO[("MinIO 9000")]
+  end
+  Admin -->|专用导入身份写子卡| Milvus
+  Admin --> BGE
+  PhilMCP -->|只读混合检索| Milvus
+  PhilMCP --> BGE
+  PhilMCP -->|按主体召回和同步| Mem0
 ```
 
 ### 我们对 QQ 机器人与 OAK 做了哪些耦合改造
@@ -60,14 +79,41 @@ flowchart LR
    - **OAK 记忆（`:8073` + VM-1 `mem0_longterm_v1`）**：本地 `memory.sqlite`（FSRS 半衰期、去重合并、`is_pinned` 置顶保护、冷归档）与 Milvus 向量库双写同步；
    - **全局裁决铁律**：**本地哲学知识库（绝对核心） > OAK 长期记忆（主） > QQ 机器人自带记忆（辅）**。
 3. **硬命令、压缩闭环与代码前置强制召回**
-   - 主人私聊或全主人群轮次支持 **`/记住`** 与 **`/回忆`**（后端开启 `deep=True`：`verified_case` 置顶、90 天初始半衰期、`2.0x` 绕过 12 小时冷却强化、2400 token 扩招），私聊时同步留痕到 Aurabot 记忆；
-   - 监听 DSH `compaction/summary`（压缩阈值 `60%` / 保留最近 `15%` 原文），每次会话压缩自动将摘要双写进 OAK（`zone=context` SQLite + Milvus 向量库）并预召回给下一轮；
-   - 命中回忆线索词、理论词或激活 `/反驳` 时，在 `prompt` 钩子由代码前置强制召回 OAK 记忆，不依赖模型临场记忆力。
+   - 程序验证主人后执行 **`/记住`** 和 **`/回忆`**。深度写入用 `verified_case`、置顶和 90 天初始半衰期，深度召回用 `2.0x` 强化、跳过 12 小时冷却，预算 2400 token。私聊尽力向 Aurabot 原生记忆留痕，群记忆使用 `group-<id>`。
+   - 监听 DSH `compaction/summary`。现场建议设压缩阈值 `60%`、保留最近 `15%` 原文。模块按主体串行写 `zone=context`，同时配置 Mem0 时同步向量，并尝试预召回供下一轮使用。
+   - `prompt` 对主人私聊或全主人群轮次进行轻量前置召回。有效查询最多取 4 条、900 token，超时 3.5 秒。`autoCaptureNotes` 默认开启，在主人私聊识别明确的偏好或结论，后台异步写入 `personal`。
 4. **群聊频率控制与主人自动解锁**
    - 每个 QQ 群每 **30 分钟**内非主人触发回复默认最多 **5 次**（可在面板 `halfHourReplyLimit` 调整）；只要主人在该群开口聊天，立即解除限制、清零计数并重新开始 30 分钟计时；`/模式` 实时显示本半小时已用额度。
 5. **哲学语料一键上传入库与读写权限隔离**
    - Admin 控制台新增 **「哲学入库（`POST /api/philosophy/upload`）」** 与 CLI `--append-only` 模式，支持上传 `.docx`/`.epub`/`.pdf`/`.md`/`.txt`，自动完成去水印、400 BGE token 切片、向量化并**只追加不删旧库**；
-   - Milvus 运行态使用只读账号 `oak_app`，写入权限收口至专用账号 `oak_ingest`（仅 `oak-admin` 通过独立 `ingest.env` 加载）。
+   - Milvus 查询与导入分别使用只读和专用写入身份。使用同机哲学 Admin 时，在 `oak-admin` 独立的 `ingest.env` 中设 `OAK_INGEST_MILVUS_TOKEN`，同时将 `OAK_DOCS_COLLECTION` 和 `OAK_DATA_DIR` 对齐 `:8073`。受控 CLI 导入使用同一数据根和 manifest。
+
+### Parent-Child + Overlap 检索工作流
+
+1. **清洗并保留结构。** DOCX 按 OOXML 段落、标题和脚注提取，EPUB 按章节顺序，PDF 保留实际页序与印刷页，MD/TXT 支持中文书目字段。去水印、目录点线和页码孤行，扫描与乱码页进入 OCR 审计。标题通常并入首段，正文、注释、编者按和评论按各自类型分组。
+2. **索引短子卡，检索后展开父文。** 使用 `BAAI/bge-small-zh-v1.5` 的 `tokenizer.json` 做含出处的 400-token 门控，正常目标句界重叠 75 token（容忍 60–90）。子卡进入 Milvus，约 1600–2400 字的父块按段组保存在 VM-2 `parent_store.sqlite`。短章允许更少，父文按源跨度截取。较长正文只在命中时读取，减少 VM-1 热索引负担。
+3. **先召回与精排，再去重扩展。** Dense 使用 512 维 HNSW/IP，Sparse 使用 Milvus 原生 `jieba` BM25 和 `oakid<hex>` 编号别名。`RRFRanker(k=60)` 融合召回后用 `bge-reranker-v2-m3` 对子卡精排。环境默认 `OAK_CANDIDATE_MULTIPLIER=2`，精排开启时默认 Top 5 取 10 个候选，失败时回退 Milvus 顺序。结果按 `parent_id` 合并，并比较 80 字前缀与 3-gram 严格大于 80% 的重叠。每作品、每来源优先最多 2 条，结果不足可从延后候选回填。
+4. **按预算生成带出处的证据。** 哲学 MCP 使用默认 `0.65` 置信门槛和 6200 token 序列化证据预算，优先保留完整父文。父文文件缺失时仍可查短子卡。`[E1]`、`[E2]` 等标记对应返回证据，不同版次、印刷页与 PDF 页分别引用。 [导入实现](pipelines/philosophy_ingest.py) · [检索后端](mcp_hub/milvus_backend.py) · [证据预算](mcp_hub/rag_mem_service.py)
+
+### 独立记忆观测台 / Memory Observatory
+
+主控制台 `/` 管理哲学语料、运行配置、记忆归档和门户入口。管理员可从主控制台进入 `/memory-studio`，两页共用 Admin `:8080`。观测台支持以下操作。
+
+- **FSRS 启发式衰减曲线与 What-If。** 查看当前库平均、单条记忆和四类来源的 120 天曲线，比较半衰期、效用和访问次数的影响。直方图展示保留分，环形图展示健康、衰减、高危和豁免。
+- **语义探针。** 按所有者查询，用 `0.7 × 相似度 + 0.3 × min(1, 保留分)` 展示候选分数。探针只读，线上常规召回按自己的语义阈值与强化规则执行。
+- **记忆 CRUD。** 新增、读取、编辑、删除、置顶、一键 `×1.6` 强化和按分区淘汰。活跃 `memory.sqlite` 是权威记录，配置 Mem0 时向 `mem0_longterm_v1` 同步向量。冷归档可按所有者、分区和 SHA-256 重建。 [接口矩阵与保留分公式](docs/HANDOVER_MANUAL.md#25-两个控制台接口矩阵和模型分流) · [观测台源码](admin_panel/static/memory_studio.html)
+
+### 历史试点效果 / Pilot results
+
+| 指标 | 约 40.4 万碎片的旧库 | Parent-Child + Overlap 试点 | 变化 |
+| --- | ---: | ---: | ---: |
+| 平均返回证据长度 | 345.7 字 | 1,873.6 字 | 原来的约 5.4 倍 |
+| `hit_at_5` | 66.7% | 75.0% | +8.3 个百分点 |
+| 重复率 | 24.0% | 20.7% | −3.3 个百分点 |
+| 平均单次检索时延 | 15.18 s | 10.41 s | 约 −31% |
+| VM-1 Milvus 内存 | 1,429 MiB | 666.7 MiB | 约 −53% |
+
+本表来自交接记录。仓库可核查评分方法和复测入口，原始报告与主机采样需从私有试点记录取得。试点与旧库规模不同。按相同题集、入口、模型、预算与采样口径记录新基线。 [计量口径与验收步骤](docs/HANDOVER_MANUAL.md#第-3-章-试点量化效果与验收)
 
 ### 换新服务器从本 Git 仓库一键部署清单
 
@@ -199,9 +245,20 @@ Set the two tokens from `deploy/single-node/.env.example` in a private `.env` an
 
 ```powershell
 python -B -m unittest discover -s tests -v
+python -B -m unittest tests/test_portal_and_rbac.py -v
 python -X pycache_prefix="$env:TEMP\oak-all-pycache" -m compileall -q mcp_hub admin_panel pipelines gateways tests
+git diff --check
 ```
 
-普通环境可用自身虚拟环境的 `python` 执行相同命令。测试依赖模拟 Milvus 和平台回调。实机验收包括 Docker 容器健康、VM 资源占用、真实 BGE 嵌入、DSH 预设和平台审批与发帖。
+用已安装依赖的虚拟环境执行。门户测试包含 `test_release_tree_has_no_credentials_or_internal_endpoints`，扫描发布树的凭证和内网端点。测试依赖模拟 Milvus 和平台回调。实机验收覆盖 Compose 健康、VM 资源占用、BGE 嵌入与精排、DSH 预设、QQ 验证和适用的平台审批与发帖。
 
-Use the active virtual environment's `python` on other systems. The test suite uses a mock Milvus client and platform callbacks. Deployment checks cover container health, VM resource usage, live embeddings, rendered DSH presets, and verified channel events and posting.
+黄金评测从仓库根目录执行。MCP 模式使用 `MCP_HTTP_TOKEN`，直连模式使用受信的 `MILVUS_URI`、BGE 配置与匹配父库的 `OAK_DATA_DIR`。在基线索引下用同一入口先生成 `baseline.json`，再运行新索引。离线对比可重算指标与差值，评测 JSON 含原文证据，应放在私有目录。
+
+```powershell
+New-Item -ItemType Directory -Force data/eval | Out-Null
+python -B -m pipelines.eval_philosophy --mcp --output data/eval/current.json
+python -B -m pipelines.eval_philosophy --milvus --output data/eval/direct.json
+python -B -m pipelines.eval_philosophy --offline data/eval/current.json --baseline data/eval/baseline.json
+```
+
+Use the active virtual environment's `python` on other systems. The test suite uses a mock Milvus client and platform callbacks. The golden evaluation runs against the philosophy MCP or directly against Milvus. Saved reports may contain private evidence. [Production acceptance and scoring](docs/HANDOVER_MANUAL.md#第-3-章-试点量化效果与验收)
