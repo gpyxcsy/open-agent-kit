@@ -425,7 +425,7 @@ def create_app(store=None, service=None, *, admin_token=None, gateway_token=None
                 result = run_philosophy_ingest(
                     src_dir, md_dir, staging_root / 'chunks.jsonl',
                     collection=PHILOSOPHY_COLLECTION, manifest=manifest,
-                    ingest=True, prune_missing=False,
+                    ingest=True, prune_missing=False, data_dir=data_root,
                     milvus_token=os.getenv('OAK_INGEST_MILVUS_TOKEN') or None,
                 )
             except Exception as error:

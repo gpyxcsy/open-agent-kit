@@ -1,6 +1,6 @@
 """Bounded process-local working sets and deterministic topical decisions."""
 from collections import OrderedDict, deque
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 import math
 import re
 from threading import RLock
@@ -14,6 +14,9 @@ class Evidence:
     text: str
     score: float
     collection: str = 'kb_docs_v1'
+    chunk_id: str | None = field(default=None, compare=False, repr=False)
+    parent_id: str | None = field(default=None, compare=False, repr=False)
+    work_id: str | None = field(default=None, compare=False, repr=False)
 
 
 @dataclass(frozen=True, slots=True)

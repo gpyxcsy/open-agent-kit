@@ -1,5 +1,6 @@
 """Incrementally index MinerU/Docling Markdown exports."""
 import argparse
+from bisect import bisect_left, bisect_right
 from contextlib import closing, nullcontext
 from functools import lru_cache
 import hashlib
@@ -17,6 +18,7 @@ CHUNKING_REVISION = 2
 HEADER = re.compile(r'^ {0,3}(#{1,6})\s+(.*\S)\s*$')
 FENCE = re.compile(r'^ {0,3}(`{3,}|~{3,})')
 TABLE_DIVIDER = re.compile(r'^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$')
+_SENTENCE_END = re.compile(r'''(?:[。！？；!?;]+|\.(?!\S))[”’」』）\]"']*\s*|\n+''')
 
 
 @lru_cache(maxsize=1)
@@ -105,6 +107,87 @@ def _split_text(text, render, fits, *, allow_character_split):
     yield text
 
 
+def _last_fitting(low, high, fits):
+    while low < high:
+        middle = (low + high + 1) // 2
+        if fits(middle):
+            low = middle
+        else:
+            high = middle - 1
+    return low
+
+
+def overlapping_prose_spans(text, token_counter, *, render=None,
+                            max_tokens=MAX_TOKENS, overlap_tokens=75, max_chars=None):
+    """Yield source spans. Prefer whole sentences for both cuts and overlap."""
+    if not 0 < overlap_tokens < max_tokens:
+        raise ValueError('overlap_tokens must be positive and below max_tokens')
+    boundaries = [0, *(match.end() for match in _SENTENCE_END.finditer(text))]
+    maximum = len(text)
+    start = previous_end = 0
+    special_tokens = token_counter('')
+    while start < maximum:
+        while start < maximum and text[start].isspace():
+            start += 1
+        if start == maximum:
+            return
+        limit = min(maximum, start + max_chars) if max_chars is not None else maximum
+
+        def fits(end):
+            body = text[start:end].strip()
+            return token_counter(render(body) if render else body) <= max_tokens
+
+        # Bound the search without re-encoding the entire remainder at each cut.
+        probe = min(limit, start + 64)
+        while probe < limit and fits(probe):
+            probe = min(limit, start + 2 * (probe - start))
+        end = _last_fitting(start, probe, fits)
+        if end <= previous_end:
+            if start < previous_end:
+                start = previous_end
+                continue
+            raise ValueError('Markdown framing leaves no token budget for content')
+        if end < maximum:
+            natural = boundaries[bisect_right(boundaries, end) - 1]
+            floor = max(previous_end + 1, start + (end - start) // 2)
+            if natural >= floor and fits(natural):
+                end = natural
+            else:
+                space = max(text.rfind(separator, floor, end) for separator in (' ', '\t', '\n'))
+                if space >= floor and fits(space + 1):
+                    end = space + 1
+        yield start, end
+        if end == maximum:
+            return
+
+        def suffix_tokens(offset):
+            return token_counter(text[offset:end].strip()) - special_tokens
+
+        # Keep room to advance even when the rendered header occupies most of the budget.
+        budget = min(overlap_tokens, suffix_tokens(start) // 2)
+        tolerance = overlap_tokens // 5
+        overlap_start = end
+        if budget > 0:
+            first = bisect_right(boundaries, start)
+            last = bisect_left(boundaries, end)
+            for index in range(last - 1, first - 1, -1):
+                edge = boundaries[index]
+                amount = suffix_tokens(edge)
+                if amount > budget + tolerance:
+                    break
+                if amount >= max(1, budget - tolerance):
+                    overlap_start = edge
+                    break
+            if overlap_start == end:
+                length = _last_fitting(0, end - start - 1, lambda size: suffix_tokens(end - size) <= budget)
+                overlap_start = end - length
+                # If possible, begin at a word boundary after a hard sentence cut.
+                word = text.find(' ', overlap_start, end)
+                if word >= 0 and suffix_tokens(word + 1) >= max(1, budget - tolerance):
+                    overlap_start = word + 1
+        start, previous_end = overlap_start, end
+
+
 def _structured_chunks(lines, render, render_line, fits, *, split_long_lines):
     pending = []
     for line in lines:
@@ -120,10 +203,12 @@ def _structured_chunks(lines, render, render_line, fits, *, split_long_lines):
         yield render(pending)
 
 
-def chunk_markdown(markdown, token_counter=None, *, max_tokens=MAX_TOKENS, split_long_lines=False):
+def chunk_markdown(markdown, token_counter=None, *, max_tokens=MAX_TOKENS, split_long_lines=False, overlap_tokens=0):
     count = token_counter or bge_token_counter()
     if type(max_tokens) is not int or not 1 <= max_tokens <= MAX_TOKENS:
         raise ValueError('max_tokens must be between 1 and 400')
+    if type(overlap_tokens) is not int or not 0 <= overlap_tokens < max_tokens:
+        raise ValueError('overlap_tokens must be nonnegative and below max_tokens')
 
     def fits(text):
         return count(text) <= max_tokens
@@ -150,7 +235,12 @@ def chunk_markdown(markdown, token_counter=None, *, max_tokens=MAX_TOKENS, split
                                              lambda row: render_table([f'| {row.strip().strip("|")} |']), fits,
                                              split_long_lines=split_long_lines))
         elif kind == 'prose' and body:
-            chunks.extend(decorate(part) for part in _split_text(body, decorate, fits, allow_character_split=True))
+            if overlap_tokens:
+                spans = overlapping_prose_spans(body, count, render=decorate, max_tokens=max_tokens,
+                                                 overlap_tokens=overlap_tokens)
+                chunks.extend(decorate(body[start:end].strip()) for start, end in spans)
+            else:
+                chunks.extend(decorate(part) for part in _split_text(body, decorate, fits, allow_character_split=True))
         else:
             raise ValueError('Markdown heading, code fence or table header exceeds the token gate')
     return chunks
@@ -191,6 +281,9 @@ class IngestPipeline:
         return [{'id': hashlib.sha256(f'{CHUNKING_REVISION}\0{relative}\0{digest}\0{i}'.encode()).hexdigest(),
                  'source': relative, 'text': text} for i, text in enumerate(texts)]
 
+    def _sync_sidecar(self, upsert, delete):
+        """Persist subclass-specific local metadata before committing the manifest."""
+
     def _apply(self, source, dry_run, split_long_lines, prune_missing):
         manifest = self._read()
         previous = manifest['files']
@@ -224,6 +317,7 @@ class IngestPipeline:
                 self.backend.upsert_docs(upsert)
             if delete:
                 self.backend.delete_docs(delete)
+            self._sync_sidecar(upsert, delete)
             # Commit the cache version first so every on-disk manifest implies invalidation.
             stats['kb_epoch'] = self.increment_epoch()
             self._write({'version': 1, 'chunking_revision': CHUNKING_REVISION, 'files': current})

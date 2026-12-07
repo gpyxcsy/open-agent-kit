@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from xml.sax.saxutils import escape
 from zipfile import ZipFile
 
@@ -18,10 +18,11 @@ from admin_panel.config_store import ConfigStore
 from gateways.base import DSHRunner, Gateway, stable_session_id
 from mcp_hub.mcp_server import build_service
 from mcp_hub.milvus_backend import MilvusBackend
+from mcp_hub.parent_store import ParentStore
 from mcp_hub.rag_mem_service import Principal
 from mcp_hub.security import canonical
 from pipelines.ingest_pipeline import MAX_TOKENS, bge_token_counter
-from test_admin_and_bundle import BUNDLE, Loader, PRESET, STANDARD_TOOLS
+from tests.test_admin_and_bundle import BUNDLE, Loader, PRESET, STANDARD_TOOLS
 
 ROOT = Path(__file__).resolve().parents[1]
 COLLECTION = 'philosophy_chunks_v1'
@@ -177,7 +178,8 @@ class CorpusTests(unittest.TestCase):
         count = bge_token_counter()
         for row in chunks:
             self.assertEqual(set(row), {'chunk_id', 'work_id', 'title', 'author', 'edition', 'pdf_page',
-                                        'printed_page', 'block_order', 'block_type', 'source_path', 'text'})
+                                        'printed_page', 'block_order', 'block_type', 'source_path', 'text',
+                                        'parent_id', 'parent_text'})
             self.assertLessEqual(count(row['text']), MAX_TOKENS)
             self.assertTrue(row['text'].startswith('[出处: '))
         all_text = '\n'.join(row['text'] for row in chunks)
@@ -208,13 +210,15 @@ class CorpusTests(unittest.TestCase):
         self.run_pipeline()
 
         rows = [json.loads(line) for line in self.audit.read_text(encoding='utf-8').splitlines()]
-        heading, *body_and_note = (row['text'].split('\n\n', 1)[1] for row in rows)
-        self.assertEqual(heading, '第一章 商品')
-        self.assertEqual(body_and_note[-1], '合成脚注说明版本差异。')
+        *body_chunks, note = (row['text'].split('\n\n', 1)[1] for row in rows)
+        self.assertEqual(note, '合成脚注说明版本差异。')
         self.assertEqual(rows[-1]['block_type'], 'footnote')
-        body_chunks = body_and_note[:-1]
         self.assertIn(len(body_chunks), (1, 2))
-        self.assertEqual('\n'.join(body_chunks).splitlines(), list(map(canonical, body_lines)))
+        self.assertNotIn('第一章 商品', body_chunks)
+        self.assertTrue(body_chunks[0].startswith('第一章 商品\n' + canonical(body_lines[0])))
+        self.assertEqual(rows[0]['parent_text'].split('\n\n', 1)[1].splitlines(),
+                         ['第一章 商品', *map(canonical, body_lines)])
+        self.assertEqual([row['block_order'] for row in rows], sorted(row['block_order'] for row in rows))
         self.assertEqual([row['block_type'] for row in rows[:-1]], ['original'] * (len(rows) - 1))
         count = bge_token_counter()
         for row in rows:
@@ -223,6 +227,39 @@ class CorpusTests(unittest.TestCase):
         markdown = (self.markdown / '全集.md').read_text(encoding='utf-8')
         for fragment in noise:
             self.assertNotIn(canonical(fragment), markdown)
+
+    def test_clean_markdown_parent_windows_and_sentence_overlap(self):
+        from pipelines.philosophy_ingest import _records, _text_file, _work_metadata
+
+        path = self.source / 'different-name.md'
+        sentences = [f'{index:03d} ' + '甲' * 34 + '。' for index in range(135)]
+        path.write_text('# 书名原值\n\n作者：合成作者  \n版本：测试版\n\n'
+                        '## 第一章\n\n### 第一节\n\n' + '\n\n'.join(sentences)
+                        + '\n\n### 末尾标题\n', encoding='utf-8')
+        metadata, blocks, _ = _text_file(path)
+        self.assertEqual(_work_metadata(metadata, path),
+                         {'title': '书名原值', 'author': '合成作者', 'edition': '测试版'})
+        self.assertEqual([block.level for block in blocks if block.level], [1, 2, 2])
+        rows = list(_records(blocks, metadata, path.name, len))
+        body = rows[:-1]
+        self.assertTrue(all(len(row['text']) <= MAX_TOKENS for row in rows))
+        self.assertTrue(all('第一章 > 第一节' in row['text'] for row in body))
+        self.assertEqual(rows[-1]['text'].split('\n\n')[1], '末尾标题')
+        parents = {row['parent_id']: row['parent_text'] for row in body}
+        self.assertGreater(len(parents), 1)
+        self.assertTrue(all(len(identifier) == 32 and 1600 <= len(text) <= 2400
+                            for identifier, text in parents.items()))
+        for index, current in enumerate(body):
+            current_body = current['text'].split('\n\n', 1)[1]
+            self.assertIn(current_body, current['parent_text'])
+            if index:
+                previous_body = body[index - 1]['text'].split('\n\n', 1)[1]
+                overlap = '\n'.join(current_body.splitlines()[:2])
+                self.assertTrue(previous_body.endswith(overlap))
+                self.assertTrue(60 <= len(overlap) <= 90)
+        self.assertEqual(rows, list(_records(blocks, metadata, path.name, len)))
+        self.run_pipeline()
+        self.assertTrue((self.markdown / path.name).read_text(encoding='utf-8').startswith('# 书名原值\n'))
 
     def test_classics_remove_conversion_noise_and_recover_metadata(self):
         marx_engels = self.source / '马克思恩格斯全集(1)(上)(1).docx'
@@ -318,31 +355,43 @@ class CorpusTests(unittest.TestCase):
         (self.source / 'book.txt').write_text('商品包含使用价值与价值。' * 120, encoding='utf-8')
         manifest = self.root / 'philosophy_manifest.json'
         indexed = {}
+        store_path = self.root / 'state' / 'parent_store.sqlite'
         class Backend:
             docs_collection = COLLECTION
 
             def upsert_docs(self, chunks):
-                indexed.update((row['id'], row['text']) for row in chunks)
+                indexed.update((row['id'], row) for row in chunks)
 
             def delete_docs(self, ids):
                 for identifier in ids:
-                    del indexed[identifier]
+                    indexed.pop(identifier, None)
 
-        with patch.dict('os.environ', {'OAK_DATA_DIR': str(self.root / 'state')}), \
+        with patch.dict('os.environ', {'OAK_DATA_DIR': str(store_path.parent)}), \
              patch.object(MilvusBackend, 'from_env', return_value=Backend()) as connect:
             self.run_pipeline(ingest=True, manifest=manifest)
-            self.assertEqual(indexed, {row['chunk_id']: row['text'] for row in
-                                       map(json.loads, self.audit.read_text(encoding='utf-8').splitlines())})
+            rows = list(map(json.loads, self.audit.read_text(encoding='utf-8').splitlines()))
+            self.assertEqual(indexed, {row['chunk_id']: {'id': row['chunk_id'], 'source': row['source_path'],
+                             'text': row['text'], 'work_id': row['work_id'], 'parent_id': row['parent_id']} for row in rows})
+            parent_store = ParentStore(store_path, read_only=True)
+            old = parent_store.resolve_parents(indexed)
+            self.assertEqual(old, {row['chunk_id']: (row['parent_id'], row['parent_text'], row['work_id']) for row in rows})
             connect.assert_called_once_with(docs_collection=COLLECTION)
             self.assertEqual(self.run_pipeline(ingest=True, manifest=manifest)['ingest']['unchanged'], 1)
+            self.assertEqual(self.run_pipeline(ingest=True, manifest=manifest, clean_reset=True)['ingest']['modified'], 1)
             (self.source / 'book.txt').write_text('商品形式以社会分工为条件。', encoding='utf-8')
             self.run_pipeline(ingest=True, manifest=manifest)
             self.assertEqual(len(indexed), 1)
+            self.assertEqual(parent_store.resolve_parents(old), {})
+            self.assertTrue(all(parent_store.get(values[0]) is None for values in old.values()))
             (self.source / 'second.txt').write_text('独立合成作品用于抽样导入。', encoding='utf-8')
             self.run_pipeline(ingest=True, manifest=manifest)
             self.assertEqual(len(indexed), 2)
             self.assertEqual(self.run_pipeline(ingest=True, manifest=manifest, max_files=1)['ingest']['deleted'], 0)
             self.assertEqual(len(indexed), 2)
+            (self.source / 'second.txt').unlink()
+            self.assertEqual(self.run_pipeline(ingest=True, manifest=manifest)['ingest']['deleted'], 1)
+            self.assertEqual(len(indexed), 1)
+            self.assertTrue(parent_store.resolve_parents(indexed))
         self.assertEqual(json.loads(manifest.read_text(encoding='utf-8'))['collection'], COLLECTION)
 
     def test_admin_philosophy_upload_cleans_chunks_appends_without_pruning_and_requires_admin(self):
@@ -395,6 +444,29 @@ class CorpusTests(unittest.TestCase):
 
 
 class PhilosophyIntegrationTests(unittest.TestCase):
+    def test_milvus_upserts_child_ids_on_new_schema_and_supports_legacy_schema(self):
+        row = {'id': 'child', 'source': 'book.md', 'text': '合成子卡', 'parent_id': 'p' * 32,
+               'work_id': 'w' * 64, 'parent_text': '只在 SQLite 保存的原文'}
+        for existing in (False, True):
+            with self.subTest(existing=existing):
+                client = Mock()
+                client.has_collection.return_value = existing
+                client.describe_collection.return_value = {'fields': [{'name': 'vector'}]}
+                embed = Mock(return_value=[[1.]])
+                backend = MilvusBackend(client, embed, dimension=1, docs_collection=COLLECTION)
+                backend.upsert_docs([row])
+                data, = client.upsert.call_args.kwargs['data']
+                embed.assert_called_once_with([row['text']])
+                self.assertNotIn('parent_text', data)
+                if existing:
+                    self.assertNotIn('parent_id', data)
+                    self.assertNotIn('work_id', data)
+                    client.create_collection.assert_not_called()
+                else:
+                    self.assertEqual((data['parent_id'], data['work_id']), (row['parent_id'], row['work_id']))
+                    fields = {field.name for field in client.create_collection.call_args.kwargs['schema'].fields}
+                    self.assertTrue({'parent_id', 'work_id'} <= fields)
+
     def test_default_document_collection_and_philosophy_are_mutually_isolated(self):
         collections = {COLLECTION: '合成资料：剩余价值来源于剩余劳动。', 'kb_docs_hybrid_v1': '合成普通库：交换机配置。',
                        'kb_docs_v1': '合成旧库：路由器配置。', 'mem0_longterm_v1': '合成私有记忆。'}

@@ -58,7 +58,7 @@ def build_service(root=None, *, public_only=False, auto_flush_context=None):
     if philosophy and not os.getenv('MILVUS_URI'):
         raise ValueError('The philosophy collection requires MILVUS_URI')
     store = ConfigStore(root / 'config.sqlite')
-    backend = MilvusBackend.from_env() if os.getenv('MILVUS_URI') else SQLiteDocumentBackend(root / 'docs.sqlite')
+    backend = MilvusBackend.from_env(data_root=root) if os.getenv('MILVUS_URI') else SQLiteDocumentBackend(root / 'docs.sqlite')
     mem0_url = os.getenv('MEM0_URL')
     if public_only:
         memory = SQLiteMemoryAdapter(':memory:')
@@ -116,6 +116,13 @@ class MCPServer:
         self.allowed_origins = set(allowed_origins)
         self.owns_service = owns_service
         self.tools = {name: value for name, value in TOOLS.items() if not read_only or name in PUBLIC_TOOLS}
+        if service.document_namespace == PHILOSOPHY_COLLECTION:
+            description, schema = self.tools['smart_rag_query']
+            properties = schema['properties']
+            evidence_budget = {**properties['max_evidence_tokens'], 'maximum': service.max_evidence_tokens,
+                               'default': service.default_evidence_tokens}
+            self.tools['smart_rag_query'] = (description, {**schema, 'properties': {**properties,
+                                                                                'max_evidence_tokens': evidence_budget}})
 
     def dispatch(self, request, *, principal=None, http=False):
         if not isinstance(request, dict) or request.get('jsonrpc') != '2.0' or not isinstance(request.get('method'), str):

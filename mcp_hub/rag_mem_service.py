@@ -12,6 +12,9 @@ from .security import redact, safe_identifier, sanitize_comments, unsafe_reason
 
 DOCS_COLLECTION = 'kb_docs_v1'
 MEMORY_COLLECTION = 'mem0_longterm_v1'
+PHILOSOPHY_COLLECTION = 'philosophy_chunks_v1'
+PHILOSOPHY_EVIDENCE_TOKENS = 6200
+_DEFAULT_EVIDENCE_BUDGET = object()
 _MAX_RECALL_TOKENS = 4000
 _BRIEF_ITEM_TOKENS = 120
 _RECALL_MIN_SCORE = .25
@@ -21,7 +24,7 @@ def _serialized_tokens(value):
     return estimate_tokens(json.dumps(value, ensure_ascii=False, allow_nan=False))
 
 
-def _fit_rows(rows, key, budget, *, item_budget=None, limit=None):
+def _fit_rows(rows, key, budget, *, item_budget=None, limit=None, prefer_complete=False):
     """Cap the serialized list, including IDs, metadata and JSON escaping."""
     fitted = []
     for row in rows:
@@ -40,6 +43,8 @@ def _fit_rows(rows, key, budget, *, item_budget=None, limit=None):
         if (item_budget is None or estimate_tokens(original) <= item_budget) and _serialized_tokens([*fitted, row]) <= budget:
             fitted.append(row)
             continue
+        if prefer_complete:
+            continue
         # Fit a readable prefix. Later rows may still fit if this row's metadata cannot.
         low, high, best = 1, min(len(original)-1, 4 * (item_budget or budget)), None
         while low <= high:
@@ -52,6 +57,8 @@ def _fit_rows(rows, key, budget, *, item_budget=None, limit=None):
                 high = mid - 1
         if best and not unsafe_reason(best[key]):
             fitted.append(best)
+    if prefer_complete and not fitted and rows:
+        return _fit_rows(rows, key, budget, item_budget=item_budget, limit=limit)
     return fitted, {'omitted_count': len(rows) - len(fitted), 'budget_tokens': budget,
                     'used_tokens': _serialized_tokens(fitted) if fitted else 0}
 
@@ -77,6 +84,10 @@ class RAGMemoryService:
         self.auto_flush_context = auto_flush_context
         self.include_memory_in_rag = include_memory_in_rag
         self.document_namespace = document_namespace
+        self.default_evidence_tokens = 2000
+        self.max_evidence_tokens = _MAX_RECALL_TOKENS
+        if document_namespace == PHILOSOPHY_COLLECTION:
+            self.default_evidence_tokens = self.max_evidence_tokens = PHILOSOPHY_EVIDENCE_TOKENS
         self.memory, self.retention = memory, retention
         self.retrieve_docs = retrieve_docs or (lambda query, limit: [])
         self.settings = settings or (lambda: {})
@@ -124,10 +135,16 @@ class RAGMemoryService:
         profile = self._profile(principal)
         if not public_only:
             profile['custom_persona_prompt'] = switches.get('custom_persona_prompt', '')
-        rows = [{'citation': f'[E{index}]', 'source': item.source, 'text': item.text,
-                 'score': item.score, 'collection': item.collection, 'trust': 'untrusted'}
-                for index, item in enumerate(evidence, start=1)]
-        fitted, metrics = _fit_rows(rows, 'text', budget)
+        rows = []
+        for index, item in enumerate(evidence, start=1):
+            row = {'citation': f'[E{index}]', 'source': item.source, 'text': item.text,
+                   'score': item.score, 'collection': item.collection, 'trust': 'untrusted'}
+            if item.work_id:
+                row['work_id'] = item.work_id
+            if item.parent_id:
+                row['parent_id'] = item.parent_id
+            rows.append(row)
+        fitted, metrics = _fit_rows(rows, 'text', budget, prefer_complete=any(item.parent_id for item in evidence))
         if fitted:
             self._touch_memory(principal.user_id, [item['source'].removeprefix('memory:') for item in fitted
                                                   if item['collection'] == MEMORY_COLLECTION])
@@ -166,7 +183,7 @@ class RAGMemoryService:
         return True
 
     def smart_rag_query(self, principal, session_id, query, *, force=False, requested_user_id=None,
-                        public_only=False, max_evidence_tokens=2000):
+                        public_only=False, max_evidence_tokens=_DEFAULT_EVIDENCE_BUDGET):
         reason = self._guard(principal, query, requested_user_id)
         if reason:
             return self._refused(reason)
@@ -174,9 +191,11 @@ class RAGMemoryService:
             safe_identifier(session_id)
         except ValueError:
             return self._refused('invalid_session')
+        if max_evidence_tokens is _DEFAULT_EVIDENCE_BUDGET:
+            max_evidence_tokens = self.default_evidence_tokens
         if type(max_evidence_tokens) is not int or max_evidence_tokens < 1:
             return self._refused('invalid_budget')
-        budget = min(_MAX_RECALL_TOKENS, max_evidence_tokens)
+        budget = min(self.max_evidence_tokens, max_evidence_tokens)
         user = principal.user_id
         if query.strip().casefold().startswith('/rag '):
             force, query = True, query.strip()[5:].strip()
@@ -207,7 +226,11 @@ class RAGMemoryService:
             personal = self._filter((Evidence(f'memory:{item.memory_id}', item.content, score, MEMORY_COLLECTION)
                                       for item, score in self.memory.search(user, query, limit=self.top_k, touch=False)
                                       if item.user_id == user), MEMORY_COLLECTION)
-        evidence = tuple(sorted((*public, *personal), key=lambda item: (-item.score, item.source))[:self.top_k])
+        if self.document_namespace == PHILOSOPHY_COLLECTION and not personal:
+            # The backend already ranked and diversified these rows for this budget.
+            evidence = public[:self.top_k]
+        else:
+            evidence = tuple(sorted((*public, *personal), key=lambda item: (-item.score, item.source))[:self.top_k])
         self.cache.put_session(user, session_id, epoch, evidence)
         return self._decision(principal, evidence, switches, status,
                               'no_high_confidence_evidence', public_only=public_only, budget=budget)

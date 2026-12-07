@@ -5,6 +5,7 @@ from dataclasses import replace
 import json
 import math
 import os
+from pathlib import Path
 import re
 import sqlite3
 import sys
@@ -13,16 +14,20 @@ from urllib.parse import urlsplit, urlunsplit
 from urllib.request import Request, urlopen
 
 from .context_cache import Evidence
-from .rag_mem_service import DOCS_COLLECTION, MEMORY_COLLECTION
-from .security import canonical, safe_identifier
+from .parent_store import PARENT_STORE_FILENAME, ParentStore
+from .rag_mem_service import DOCS_COLLECTION, MEMORY_COLLECTION, PHILOSOPHY_COLLECTION
+from .security import canonical, safe_identifier, unsafe_reason
 
 DOCS_HYBRID_COLLECTION = 'kb_docs_hybrid_v1'
-PHILOSOPHY_COLLECTION = 'philosophy_chunks_v1'
 BGE_MODEL = 'BAAI/bge-small-zh-v1.5'
 RERANK_MODEL = 'BAAI/bge-reranker-v2-m3'
 VECTOR_DIM = 512
 _RRF_K = 60
 _MAX_RERANK_BATCH = 64
+_MAX_PER_WORK = 2
+_DUPLICATE_PREFIX = 80
+_DUPLICATE_OVERLAP = .80
+_CITATION_HEADER = re.compile(r'^\[出处\s*[:：][^\n]*\]\s*\n\[[^\n]*\]\s*\n')
 _CODE = re.compile(r'(?<![a-z0-9-])[a-z0-9]+(?:-[a-z0-9]+)+(?![a-z0-9-])', re.I | re.ASCII)
 _WORD = re.compile(r'[a-z0-9]+(?:[._-][a-z0-9]+)*|[\u3400-\u9fff]+')
 _BM25_ANALYZER = {'tokenizer': 'jieba', 'filter': ['lowercase', {'type': 'regex', 'expr': r'[\p{Han}a-z0-9]'}]}
@@ -118,9 +123,74 @@ class HTTPReranker:
         return scores
 
 
+def normalize_evidence_text(text):
+    """Compare bodies independently of edition and citation headers."""
+    body = _CITATION_HEADER.sub('', text, count=1)
+    return ''.join(char for char in canonical(body or text).casefold() if char.isalnum())
+
+
+def evidence_shingles(normalized):
+    return Counter(normalized[i:i+3] for i in range(len(normalized) - 2))
+
+
+def is_duplicate_evidence(left, left_shingles, right, right_shingles):
+    if not left or not right:
+        return False
+    if left == right or (len(left) >= _DUPLICATE_PREFIX and left[:_DUPLICATE_PREFIX] == right[:_DUPLICATE_PREFIX]):
+        return True
+    longer = max(len(left), len(right)) - 2
+    shorter = min(len(left), len(right)) - 2
+    return shorter > _DUPLICATE_OVERLAP * longer and longer > 0 and (
+        (left_shingles & right_shingles).total() > _DUPLICATE_OVERLAP * longer)
+
+
+def evidence_work_key(item):
+    if item.work_id:
+        return ('work', item.work_id)
+    return ('source', canonical(item.source).casefold().replace('\\', '/'))
+
+
+def _text_signature(text):
+    normalized = normalize_evidence_text(text)
+    return normalized, evidence_shingles(normalized)
+
+
+def _select_evidence(candidates, mappings, limit):
+    selected, deferred = [], []
+    accepted = []
+    parent_ids, work_counts = set(), Counter()
+    # Accept only the best-ranked representative before applying the work quota.
+    for child in candidates:
+        if len(selected) == limit:
+            break
+        item = child
+        if parent := mappings.get(child.chunk_id):
+            parent_id, parent_text, work_id = parent
+            if isinstance(parent_text, str) and parent_text.strip() and not unsafe_reason(parent_text):
+                item = replace(child, text=parent_text, parent_id=parent_id, work_id=work_id or child.work_id)
+        if item.parent_id and item.parent_id in parent_ids:
+            continue
+        child_signature = _text_signature(child.text)
+        context_signature = child_signature if item.text == child.text else _text_signature(item.text)
+        if any(is_duplicate_evidence(*child_signature, *prior_child) or
+               is_duplicate_evidence(*context_signature, *prior_context) for prior_child, prior_context in accepted):
+            continue
+        accepted.append((child_signature, context_signature))
+        if item.parent_id:
+            parent_ids.add(item.parent_id)
+        source = ('source', canonical(item.source).casefold().replace('\\', '/'))
+        works = {source, evidence_work_key(item)}
+        if all(work_counts[work] < _MAX_PER_WORK for work in works):
+            selected.append(item)
+            work_counts.update(works)
+        else:
+            deferred.append(item)
+    return selected + deferred[:limit - len(selected)]
+
+
 class MilvusBackend:
     def __init__(self, client, embed, *, dimension=VECTOR_DIM, docs_collection=None, rerank=None,
-                 candidate_multiplier=3):
+                 candidate_multiplier=3, parent_store=None, data_root=None, min_rerank_candidates=12):
         self.client, self.embed, self.dimension = client, embed, dimension
         self.docs_collection = safe_identifier(docs_collection or os.getenv('OAK_DOCS_COLLECTION') or DOCS_COLLECTION)
         if self.docs_collection == MEMORY_COLLECTION or not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', self.docs_collection):
@@ -128,12 +198,22 @@ class MilvusBackend:
         if type(candidate_multiplier) is not int or candidate_multiplier < 1:
             raise ValueError('invalid_candidate_multiplier')
         self.rerank, self.candidate_multiplier = rerank, candidate_multiplier
+        self.min_rerank_candidates = min_rerank_candidates
+        self.parent_store = parent_store
+        root = Path(data_root) if data_root is not None else Path(os.getenv('OAK_DATA_DIR', 'data'))
+        self.parent_store_path = root.resolve() / PARENT_STORE_FILENAME
         self._known = {}
         self._lock = Lock()
 
     @classmethod
-    def from_env(cls, *, docs_collection=None, token=None):
+    def from_env(cls, *, docs_collection=None, token=None, parent_store=None, data_root=None):
         from pymilvus import MilvusClient
+        try:
+            multiplier = int(os.getenv('OAK_CANDIDATE_MULTIPLIER', '2'))
+        except ValueError as exc:
+            raise ValueError('invalid_candidate_multiplier') from exc
+        if multiplier < 1:
+            raise ValueError('invalid_candidate_multiplier')
         token = token or os.getenv('MILVUS_TOKEN')
         client = MilvusClient(uri=os.environ['MILVUS_URI'], **({'token': token} if token else {}))
         bge_url = os.getenv('BGE_EMBEDDINGS_URL')
@@ -143,7 +223,8 @@ class MilvusBackend:
         if rerank_url is None and bge_url:
             parts = urlsplit(bge_url)
             rerank_url = urlunsplit(parts._replace(path='/v1/rerank', query='', fragment=''))
-        return cls(client, embed, docs_collection=docs_collection,
+        return cls(client, embed, docs_collection=docs_collection, parent_store=parent_store, data_root=data_root,
+                   candidate_multiplier=multiplier, min_rerank_candidates=10,
                    rerank=HTTPReranker(rerank_url, bge_token) if rerank_url else None)
 
     def _validate(self, collection, owner):
@@ -165,6 +246,9 @@ class MilvusBackend:
         schema.add_field('text', DataType.VARCHAR, max_length=65535, enable_analyzer=True, analyzer_params=_BM25_ANALYZER)
         schema.add_field('raw_text', DataType.VARCHAR, max_length=65535)
         schema.add_field('source', DataType.VARCHAR, max_length=4096)
+        if collection == PHILOSOPHY_COLLECTION:
+            schema.add_field('parent_id', DataType.VARCHAR, max_length=32, nullable=True)
+            schema.add_field('work_id', DataType.VARCHAR, max_length=64, nullable=True)
         schema.add_field('dense_vector', DataType.FLOAT_VECTOR, dim=self.dimension)
         schema.add_field('sparse_vector', DataType.SPARSE_FLOAT_VECTOR)
         schema.add_function(Function(name='text_bm25', function_type=FunctionType.BM25,
@@ -191,6 +275,8 @@ class MilvusBackend:
                         else:
                             self._create_docs(collection)
                             fields = {'dense_vector', 'sparse_vector', 'raw_text'}
+                            if collection == PHILOSOPHY_COLLECTION:
+                                fields.update(('parent_id', 'work_id'))
                     except Exception:
                         if not self.client.has_collection(collection_name=collection):
                             raise
@@ -208,6 +294,8 @@ class MilvusBackend:
         hybrid = 'sparse_vector' in schema
         raw_text = 'raw_text' in schema
         fields = ['text', 'source'] + (['raw_text'] if raw_text else []) + (['user_id'] if user_id is not None else [])
+        if user_id is None and collection == PHILOSOPHY_COLLECTION:
+            fields.extend(key for key in ('parent_id', 'work_id') if key in schema)
         filters = {} if user_id is None else {'filter': f'user_id == {json.dumps(user_id)}'}
         vector, = self.embed([query])
         dense_field = 'dense_vector' if 'dense_vector' in schema or hybrid else 'vector'
@@ -236,13 +324,18 @@ class MilvusBackend:
                     score *= (_RRF_K + 1) / 2  # Two rank-1 matches are the theoretical maximum.
                 # Preserve the existing namespace for ordinary document deployments.
                 namespace = collection if user_id is not None or collection == PHILOSOPHY_COLLECTION else DOCS_COLLECTION
-                evidence.append(Evidence(entity.get('source') or str(row['id']), text, max(0., min(1., score)), namespace))
+                chunk_id = str(row['id'])
+                evidence.append(Evidence(entity.get('source') or chunk_id, text, max(0., min(1., score)), namespace,
+                                         chunk_id=chunk_id if user_id is None else None,
+                                         parent_id=entity.get('parent_id') if user_id is None else None,
+                                         work_id=entity.get('work_id') if user_id is None else None))
         return evidence
 
     def retrieve_docs(self, query, limit):
         if limit <= 0:
             return []
-        candidate_cap = max(12, limit * self.candidate_multiplier) if self.rerank else max(25, limit * self.candidate_multiplier)
+        minimum = self.min_rerank_candidates if self.rerank else 25
+        candidate_cap = max(minimum, limit * self.candidate_multiplier)
         candidates = self.search(self.docs_collection, query, limit=candidate_cap)
         if self.rerank and candidates:
             try:
@@ -252,7 +345,25 @@ class MilvusBackend:
             else:
                 candidates = sorted((replace(item, score=score) for item, score in zip(candidates, scores, strict=True)),
                                     key=lambda item: -item.score)
-        return candidates[:limit]
+        else:
+            candidates = sorted(candidates, key=lambda item: -item.score)
+        return _select_evidence(candidates, self._resolve_parents(candidates), limit)
+
+    def _resolve_parents(self, candidates):
+        chunk_ids = [item.chunk_id for item in candidates if item.chunk_id is not None]
+        if not chunk_ids:
+            return {}
+        # The automatically discovered sidecar belongs to the dedicated philosophy index.
+        store = self.parent_store
+        if store is None and self.docs_collection == PHILOSOPHY_COLLECTION and self.parent_store_path.is_file():
+            store = ParentStore(self.parent_store_path, read_only=True)
+        if store is None:
+            return {}
+        try:
+            return store.resolve_parents(chunk_ids)
+        except sqlite3.Error as exc:
+            print(f'Warning: parent context unavailable ({type(exc).__name__}); using indexed chunks', file=sys.stderr)
+            return {}
 
     def upsert_docs(self, chunks):
         self._upsert(self.docs_collection, chunks, None)
@@ -278,6 +389,10 @@ class MilvusBackend:
                     row.update(text=_bm25_text(text), raw_text=text)
                 if owner is not None:
                     row.update(id=self._memory_id(owner, row['id']), user_id=owner)
+                elif collection == PHILOSOPHY_COLLECTION:
+                    for key in ('parent_id', 'work_id'):
+                        if key in schema and key in chunk:
+                            row[key] = safe_identifier(chunk[key])
                 data.append(row)
             self.client.upsert(collection_name=collection, data=data)
 

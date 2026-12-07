@@ -1,5 +1,6 @@
 """Clean philosophy sources and build auditable, citation-bearing BGE chunks."""
 import argparse
+from bisect import bisect_right
 from collections import defaultdict
 from dataclasses import dataclass, replace
 import hashlib
@@ -17,7 +18,8 @@ from zipfile import ZipFile
 
 from mcp_hub.milvus_backend import MilvusBackend, PHILOSOPHY_COLLECTION
 from mcp_hub.security import canonical, unsafe_reason
-from pipelines.ingest_pipeline import HEADER, MAX_TOKENS, IngestPipeline, bge_token_counter, chunk_markdown
+from mcp_hub.parent_store import PARENT_STORE_FILENAME, ParentStore
+from pipelines.ingest_pipeline import HEADER, MAX_TOKENS, IngestPipeline, bge_token_counter, overlapping_prose_spans
 
 _FORMAT_ORDER = {'.docx': 0, '.epub': 1, '.md': 2, '.txt': 3, '.pdf': 4}
 _W = '{http://schemas.openxmlformats.org/wordprocessingml/2006/main}'
@@ -30,7 +32,8 @@ _RUNNING_TITLE = rf'第\s*{_NUMBER}\s*[卷篇章节编]'
 _RUNNING_HEADING = re.compile(rf'(?:\d{{1,4}}\s+{_RUNNING_TITLE}[^。!?;]*|'
                               rf'{_RUNNING_TITLE}[^。!?;]{{0,20}}\s+\d{{1,4}})')
 _COVER_SLOGAN = re.compile(r'全\s*世\s*界\s*无\s*产\s*者\s*[,，]?\s*联\s*合\s*起\s*来\s*[!！]?')
-_MERGE_TARGET_TOKENS = 320
+_PARENT_MIN_CHARS = 1600
+_PARENT_MAX_CHARS = 2400
 _NOISE = re.compile(r'公众号\s*[: ]*\s*乐享岛|欢迎加入\s*马克思主义哲学吧|\bZ[ -]?Library\b|'
                     r'(?:关注|搜索|扫码关注)\s*(?:微信公众号|公众号)|(?:百度|夸克|阿里云|迅雷)网盘|'
                     r'扫码(?:下载|进群)|(?:网盘|资源)(?:下载链接|提取码)|^\s*(?:广告页|广告|推广)\s*$|'
@@ -136,16 +139,28 @@ def _text_file(path):
     text = canonical(_decode(path.read_bytes()))
     lines = text.splitlines()
     metadata = {}
-    while lines:
-        line = lines[0].strip()
+    index, markdown_title = 0, False
+    while index < len(lines):
+        line = lines[index].strip()
         if not line or line == '---':
-            lines.pop(0)
+            pass
         elif match := _META.fullmatch(line):
             metadata.setdefault(_META_KEYS[match[1].lower()], match[2])
-            lines.pop(0)
+        elif (path.suffix.lower() == '.md' and not markdown_title
+              and (heading := HEADER.fullmatch(line)) and len(heading[1]) == 1):
+            metadata.setdefault('title', heading[2])
+            markdown_title = True
         else:
             break
-    return metadata, list(_group_lines('\n'.join(lines))), []
+        index += 1
+    body = lines[index:]
+    if markdown_title:
+        # Clean Markdown reserves H1 for the book title. Restore the chapter depths.
+        body = [line[1:] if line.startswith('##') and HEADER.fullmatch(line) else line for line in body]
+    blocks = list(_group_lines('\n'.join(body)))
+    if not blocks and markdown_title:
+        blocks.append(Block(metadata['title'], level=1))
+    return metadata, blocks, []
 
 
 def _word_text(paragraph):
@@ -423,56 +438,136 @@ def _candidate_groups(source, out_md_dir):
             for _, paths in sorted(groups.items())]
 
 
+def _section_runs(blocks):
+    """Yield consecutive blocks sharing a heading path and a content type."""
+    stack, pending, group = [], None, []
+    group_kind = ''
+    for order, block in enumerate(blocks, 1):
+        if block.level:
+            if group:
+                yield tuple(stack), group_kind, group
+                group = []
+            stack = [item for item in stack if item.level < block.level]
+            stack.append(block)
+            pending = order, block
+            continue
+        inherited = next((item.block_type for item in reversed(stack) if item.block_type), 'original')
+        kind = block.block_type or inherited
+        if group and kind != group_kind:
+            yield tuple(stack), group_kind, group
+            group = []
+        if pending:
+            heading = _short_label(pending[1].text, '', 30)
+            if heading:
+                block = replace(block, text=f'{heading}\n{block.text}')
+            pending = None
+        group.append((order, block))
+        group_kind = kind
+    if group:
+        yield tuple(stack), group_kind, group
+    elif pending:
+        kind = next((item.block_type for item in reversed(stack) if item.block_type), 'original')
+        yield tuple(stack), kind, [pending]
+
+
+def _page_location(block):
+    if block.pdf_page is None:
+        return ''
+    pdf = f'PDF第{block.pdf_page}页'
+    return pdf if block.printed_page is None else f'第{block.printed_page}页（{pdf}）'
+
+
+def _parent_windows(spans, capacity):
+    """Pack source spans without re-appending any overlapping child body."""
+    first = 0
+    while first < len(spans):
+        start = spans[first][0]
+        end = first + 1
+        while end < len(spans) and spans[end][1] - start <= capacity:
+            end += 1
+        stop = spans[end - 1][1]
+        if end == len(spans) and stop - start < _PARENT_MIN_CHARS and first:
+            # Add earlier context for a short final parent within the same run.
+            while first > 0 and stop - spans[first - 1][0] <= capacity:
+                first -= 1
+            yield spans[first][0], stop, end
+            return
+        yield start, stop, end
+        first = end
+
+
 def _records(blocks, metadata, relative, count):
-    work_id = _hash('\0'.join(metadata.values()) + '\0' + relative)
+    work_id = _hash('\0'.join(metadata[key] for key in ('title', 'author', 'edition')) + '\0' + relative)
     identity = f'{_short_label(metadata["author"], "作者未标", 16)}/{_short_label(metadata["title"], "书名未标", 32)}'
     edition = ''
     if metadata['edition'] != '版本未标':
         edition = _short_label(metadata['edition'], '版本未标', 24, keep_page_labels=True)
-    stack = []
-    ordered = enumerate(blocks, 1)
-    upcoming = next(ordered, None)
-    while upcoming is not None:
-        order, block = upcoming
-        upcoming = next(ordered, None)
-        if block.level:
-            stack = [parent for parent in stack if parent.level < block.level]
-            stack.append(block)
-        heading = stack[-1].text if stack else ''
-        if block.pdf_page is not None:
-            page = f'PDF第{block.pdf_page}页'
-            location = page if block.printed_page is None else f'第{block.printed_page}页（{page}）'
-        else:
-            location = _short_label(heading, '未标页章', 30)
-        inherited_kind = next((parent.block_type for parent in reversed(stack) if parent.block_type), 'original')
-        kind = block.block_type or inherited_kind
-        framing = _TYPE_LABELS[kind]
-        if edition:
-            framing = f'{framing} · {edition}'
-        header = f'[出处: {identity} | {location}]\n[{framing}]\n\n'
+    parent_index = 0
+    parts = defaultdict(int)
+    for stack, kind, group in _section_runs(blocks):
+        labels = [_short_label(item.text, '', 30) for item in stack]
+        section = ' > '.join(label for label in labels if label) or '未标页章'
+        # Keep the most local headings when a deeply nested path would consume the token budget.
+        compact = ' > '.join(label for label in labels[-2:] if label) or '未标页章'
+        framing = f'{_TYPE_LABELS[kind]} · {edition}' if edition else _TYPE_LABELS[kind]
 
-        text = block.text
-        if not block.level and kind == 'original':
-            tokens = count(header + text)
-            while upcoming is not None and tokens < _MERGE_TARGET_TOKENS:
-                following = upcoming[1]
-                if (following.level or (following.block_type or inherited_kind) != 'original'
-                        or (following.pdf_page, following.printed_page) != (block.pdf_page, block.printed_page)):
-                    break
-                combined = f'{text}\n{following.text}'
-                tokens = count(header + combined)
-                if tokens > MAX_TOKENS or unsafe_reason(header + combined):
-                    break
-                text = combined
-                upcoming = next(ordered, None)
+        def header(location):
+            return f'[出处: {identity} | {location}]\n[{framing}]\n\n'
 
-        for part, body in enumerate(chunk_markdown(text, lambda text: count(header + text), split_long_lines=True)):
-            text = header + body
-            if count(text) > MAX_TOKENS or unsafe_reason(f'{relative}\n{text}'):
-                raise ValueError(f'{relative}: unsafe or oversized decorated chunk')
-            chunk_id = _hash(f'{work_id}\0{order}\0{part}\0{kind}\0{text}')
-            yield dict(chunk_id=chunk_id, work_id=work_id, **metadata, pdf_page=block.pdf_page,
-                       printed_page=block.printed_page, block_order=order, block_type=kind, source_path=relative, text=text)
+        # A parent may span PDF pages. Each child retains its exact source page.
+        parent_location = section
+        first_page, last_page = _page_location(group[0][1]), _page_location(group[-1][1])
+        if first_page:
+            pages = first_page if first_page == last_page else f'{first_page}–{last_page}'
+            parent_location = f'{section} | {pages}' if labels else pages
+        parent_header = header(parent_location)
+        capacity = _PARENT_MAX_CHARS - len(parent_header)
+        text = '\n'.join(block.text for _, block in group)
+        offsets, position = [], 0
+        for _, block in group:
+            offsets.append(position)
+            position += len(block.text) + 1
+
+        spans, child_headers = [], []
+        first = 0
+        while first < len(group):
+            page = _page_location(group[first][1])
+            end = first + 1
+            while end < len(group) and _page_location(group[end][1]) == page:
+                end += 1
+            start_offset = offsets[first]
+            stop_offset = offsets[end] - 1 if end < len(group) else len(text)
+            location = f'{page} | {compact}' if page and labels else page or compact
+            child_header = header(location)
+            if count(child_header) > MAX_TOKENS - 100:
+                child_header = header(page or (labels[-1] if labels else compact))
+            for start, stop in overlapping_prose_spans(text[start_offset:stop_offset], count,
+                                                      render=lambda body: child_header + body,
+                                                      max_chars=min(capacity, 800)):
+                spans.append((start_offset + start, start_offset + stop))
+                child_headers.append(child_header)
+            first = end
+
+        child = 0
+        for start, end, stop_child in _parent_windows(spans, capacity):
+            parent_text = parent_header + text[start:end].strip()
+            if unsafe_reason(f'{relative}\n{parent_text}'):
+                raise ValueError(f'{relative}: unsafe decorated parent')
+            parent_id = _hash('\0'.join((work_id, parent_location, str(parent_index), parent_text)))[:32]
+            parent_index += 1
+            for index in range(child, stop_child):
+                start, end = spans[index]
+                order, block = group[bisect_right(offsets, start) - 1]
+                decorated = child_headers[index] + text[start:end].strip()
+                if count(decorated) > MAX_TOKENS or unsafe_reason(f'{relative}\n{decorated}'):
+                    raise ValueError(f'{relative}: unsafe or oversized decorated chunk')
+                part = parts[order]
+                parts[order] += 1
+                chunk_id = _hash(f'{work_id}\0{order}\0{part}\0{kind}\0{decorated}')
+                yield dict(chunk_id=chunk_id, work_id=work_id, **metadata, pdf_page=block.pdf_page,
+                           printed_page=block.printed_page, block_order=order, block_type=kind,
+                           source_path=relative, text=decorated, parent_id=parent_id, parent_text=parent_text)
+            child = stop_child
 
 
 def _write(path, data):
@@ -514,14 +609,18 @@ def _markdown(metadata, blocks):
 
 
 class _PhilosophyIndex(IngestPipeline):
-    def __init__(self, backend, increment_epoch, manifest, collection, records):
+    def __init__(self, backend, increment_epoch, manifest, collection, records, parent_store, *, clean_reset=False):
         super().__init__(backend, increment_epoch, manifest)
-        self.collection, self.records = collection, records
+        self.collection, self.records, self.parent_store = collection, records, parent_store
+        self.clean_reset = clean_reset
 
     def _read(self):
         existing = super()._read()
         if self.manifest.exists() and existing.get('collection') != self.collection:
             raise ValueError('Use a dedicated manifest bound to the philosophy collection')
+        if self.clean_reset or not self.parent_store.path.is_file():
+            # Force refresh while preserving the old IDs needed for safe retirement.
+            existing.pop('chunking_revision', None)
         return existing
 
     def _write(self, manifest):
@@ -532,11 +631,17 @@ class _PhilosophyIndex(IngestPipeline):
             yield relative, json.dumps(rows, ensure_ascii=False).encode('utf-8')
 
     def _rows(self, relative, data, digest, split_long_lines):
-        return [{'id': row['chunk_id'], 'source': relative, 'text': row['text']} for row in self.records[relative]]
+        return [{'id': row['chunk_id'], 'source': relative, 'text': row['text'],
+                 'parent_id': row['parent_id'], 'work_id': row['work_id']} for row in self.records[relative]]
+
+    def _sync_sidecar(self, upsert, delete):
+        changed_sources = dict.fromkeys(row['source'] for row in upsert)
+        self.parent_store.sync((row for source in changed_sources for row in self.records[source]), delete)
 
 
 def run(source_dir, out_md_dir, chunks_jsonl, *, collection=PHILOSOPHY_COLLECTION, manifest=None,
-        ingest=False, max_files=None, dry_run=False, prune_missing=None, milvus_token=None):
+        ingest=False, max_files=None, dry_run=False, prune_missing=None, milvus_token=None, data_dir=None,
+        clean_reset=False):
     """Prepare a complete offline snapshot. Index the same rows only with explicit opt-in."""
     if collection != PHILOSOPHY_COLLECTION:
         raise ValueError(f'Philosophy ingestion requires the dedicated {PHILOSOPHY_COLLECTION} collection')
@@ -548,12 +653,13 @@ def run(source_dir, out_md_dir, chunks_jsonl, *, collection=PHILOSOPHY_COLLECTIO
     output = Path(out_md_dir).resolve()
     audit = Path(chunks_jsonl).resolve()
     report = audit.with_name('ocr_pending_report.json')
-    default_manifest = Path(os.getenv('OAK_DATA_DIR', 'data')) / 'philosophy_manifest.json'
-    manifest = Path(manifest or default_manifest).resolve()
+    root = Path(data_dir or os.getenv('OAK_DATA_DIR', 'data')).resolve()
+    parent_store = ParentStore(root / PARENT_STORE_FILENAME)
+    manifest = Path(manifest or root / 'philosophy_manifest.json').resolve()
     if not source.is_dir() or source.is_relative_to(output):
         raise ValueError('Use an existing source directory and a separate Markdown output directory')
-    if len({audit, report, manifest}) != 3:
-        raise ValueError('The JSONL, OCR report and manifest must have distinct paths')
+    if len({audit, report, manifest, parent_store.path}) != 4:
+        raise ValueError('The JSONL, OCR report, manifest and parent store must have distinct paths')
     if audit.suffix.lower() in _FORMAT_ORDER or report in {source, output}:
         raise ValueError('Use a distinct JSONL output outside the source file formats')
     groups = _candidate_groups(source, output)
@@ -605,14 +711,14 @@ def run(source_dir, out_md_dir, chunks_jsonl, *, collection=PHILOSOPHY_COLLECTIO
     _write(report, json.dumps({'skipped_scan_pages': ocr}, ensure_ascii=False, indent=2) + '\n')
     if ingest:
         from admin_panel.config_store import ConfigStore
-        root = Path(os.getenv('OAK_DATA_DIR', 'data'))
         ingest_token = milvus_token or os.getenv('OAK_INGEST_MILVUS_TOKEN')
         backend = (MilvusBackend.from_env(docs_collection=collection, token=ingest_token)
                    if ingest_token else MilvusBackend.from_env(docs_collection=collection))
         try:
             root.mkdir(parents=True, exist_ok=True)
             store = ConfigStore(root / 'config.sqlite')
-            pipeline = _PhilosophyIndex(backend, store.increment_epoch, manifest, collection, records)
+            pipeline = _PhilosophyIndex(backend, store.increment_epoch, manifest, collection, records, parent_store,
+                                        clean_reset=clean_reset)
             stats['ingest'] = pipeline.run(source, prune_missing=bool(prune_missing))
         finally:
             close = getattr(getattr(backend, 'client', None), 'close', None)
@@ -630,6 +736,8 @@ def main():
     parser.add_argument('--ingest', action='store_true')
     parser.add_argument('--max-files', type=int)
     parser.add_argument('--dry-run', action='store_true')
+    parser.add_argument('--clean-reset', action='store_true',
+                        help='Reprocess and reindex every scanned source when used with --ingest.')
     parser.add_argument('--append-only', action='store_true',
                         help='Add/update files in --source-dir without pruning existing manifest entries.')
     args = vars(parser.parse_args())
