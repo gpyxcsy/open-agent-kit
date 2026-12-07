@@ -1,9 +1,13 @@
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import fields, replace
+from datetime import UTC, datetime, timedelta, timezone
 import json
 from pathlib import Path
 import re
 import tempfile
+from types import SimpleNamespace
 import unittest
+from unittest.mock import Mock
 from xml.etree import ElementTree
 
 from fastapi.testclient import TestClient
@@ -13,7 +17,9 @@ import yaml
 from admin_panel.app import create_app
 from admin_panel.config_store import ConfigStore
 from mcp_hub.mcp_server import build_service
-from mcp_hub.rag_mem_service import Principal
+from mcp_hub.mem0_adapter import Mem0Adapter, SQLiteMemoryAdapter
+from mcp_hub.rag_mem_service import MEMORY_COLLECTION, Principal
+from mcp_hub.retention import MemoryItem, retention_score
 
 BUNDLE = Path(__file__).resolve().parents[1] / 'dsh-bundle' / 'open-agent-kit'
 
@@ -172,6 +178,42 @@ class BundleTests(unittest.TestCase):
         self.assertTrue((BUNDLE / 'locale' / 'zh-CN.json').is_file())
 
 
+class MemoryIndexAdapterTests(unittest.TestCase):
+    def test_list_users_and_owners_use_local_metadata(self):
+        for adapter_type in (SQLiteMemoryAdapter, Mem0Adapter):
+            with self.subTest(adapter=adapter_type.__name__):
+                remote = Mock()
+                adapters = {
+                    SQLiteMemoryAdapter: lambda: SQLiteMemoryAdapter(':memory:'),
+                    Mem0Adapter: lambda: Mem0Adapter(':memory:', {}, client=remote),
+                }
+                adapter = adapters[adapter_type]()
+                self.addCleanup(adapter.close)
+                local = adapter.metadata if adapter_type is Mem0Adapter else adapter
+                self.assertEqual(adapter.list_users(), [])
+                self.assertEqual(adapter.list_owners(), [])
+                self.assertEqual(adapter.list_all_items(), [])
+                date = datetime(2026, 1, 1, tzinfo=UTC)
+                first = MemoryItem.create('10001', 'personal', 'Older private item', now=date)
+                second = MemoryItem.create('10001', 'context', 'Recent private item', now=date + timedelta(days=1),
+                                           is_pinned=True)
+                third = MemoryItem.create('group-20002', 'context', 'Group item', now=date + timedelta(days=2))
+                third = replace(third, last_accessed_at=second.last_accessed_at)
+                for item in (first, second, third):
+                    local.upsert(item, reconcile=False)
+                self.assertEqual(adapter.list_users(), ['10001', 'group-20002'])
+                self.assertEqual(adapter.list_owners(), [
+                    {'user_id': '10001', 'zone': 'context', 'count': 1, 'pinned': 1},
+                    {'user_id': '10001', 'zone': 'personal', 'count': 1, 'pinned': 0},
+                    {'user_id': 'group-20002', 'zone': 'context', 'count': 1, 'pinned': 0},
+                ])
+                self.assertEqual(adapter.list_all_items(), [third, second, first])
+                self.assertEqual(adapter.list_items('10001', 'personal'), [first])
+                with self.assertRaises(ValueError):
+                    adapter.list_items('../10001')
+                self.assertEqual(remote.mock_calls, [])
+
+
 class AdminTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -200,6 +242,82 @@ class AdminTests(unittest.TestCase):
             return ConfigStore(self.store.path).increment_epoch()
         with ThreadPoolExecutor(max_workers=5) as pool:
             self.assertEqual(sorted(pool.map(increment, range(12))), list(range(1, 13)))
+
+    def test_memory_summary_and_all(self):
+        headers = self.auth
+        summary_url = '/api/memory/summary'
+        all_url = '/api/memory/all'
+        self.assertEqual(self.client.get(summary_url, headers=headers).json(),
+                         {'owners': [], 'total': 0, 'collection': MEMORY_COLLECTION})
+        self.assertEqual(self.client.get(all_url, headers=headers).json(), [])
+
+        now = datetime.now(UTC)
+        private = MemoryItem.create('10001', 'personal', 'Private preference', now=now - timedelta(days=4),
+                                    is_pinned=True, source_type='user_explicit', stability_days=12)
+        older = MemoryItem.create('10001', 'personal', 'Another preference', now=now - timedelta(days=8))
+        private_context = MemoryItem.create('10001', 'context', 'Private handoff', now=now - timedelta(days=5))
+        group = MemoryItem.create('group-20002', 'context', 'Group handoff', now=now - timedelta(days=2))
+        operator = MemoryItem.create('oak_operator', 'personal', 'Operator reminder', now=now - timedelta(days=6))
+        operator = replace(operator, last_accessed_at=(now - timedelta(hours=1)).astimezone(timezone(-timedelta(hours=8))),
+                           access_count=3)
+        for item in (private, older, private_context, group, operator):
+            self.service.memory.upsert(item, reconcile=False)
+        epoch = self.store.get_config()['kb_epoch']
+
+        summary = self.client.get(summary_url, headers=headers)
+        self.assertEqual(summary.status_code, 200)
+        self.assertEqual(summary.headers['Cache-Control'], 'no-store')
+        self.assertEqual(summary.json(), {'owners': [
+            {'user_id': '10001', 'zone': 'context', 'count': 1, 'pinned': 0},
+            {'user_id': '10001', 'zone': 'personal', 'count': 2, 'pinned': 1},
+            {'user_id': 'group-20002', 'zone': 'context', 'count': 1, 'pinned': 0},
+            {'user_id': 'oak_operator', 'zone': 'personal', 'count': 1, 'pinned': 0},
+        ], 'total': 5, 'collection': MEMORY_COLLECTION})
+
+        response = self.client.get(all_url, headers=headers)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers['Cache-Control'], 'no-store')
+        self.assertEqual([row['memory_id'] for row in response.json()],
+                         [item.memory_id for item in (operator, group, private, private_context, older)])
+        page = self.client.get(all_url, headers=headers, params={'limit': 2, 'offset': 1}).json()
+        self.assertEqual([row['memory_id'] for row in page], [group.memory_id, private.memory_id])
+        for params in ({'limit': 0}, {'limit': 501}, {'limit': 'bad'}, {'offset': -1}):
+            self.assertEqual(self.client.get(all_url, headers=headers, params=params).status_code, 422)
+        self.assertEqual(self.client.get(all_url, headers=headers, params={'offset': 5}).json(), [])
+
+        scoped = self.client.get('/api/memory', headers=headers, params={'user_id': private.user_id}).json()
+        self.assertEqual({row['memory_id'] for row in scoped}, {private.memory_id, older.memory_id, private_context.memory_id})
+        for row, item in zip(response.json(), (operator, group, private, private_context, older), strict=True):
+            self.assertEqual(row.keys(), {field.name for field in fields(MemoryItem)} | {'retention_score'})
+            self.assertAlmostEqual(row['retention_score'], retention_score(item, now), places=5)
+            self.assertEqual(self.service.memory.list_items(item.user_id, item.zone).count(item), 1)
+        self.assertEqual(self.store.get_config()['kb_epoch'], epoch)
+
+    def test_memory_index_requires_admin(self):
+        client = TestClient(create_app(self.store, self.service, admin_token='test-only', gateway_token='test-gateway'))
+        for path in ('/api/memory/summary', '/api/memory/all'):
+            self.assertEqual(client.get(path).status_code, 403)
+            for role in ('member', 'reviewer', 'admin'):
+                with self.subTest(path=path, role=role):
+                    response = client.get(path, headers={'Authorization': 'Bearer test-gateway',
+                                                          'Remote-User': 'alice', 'Remote-Groups': role})
+                    self.assertEqual(response.status_code, 200 if role == 'admin' else 403)
+
+    def test_memory_index_supports_adapters_without_cross_owner_helpers(self):
+        item = MemoryItem.create('alice', 'personal', 'Existing record')
+        memory = SimpleNamespace(list_items=Mock(return_value=[item]))
+        service = SimpleNamespace(memory=memory)
+        client = TestClient(create_app(self.store, service, admin_token='test-only'))
+        self.assertEqual(client.get('/api/memory/summary', headers=self.auth).json(),
+                         {'owners': [], 'total': 0, 'collection': MEMORY_COLLECTION})
+        self.assertEqual(client.get('/api/memory/all', headers=self.auth).json(), [])
+        memory.list_items.assert_not_called()
+        self.assertEqual(client.get('/api/memory?user_id=alice', headers=self.auth).json()[0]['memory_id'], item.memory_id)
+
+        memory.list_users = lambda: ['alice']
+        self.assertEqual(client.get('/api/memory/summary', headers=self.auth).json()['owners'],
+                         [{'user_id': 'alice', 'zone': 'personal', 'count': 1, 'pinned': 0}])
+        self.assertEqual(client.get('/api/memory/all', headers=self.auth).json()[0]['memory_id'], item.memory_id)
 
     def test_rebuild_and_delete_cold_archive_after_retention(self):
         scope = {'user_id': 'alice', 'zone': 'personal'}

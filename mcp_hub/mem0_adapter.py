@@ -191,6 +191,27 @@ class SQLiteMemoryAdapter:
         with self._lock:
             return [row[0] for row in self._db.execute('SELECT DISTINCT user_id FROM memories ORDER BY user_id')]
 
+    def list_owners(self):
+        """Summarize active memories by owner and zone without reading their content."""
+        with self._lock:
+            rows = self._db.execute('''
+                SELECT user_id, zone, COUNT(*), COUNT(CASE WHEN json_extract(payload, '$.is_pinned') THEN 1 END)
+                FROM memories GROUP BY user_id, zone ORDER BY user_id, zone
+            ''')
+            return [{'user_id': user_id, 'zone': zone, 'count': count, 'pinned': pinned}
+                    for user_id, zone, count, pinned in rows]
+
+    def list_all_items(self, *, limit=100, offset=0):
+        """Read a page across owners, newest access first."""
+        with self._lock:
+            rows = self._db.execute('''
+                SELECT payload FROM memories
+                ORDER BY julianday(json_extract(payload, '$.last_accessed_at')) DESC,
+                         julianday(json_extract(payload, '$.created_at')) DESC, id
+                LIMIT ? OFFSET ?
+            ''', (limit, offset))
+            return [self._decode(row[0]) for row in rows]
+
     def delete_ids(self, user_id, ids):
         safe_identifier(user_id)
         valid_ids = [safe_identifier(mid) for mid in ids]
@@ -264,6 +285,15 @@ class Mem0Adapter:
 
     def list_items(self, user_id, zone=None):
         return self.metadata.list_items(user_id, zone)
+
+    def list_users(self):
+        return self.metadata.list_users()
+
+    def list_owners(self):
+        return self.metadata.list_owners()
+
+    def list_all_items(self, *, limit=100, offset=0):
+        return self.metadata.list_all_items(limit=limit, offset=offset)
 
     def _remote_matches(self, user_id):
         result = self.client.get_all(user_id=user_id, limit=1000)

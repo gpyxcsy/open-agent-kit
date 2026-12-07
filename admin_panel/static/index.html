@@ -188,6 +188,15 @@ button:disabled { opacity: .65; cursor: wait; }
 .empty { color: var(--muted); grid-column: 1 / -1; }
 #profiles, .vault-lists { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .vault-lists { margin-top: 20px; }
+.vault-lists.all-memories { grid-template-columns: minmax(0, 1fr); }
+.vault-index { margin-bottom: 16px; }
+.vault-index button, .vault-pagination button { font-size: .8rem; }
+.vault-index .tag { border: 1px solid var(--line); overflow-wrap: anywhere; }
+.vault-pagination { margin-top: 12px; }
+.memory-metadata { display: flex; flex-wrap: wrap; gap: 3px 14px; margin: 8px 0 0; font-size: .8rem; }
+.memory-metadata div { display: flex; flex-wrap: wrap; column-gap: 5px; }
+.memory-metadata dt { color: var(--muted); }
+.memory-metadata dd { margin: 0; }
 #profile .fields { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .access-details { margin: 0; padding: 15px; background: var(--soft); border-radius: 12px; }
 .access-details div { display: grid; gap: 3px; grid-template-columns: minmax(90px, 1fr) minmax(0, 4fr); }
@@ -387,7 +396,7 @@ button:disabled { opacity: .65; cursor: wait; }
       <div class="records">
         <div><strong>1. 直接网页对话</strong><p class="record-body">点击顶部或主区的「打开 DSH 工作台」进入对话页；切换不同预设（如「正统马克思主义学者」连接哲学经典全集库，「软件工程搭档」连接工程库），均已禁用外部联网搜索。</p></div>
         <div><strong>2. 为什么档案 / 记忆目前为空？</strong><p class="record-body">「用户档案」需管理员手工新建或导入；「记忆与冷归档」按具体用户 ID 隔离存储，只有发生过开启记忆的对话或使用记忆工具写入后才会产生，不会跨账号自动显示。本地网页操作账号默认写入在 <code>oak_operator</code> 或门户账号名（如 <code>admin</code>）下。</p></div>
-        <div><strong>3. 如何快速检索记忆与接入 QQ / 飞书</strong><p class="record-body">在下方「记忆与冷归档」输入 <code>oak_operator</code> 或成员 ID 点「检索记录」即可查看；如需对外接入 QQ / 飞书，先在「成员渠道授权」勾选对应渠道并保存，再由适配器网关调用。</p></div>
+        <div><strong>3. 如何快速检索记忆与接入 QQ / 飞书</strong><p class="record-body">在下方「记忆与冷归档」点击「查看全部记忆」，或点击所有者标签查询该身份的记忆与归档。如需对外接入 QQ / 飞书，先在「成员渠道授权」勾选对应渠道并保存，再由适配器网关调用。</p></div>
       </div>
     </section>
     <section id="config-board" class="board" aria-labelledby="config-title" hidden>
@@ -442,6 +451,14 @@ button:disabled { opacity: .65; cursor: wait; }
     </section>
     <section id="vault-board" class="board full" aria-labelledby="vault-title" hidden>
       <div class="block-head"><p class="eyebrow">MEMORY VAULT</p><h2 id="vault-title">记忆与冷归档</h2></div>
+      <div class="vault-index stack">
+        <div class="actions">
+          <button type="button" id="memory-all">查看全部记忆</button>
+          <button type="button" class="secondary" id="memory-refresh">刷新索引所有者</button>
+        </div>
+        <p id="memory-summary" class="record-body" role="status"></p>
+        <div id="memory-owners" class="actions" role="group" aria-label="记忆所有者"></div>
+      </div>
       <form id="lookup" class="stack">
         <div class="fields">
           <label>用户 ID<input required name="user_id" value="oak_operator" placeholder="如 oak_operator、admin 或成员 user_id" pattern="[A-Za-z0-9_\-]{1,128}"></label>
@@ -450,8 +467,15 @@ button:disabled { opacity: .65; cursor: wait; }
         <div class="actions"><button>检索记录</button><button class="secondary" id="lookup-admin" type="button">查 admin</button><button class="secondary" id="prune" type="button">淘汰低频记忆</button><button class="secondary" id="rebuild" type="button">重建归档索引</button></div>
       </form>
       <div class="vault-lists" id="vault-results" hidden>
-        <div><h3>记忆</h3><ul id="memory" class="records"></ul></div>
-        <div><h3>冷归档</h3><ul id="archive" class="records"></ul></div>
+        <div>
+          <h3 id="memory-title">记忆</h3><ul id="memory" class="records"></ul>
+          <div class="actions vault-pagination" id="memory-pagination" hidden>
+            <button type="button" class="secondary" id="memory-previous">上一页</button>
+            <button type="button" class="secondary" id="memory-next">下一页</button>
+            <span id="memory-page-status" role="status"></span>
+          </div>
+        </div>
+        <div id="archive-results"><h3>冷归档</h3><ul id="archive" class="records"></ul></div>
       </div>
     </section>
     <section id="philosophy-board" class="board full" aria-labelledby="philosophy-title" hidden>
@@ -514,6 +538,9 @@ let credential = '';
 let currentIdentity;
 let statusTimer;
 let vaultRequest = 0;
+let summaryRequest = 0;
+let memoryOffset = 0;
+const memoryPageSize = 100;
 let viewRevision = 0;
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 const sectionNames = new Map([
@@ -1024,30 +1051,107 @@ async function loadProfiles() {
   });
 }
 
+async function loadMemorySummary() {
+  const revision = viewRevision;
+  const request = ++summaryRequest;
+  const { owners, total, collection } = await api('/api/memory/summary');
+  if (revision !== viewRevision || request !== summaryRequest) return;
+  byId('memory-summary').textContent = `${collection} · ${new Set(owners.map(owner => owner.user_id)).size} 个身份 · ${total} 条记忆`;
+  const tags = document.createDocumentFragment();
+  for (const owner of owners) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'tag';
+    button.textContent = `${owner.user_id} · ${owner.zone} · ${owner.count} 条${owner.pinned ? ` · ${owner.pinned} 置顶` : ''}`;
+    button.onclick = run(() => {
+      const fields = byId('lookup').elements;
+      fields.user_id.value = owner.user_id;
+      fields.zone.value = owner.zone;
+      return lookup(owner.user_id);
+    });
+    tags.append(button);
+  }
+  byId('memory-owners').replaceChildren(tags);
+}
+
+function renderMemory(items, refresh) {
+  render('memory', items, (row, item) => {
+    record(row, `${item.user_id} · ${item.zone}`, item.content,
+      item.is_pinned ? `置顶 · ${item.source_type}` : item.source_type);
+    const metadata = document.createElement('dl');
+    metadata.className = 'memory-metadata';
+    for (const [label, value] of [
+      ['半衰期', Number.isFinite(item.stability_days) ? `${item.stability_days.toLocaleString('zh-CN')} 天` : '—'],
+      ['访问次数', item.access_count ?? '—'],
+      ['保留分', Number.isFinite(item.retention_score) ? item.retention_score.toPrecision(4) : '—'],
+      ['创建时间', item.created_at],
+      ['最后访问', item.last_accessed_at],
+    ]) {
+      const pair = document.createElement('div');
+      const name = document.createElement('dt');
+      const detail = document.createElement('dd');
+      name.textContent = label;
+      detail.textContent = value ?? '—';
+      pair.append(name, detail);
+      metadata.append(pair);
+    }
+    row.append(metadata);
+    recordActions(row, ['删除', async () => {
+      if (!confirm('删除这条记忆？')) return;
+      const revision = viewRevision;
+      const request = vaultRequest;
+      await api(`/api/memory/${encodeURIComponent(item.memory_id)}${query(item.user_id)}`, 'DELETE');
+      if (revision !== viewRevision) return;
+      await Promise.all([loadMemorySummary(), loadConfig(), request === vaultRequest && refresh()]);
+    }, 'danger']);
+  });
+}
+
+function showVaultResults(userId) {
+  const all = userId === undefined;
+  const results = byId('vault-results');
+  results.classList.toggle('all-memories', all);
+  byId('memory-title').textContent = all ? '全部记忆' : `${userId} 的记忆`;
+  byId('archive-results').hidden = all;
+  byId('memory-pagination').hidden = !all;
+  results.hidden = false;
+}
+
+async function loadAllMemory(offset = 0) {
+  const revision = viewRevision;
+  const request = ++vaultRequest;
+  const page = await api(`/api/memory/all?limit=${memoryPageSize + 1}&offset=${offset}`);
+  if (revision !== viewRevision || request !== vaultRequest) return;
+  if (!page.length && offset) return loadAllMemory(offset - memoryPageSize);
+  memoryOffset = offset;
+  const items = page.slice(0, memoryPageSize);
+  renderMemory(items, () => loadAllMemory(offset));
+  byId('memory-previous').hidden = offset === 0;
+  byId('memory-next').hidden = page.length <= memoryPageSize;
+  byId('memory-page-status').textContent = items.length ? `第 ${offset + 1}–${offset + items.length} 条` : '';
+  showVaultResults();
+}
+
 async function lookup(userId = currentScope().user_id) {
   const revision = viewRevision;
   const request = ++vaultRequest;
   const filter = query(userId);
   const [memory, archive] = await Promise.all([api('/api/memory' + filter), api('/api/archive' + filter)]);
   if (revision !== viewRevision || request !== vaultRequest || byId('lookup').elements.user_id.value !== userId) return;
-  render('memory', memory, (row, item) => {
-    record(row, item.zone, item.content);
-    recordActions(row, ['删除', async () => {
-      if (!confirm('删除这条记忆？')) return;
-      await api(`/api/memory/${encodeURIComponent(item.memory_id)}${filter}`, 'DELETE');
-      await Promise.all([lookup(userId), loadConfig()]);
-    }, 'danger']);
-  });
+  renderMemory(memory, () => lookup(userId));
   render('archive', archive, (row, item) => {
     record(row, item.path, '', item.synchronized ? '已同步' : '待同步');
     const path = item.path.replace(/\.md$/, '').split('/').map(encodeURIComponent).join('/');
     recordActions(row, ['删除', async () => {
       if (!confirm('删除这份归档？')) return;
+      const revision = viewRevision;
+      const request = vaultRequest;
       await api(`/api/archive/${path}${filter}`, 'DELETE');
-      await Promise.all([lookup(userId), loadConfig()]);
+      if (revision !== viewRevision) return;
+      await Promise.all([loadConfig(), request === vaultRequest && lookup(userId)]);
     }, 'danger']);
   });
-  byId('vault-results').hidden = false;
+  showVaultResults(userId);
 }
 
 async function loadDrafts() {
@@ -1108,8 +1212,8 @@ function clearView() {
   byId('runtime-json').textContent = '等待配置…';
   updateScroll();
   for (const id of ['config', 'profile', 'lookup', 'grant-form']) byId(id).reset();
-  for (const id of ['profiles', 'grants', 'memory', 'archive', 'drafts']) byId(id).replaceChildren();
-  for (const id of ['login-user', 'login-role', 'access-note', 'runtime-capabilities']) byId(id).textContent = '';
+  for (const id of ['profiles', 'grants', 'memory', 'archive', 'drafts', 'memory-owners']) byId(id).replaceChildren();
+  for (const id of ['login-user', 'login-role', 'access-note', 'runtime-capabilities', 'memory-summary', 'memory-page-status', 'memory-title']) byId(id).textContent = '';
   for (const id of ['access-status', 'access-channels', 'runtime-epoch', 'runtime-rag', 'runtime-model', 'runtime-memory']) byId(id).textContent = '—';
   byId('access-note-row').hidden = true;
 }
@@ -1169,7 +1273,7 @@ async function connect() {
     ['config', admin && capabilities.config, loadConfig],
     ['grants', admin && capabilities.channel_grants, loadGrants],
     ['profiles', admin && capabilities.profiles_all, loadProfiles],
-    ['vault', admin && capabilities.memory_all],
+    ['vault', admin && capabilities.memory_all, loadMemorySummary],
     ['philosophy', admin && me.philosophy_upload_available],
     ['drafts', (admin || me.role === 'reviewer') && capabilities.drafts, loadDrafts],
     ['access', me.role === 'member' && capabilities.self_access, loadAccess],
@@ -1251,6 +1355,10 @@ byId('grants-reload').onclick = run(loadGrants);
 byId('profiles-reload').onclick = run(loadProfiles);
 byId('drafts-reload').onclick = run(loadDrafts);
 byId('lookup').onsubmit = run(lookup);
+byId('memory-all').onclick = run(() => loadAllMemory());
+byId('memory-refresh').onclick = run(loadMemorySummary);
+byId('memory-previous').onclick = run(() => loadAllMemory(memoryOffset - memoryPageSize));
+byId('memory-next').onclick = run(() => loadAllMemory(memoryOffset + memoryPageSize));
 byId('lookup-admin').onclick = run(async () => {
   byId('lookup').elements.user_id.value = 'admin';
   await lookup('admin');
@@ -1262,14 +1370,20 @@ byId('lookup').elements.user_id.oninput = () => {
 byId('prune').onclick = run(async () => {
   const scope = currentScope();
   if (!confirm('淘汰指定范围内的低频记忆？')) return;
+  const revision = viewRevision;
+  const request = vaultRequest;
   const result = await api('/api/retention/prune', 'POST', scope);
-  await Promise.all([lookup(scope.user_id), loadConfig()]);
+  if (revision !== viewRevision) return;
+  await Promise.all([loadMemorySummary(), loadConfig(), request === vaultRequest && lookup(scope.user_id)]);
   report(`已淘汰 ${result.deleted.length} 条，归档 ${result.promoted.length} 条`);
 });
 byId('rebuild').onclick = run(async () => {
   const scope = currentScope();
+  const revision = viewRevision;
+  const request = vaultRequest;
   const result = await api('/api/archive/rebuild', 'POST', scope);
-  await Promise.all([lookup(scope.user_id), loadConfig()]);
+  if (revision !== viewRevision) return;
+  await Promise.all([loadMemorySummary(), loadConfig(), request === vaultRequest && lookup(scope.user_id)]);
   report(`已重建 ${result.rebuilt} 份归档`);
 });
 byId('philosophy-upload').onsubmit = run(async () => {

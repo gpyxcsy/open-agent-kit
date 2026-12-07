@@ -1,6 +1,7 @@
 """Authenticated Admin API and static control panel."""
 from contextlib import asynccontextmanager
 from dataclasses import asdict, dataclass, replace
+from datetime import UTC, datetime
 import hashlib
 from hmac import compare_digest
 import json
@@ -12,14 +13,15 @@ import tempfile
 from urllib.parse import urlsplit
 from uuid import uuid4
 
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi.encoders import jsonable_encoder
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, ConfigDict
 
 from mcp_hub.mcp_server import build_service
 from mcp_hub.milvus_backend import PHILOSOPHY_COLLECTION
-from mcp_hub.rag_mem_service import Principal
-from mcp_hub.retention import MemoryItem
+from mcp_hub.rag_mem_service import MEMORY_COLLECTION, Principal
+from mcp_hub.retention import MemoryItem, retention_score
 from mcp_hub.security import safe_identifier, unsafe_reason
 
 
@@ -295,9 +297,54 @@ def create_app(store=None, service=None, *, admin_token=None, gateway_token=None
     def delete_profile(user_id: str):
         return {'deleted': store.delete_profile(user_id)}
 
+    def memory_payload(items):
+        now = datetime.now(UTC)
+        rows = []
+        for item in items:
+            row = asdict(item)
+            # Older records may have been stored without a time zone.
+            score_time = now if item.last_accessed_at.tzinfo is not None else now.replace(tzinfo=None)
+            row['retention_score'] = retention_score(item, score_time)
+            rows.append(row)
+        return rows
+
+    def items_by_user():
+        list_users = getattr(service.memory, 'list_users', None)
+        if callable(list_users):
+            for user_id in list_users():
+                yield from service.memory.list_items(user_id)
+
     @api.get('/api/memory', dependencies=admin)
     def list_memory(user_id: str):
-        return [asdict(item) for item in service.memory.list_items(user_id)]
+        return memory_payload(service.memory.list_items(user_id))
+
+    @api.get('/api/memory/summary', dependencies=admin)
+    def memory_summary():
+        list_owners = getattr(service.memory, 'list_owners', None)
+        if callable(list_owners):
+            owners = list_owners()
+        else:
+            groups = {}
+            for item in items_by_user():
+                key = (item.user_id, item.zone)
+                owner = groups.setdefault(key, {'user_id': item.user_id, 'zone': item.zone, 'count': 0, 'pinned': 0})
+                owner['count'] += 1
+                owner['pinned'] += int(item.is_pinned)
+            owners = [groups[key] for key in sorted(groups)]
+        return JSONResponse({'owners': owners, 'total': sum(owner['count'] for owner in owners),
+                             'collection': MEMORY_COLLECTION}, headers=_NO_STORE)
+
+    @api.get('/api/memory/all', dependencies=admin)
+    def all_memory(limit: int = Query(100, ge=1, le=500), offset: int = Query(0, ge=0, le=2**63 - 1)):
+        list_all = getattr(service.memory, 'list_all_items', None)
+        if callable(list_all):
+            items = list_all(limit=limit, offset=offset)
+        else:
+            items = sorted(items_by_user(), key=lambda item: (
+                -item.last_accessed_at.replace(tzinfo=item.last_accessed_at.tzinfo or UTC).timestamp(),
+                -item.created_at.replace(tzinfo=item.created_at.tzinfo or UTC).timestamp(), item.memory_id,
+            ))[offset:offset + limit]
+        return JSONResponse(jsonable_encoder(memory_payload(items)), headers=_NO_STORE)
 
     @api.delete('/api/memory/{memory_id}', dependencies=admin)
     def delete_memory(memory_id: str, user_id: str):
