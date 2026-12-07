@@ -1,27 +1,34 @@
 """Authenticated Admin API and static control panel."""
+from collections import Counter
 from contextlib import asynccontextmanager
 from dataclasses import asdict, dataclass, replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 import hashlib
 from hmac import compare_digest
 import json
+import math
 import os
 from pathlib import Path
 import re
 import shutil
 import tempfile
+from typing import Literal
 from urllib.parse import urlsplit
 from uuid import uuid4
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from mcp_hub.mcp_server import build_service
+from mcp_hub.mem0_adapter import Mem0Adapter
 from mcp_hub.milvus_backend import PHILOSOPHY_COLLECTION
 from mcp_hub.rag_mem_service import MEMORY_COLLECTION, Principal
-from mcp_hub.retention import MemoryItem, retention_score
+from mcp_hub.retention import (
+    DEFAULT_BOOST, DEFAULT_COOLDOWN_HOURS, DEFAULT_PRUNE_MIN_SCORE, DEEP_BOOST,
+    MAX_STABILITY_DAYS, SOURCE_WEIGHTS, MemoryItem, retention_score,
+)
 from mcp_hub.security import safe_identifier, unsafe_reason
 
 
@@ -44,6 +51,26 @@ class Scope(BaseModel):
     model_config = ConfigDict(extra='forbid', strict=True)
     user_id: str
     zone: str = 'personal'
+
+
+class MemoryFields(BaseModel):
+    model_config = ConfigDict(extra='forbid', strict=True, allow_inf_nan=False)
+    zone: str = Field('personal', min_length=1, max_length=96)
+    content: str = Field('', min_length=1, max_length=32000)
+    source_type: Literal['verified_case', 'user_explicit', 'auto_distilled', 'chitchat'] = 'auto_distilled'
+    utility_score: float = Field(0.0, ge=0, le=1)
+    stability_days: float = Field(30.0, gt=0, le=MAX_STABILITY_DAYS)
+    is_pinned: bool = False
+    resolved: bool = False
+
+
+class MemoryCreate(MemoryFields):
+    user_id: str
+    content: str = Field(min_length=1, max_length=32000)
+
+
+class MemoryUpdate(MemoryFields):
+    reinforce_now: bool = False
 
 
 @dataclass(frozen=True)
@@ -202,6 +229,29 @@ def create_app(store=None, service=None, *, admin_token=None, gateway_token=None
         # This authentication shell has no data. Every API operation authenticates independently.
         return FileResponse(Path(__file__).with_name('static') / 'index.html', headers={'Cache-Control': 'no-store'})
 
+    studio_file = Path(__file__).with_name('static') / 'memory_studio.html'
+    studio_paths = {'/memory-studio', '/memory-studio/'}
+    studio_headers = {**_NO_STORE, 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': (
+        "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; "
+        "base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+    )}
+
+    @api.middleware('http')
+    async def memory_no_store(request, call_next):
+        response = await call_next(request)
+        path = request.url.path
+        if path in studio_paths and response.status_code == 403 and request.method == 'GET':
+            # Let direct browser visits render the data-free sign-in shell while preserving the 403.
+            return FileResponse(studio_file, status_code=403, headers=studio_headers)
+        if path in studio_paths or path == '/api/retention/prune' or path == '/api/memory' or path.startswith('/api/memory/'):
+            response.headers.update(_NO_STORE)
+        return response
+
+    @api.get('/memory-studio', dependencies=admin, include_in_schema=False)
+    @api.get('/memory-studio/', dependencies=admin, include_in_schema=False)
+    def memory_studio():
+        return FileResponse(studio_file, headers=studio_headers)
+
     @api.get('/healthz', dependencies=authenticated)
     def healthz():
         return {'status': 'ok'}
@@ -345,6 +395,116 @@ def create_app(store=None, service=None, *, admin_token=None, gateway_token=None
                 -item.created_at.replace(tzinfo=item.created_at.tzinfo or UTC).timestamp(), item.memory_id,
             ))[offset:offset + limit]
         return JSONResponse(jsonable_encoder(memory_payload(items)), headers=_NO_STORE)
+
+    @api.get('/api/memory/analytics', dependencies=admin)
+    def memory_analytics(user_id: str | None = None, sort: Literal[
+            'score_desc', 'score_asc', 'stability_desc', 'recent', 'created'] = 'score_desc'):
+        items = (service.memory.list_items(safe_identifier(user_id)) if user_id is not None
+                 else list(items_by_user()))
+        now = datetime.now(UTC)
+        days = (0, 7, 15, 30, 60, 90)
+        rows, owners, zones = [], {}, {}
+        sources = dict.fromkeys(SOURCE_WEIGHTS, 0)
+        buckets = [0] * 5
+        for item in items:
+            last = item.last_accessed_at.replace(tzinfo=item.last_accessed_at.tzinfo or UTC)
+            created = item.created_at.replace(tzinfo=item.created_at.tzinfo or UTC)
+            score_time = now if item.last_accessed_at.tzinfo is not None else now.replace(tzinfo=None)
+            score = retention_score(item, score_time)
+            idle = max(0., (now - last).total_seconds() / 86400)
+            protected = item.is_pinned or item.source_type == 'verified_case'
+            thresholds = (.8, .5, .25, DEFAULT_PRUNE_MIN_SCORE)
+            buckets[sum(score < boundary for boundary in thresholds)] += 1
+            state = ('pinned' if protected else 'at_risk' if score < DEFAULT_PRUNE_MIN_SCORE else
+                     'decaying' if score < .25 else 'healthy')
+            crossing = None
+            if not protected:
+                crossing = (max(0., (last - now).total_seconds() / 86400) + item.stability_days *
+                            (math.log2(score) - math.log2(DEFAULT_PRUNE_MIN_SCORE))
+                            if score >= DEFAULT_PRUNE_MIN_SCORE else 0.)
+            rows.append({**asdict(item), 'retention_score': score,
+                         'age_days': max(0., (now - created).total_seconds() / 86400), 'idle_days': idle,
+                         'decay_factor': math.exp(-math.log(2.) * idle / item.stability_days),
+                         'days_to_threshold': crossing, 'health_state': state,
+                         'projected_curve': [retention_score(item, score_time + timedelta(days=day)) for day in days]})
+            key = (item.user_id, item.zone)
+            owner = owners.setdefault(key, {'user_id': item.user_id, 'zone': item.zone, 'count': 0, 'pinned': 0})
+            owner['count'] += 1
+            owner['pinned'] += int(item.is_pinned)
+            sources[item.source_type] += 1
+            zone = zones.setdefault(item.zone, dict.fromkeys(SOURCE_WEIGHTS, 0))
+            zone[item.source_type] += 1
+        order = {
+            'score_desc': lambda row: -row['retention_score'], 'score_asc': lambda row: row['retention_score'],
+            'stability_desc': lambda row: -row['stability_days'],
+            'recent': lambda row: -row['last_accessed_at'].replace(tzinfo=row['last_accessed_at'].tzinfo or UTC).timestamp(),
+            'created': lambda row: -row['created_at'].replace(tzinfo=row['created_at'].tzinfo or UTC).timestamp(),
+        }[sort]
+        rows.sort(key=lambda row: (order(row), row['memory_id']))
+        states = Counter(row['health_state'] for row in rows)
+        retention = getattr(service, 'retention', None)
+        archive_count = retention.archive.count_items(user_id) if retention else 0
+        total = len(rows)
+        return {
+            'as_of': now, 'collection': MEMORY_COLLECTION,
+            'backend': 'mem0' if isinstance(service.memory, Mem0Adapter) else 'sqlite',
+            'projection_days': days, 'health_breakdown': {state: states[state] for state in ('pinned', 'healthy', 'decaying', 'at_risk')},
+            'summary': {'total': total, 'pinned': sum(row['is_pinned'] for row in rows), 'decaying_count': sum(buckets[-2:]),
+                        'healthy_count': states['healthy'] + states['pinned'], 'archive_count': archive_count,
+                        'avg_score': sum(row['retention_score'] for row in rows) / max(total, 1),
+                        'avg_stability_days': sum(row['stability_days'] for row in rows) / max(total, 1),
+                        'owners': [owners[key] for key in sorted(owners)]},
+            'formula': {'source_weights': SOURCE_WEIGHTS, 'default_prune_min_score': DEFAULT_PRUNE_MIN_SCORE,
+                        'default_cooldown_hours': DEFAULT_COOLDOWN_HOURS, 'default_boost': DEFAULT_BOOST,
+                        'deep_boost': DEEP_BOOST, 'max_stability_days': MAX_STABILITY_DAYS},
+            'decay_buckets': [{'min': low, 'max': high, 'count': count} for (low, high), count in zip(
+                ((.8, None), (.5, .8), (.25, .5), (DEFAULT_PRUNE_MIN_SCORE, .25), (0., DEFAULT_PRUNE_MIN_SCORE)),
+                buckets, strict=True)],
+            'source_distribution': {'by_source': sources, 'by_zone': zones}, 'items': rows,
+        }
+
+    @api.get('/api/memory/search', dependencies=admin)
+    def search_memory(user_id: str, q: str = Query(min_length=1, max_length=32000),
+                      limit: int = Query(10, ge=1, le=25)):
+        if not q.strip() or unsafe_reason(q):
+            raise ValueError('invalid_memory_query')
+        matches = service.memory.search(safe_identifier(user_id), q, limit=limit, touch=False)
+        rows = []
+        for item, vector_score in matches:
+            if item.user_id != user_id or not math.isfinite(vector_score):
+                continue
+            row, = memory_payload([item])
+            row.update(vector_score=vector_score, matched=True,
+                       combined_score=.7 * vector_score + .3 * min(1., row['retention_score']))
+            rows.append(row)
+        rows.sort(key=lambda row: (-row['combined_score'], -row['vector_score'], row['memory_id']))
+        for rank, row in enumerate(rows, 1):
+            row['rank'] = rank
+        return {'items': rows, 'collection': MEMORY_COLLECTION,
+                'backend': 'mem0' if isinstance(service.memory, Mem0Adapter) else 'sqlite',
+                'ranking': {'vector_weight': .7, 'retention_weight': .3, 'retention_cap': 1.0}}
+
+    @api.post('/api/memory', dependencies=admin, status_code=201)
+    def create_memory(body: MemoryCreate):
+        item = MemoryItem.create(**body.model_dump())
+        saved = service.memory.upsert(item, reconcile=False)
+        if saved.memory_id != item.memory_id:
+            raise HTTPException(409, 'Duplicate memory content in this owner and zone')
+        store.increment_epoch()
+        return memory_payload([saved])[0]
+
+    @api.put('/api/memory/{memory_id}', dependencies=admin)
+    def update_memory(memory_id: str, user_id: str, body: MemoryUpdate):
+        try:
+            item = service.memory.update_item(user_id, memory_id, **body.model_dump(exclude_unset=True))
+        except ValueError as error:
+            if str(error) == 'duplicate_memory_content':
+                raise HTTPException(409, 'Duplicate memory content in this owner and zone') from None
+            raise
+        if item is None:
+            raise HTTPException(404, 'Memory not found')
+        store.increment_epoch()
+        return memory_payload([item])[0]
 
     @api.delete('/api/memory/{memory_id}', dependencies=admin)
     def delete_memory(memory_id: str, user_id: str):

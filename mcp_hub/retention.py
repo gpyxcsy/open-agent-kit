@@ -13,6 +13,11 @@ from uuid import uuid4
 from .security import canonical, safe_identifier, unsafe_reason
 
 SOURCE_WEIGHTS = {'verified_case': 1.0, 'user_explicit': .8, 'auto_distilled': .3, 'chitchat': .02}
+DEFAULT_PRUNE_MIN_SCORE = .12
+DEFAULT_COOLDOWN_HOURS = 12.0
+DEFAULT_BOOST = 1.6
+DEEP_BOOST = 2.0
+MAX_STABILITY_DAYS = 365.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,7 +54,7 @@ class MemoryItem:
                    source_type, utility_score, digest, resolved, float(stability_days))
 
 
-def reinforce(item, now, *, cooldown_hours=12.0, boost=1.6):
+def reinforce(item, now, *, cooldown_hours=DEFAULT_COOLDOWN_HOURS, boost=DEFAULT_BOOST):
     if not math.isfinite(cooldown_hours) or cooldown_hours < 0:
         raise ValueError('invalid_cooldown')
     if not math.isfinite(boost) or boost < 1.0:
@@ -60,7 +65,7 @@ def reinforce(item, now, *, cooldown_hours=12.0, boost=1.6):
     if cooldown_hours > 0 and (now - previous).total_seconds() < cooldown_hours * 3600:
         return replace(item, last_accessed_at=now, last_reinforced_at=previous)
     return replace(item, last_accessed_at=now, last_reinforced_at=now,
-                   access_count=item.access_count + 1, stability_days=min(365., item.stability_days * boost))
+                   access_count=item.access_count + 1, stability_days=min(MAX_STABILITY_DAYS, item.stability_days * boost))
 
 
 def retention_score(item, now, *, half_life_days=None) -> float:
@@ -137,6 +142,11 @@ class Archive:
         with self._locked():
             return [{'path': key, **value} for key, value in sorted(self._read()['files'].items()) if value['user_id'] == user_id]
 
+    def count_items(self, user_id=None):
+        with self._locked():
+            entries = self._read()['files'].values()
+            return sum(user_id is None or entry['user_id'] == user_id for entry in entries)
+
     def delete(self, user_id, zone, memory_id):
         key, path = self._path(zone, memory_id)
         with self._locked():
@@ -156,7 +166,7 @@ class MemoryRetentionEngine:
         self.sync_archive, self.on_change = sync_archive, on_change
         self._lock = RLock()
 
-    def prune_and_archive(self, user_id, zone, *, max_items=500, min_score=.12, promote_threshold=4, now=None):
+    def prune_and_archive(self, user_id, zone, *, max_items=500, min_score=DEFAULT_PRUNE_MIN_SCORE, promote_threshold=4, now=None):
         if max_items < 0 or min_score < 0 or promote_threshold < 1:
             raise ValueError('invalid_retention_policy')
         now = now or datetime.now(UTC)

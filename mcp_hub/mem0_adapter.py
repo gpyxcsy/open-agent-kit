@@ -9,7 +9,7 @@ import sqlite3
 from threading import RLock
 
 from .context_cache import terms
-from .retention import MemoryItem, reinforce
+from .retention import DEFAULT_BOOST, DEFAULT_COOLDOWN_HOURS, MemoryItem, reinforce
 from .security import canonical, safe_identifier, unsafe_reason
 
 _MEMORY = 'mem0_longterm_v1'
@@ -177,6 +177,43 @@ class SQLiteMemoryAdapter:
         self._db.execute('UPDATE memories SET digest=?, payload=? WHERE user_id=? AND zone=? AND id=?',
                          (item.content_hash, self._encode(item), item.user_id, item.zone, item.memory_id))
 
+    def update_item(self, user_id, memory_id, *, reinforce_now=False, **changes):
+        return self._update_item(user_id, memory_id, reinforce_now=reinforce_now, changes=changes)
+
+    def _update_item(self, user_id, memory_id, *, reinforce_now, changes, synchronize=None):
+        safe_identifier(user_id)
+        safe_identifier(memory_id)
+        editable = {'zone', 'content', 'source_type', 'utility_score', 'stability_days', 'is_pinned', 'resolved'}
+        if changes.keys() - editable:
+            raise ValueError('invalid_memory_fields')
+        with self._lock, self._db:
+            self._db.execute('BEGIN IMMEDIATE')
+            row = self._db.execute('SELECT payload FROM memories WHERE user_id=? AND id=?',
+                                   (user_id, memory_id)).fetchone()
+            if row is None:
+                return None
+            old = self._decode(row[0])
+            item = replace(old, **changes)
+            fresh = MemoryItem.create(user_id, item.zone, item.content, source_type=item.source_type,
+                                      utility_score=item.utility_score, stability_days=item.stability_days)
+            if unsafe_reason(item.content):
+                raise ValueError('unsafe_memory_content')
+            item = replace(item, content_hash=fresh.content_hash)
+            if reinforce_now:
+                now = datetime.now(UTC)
+                if old.last_accessed_at.tzinfo is None:
+                    now = now.replace(tzinfo=None)
+                item = reinforce(item, max(now, old.last_accessed_at), cooldown_hours=0.0, boost=DEFAULT_BOOST)
+            if item != old:
+                try:
+                    self._db.execute('UPDATE memories SET zone=?, digest=?, payload=? WHERE user_id=? AND id=?',
+                                     (item.zone, item.content_hash, self._encode(item), user_id, memory_id))
+                except sqlite3.IntegrityError as error:
+                    raise ValueError('duplicate_memory_content') from error
+                if synchronize is not None:
+                    synchronize(old, item)
+            return item
+
     def list_items(self, user_id, zone=None):
         safe_identifier(user_id)
         sql = 'SELECT payload FROM memories WHERE user_id=?'
@@ -213,10 +250,18 @@ class SQLiteMemoryAdapter:
             return [self._decode(row[0]) for row in rows]
 
     def delete_ids(self, user_id, ids):
+        return self._delete_ids(user_id, ids)
+
+    def _delete_ids(self, user_id, ids, synchronize=None):
         safe_identifier(user_id)
         valid_ids = [safe_identifier(mid) for mid in ids]
         with self._lock, self._db:
-            return [mid for mid in valid_ids if self._db.execute('DELETE FROM memories WHERE user_id=? AND id=?', (user_id, mid)).rowcount]
+            self._db.execute('BEGIN IMMEDIATE')
+            removed = [mid for mid in valid_ids if self._db.execute(
+                'DELETE FROM memories WHERE user_id=? AND id=?', (user_id, mid)).rowcount]
+            if removed and synchronize is not None:
+                synchronize(user_id, removed)
+            return removed
 
     def touch_ids(self, user_id, ids, *, now=None, cooldown_hours=12.0, boost=1.6):
         safe_identifier(user_id)
@@ -307,6 +352,45 @@ class Mem0Adapter:
     def upsert(self, item, *, reconcile=True):
         return self.metadata._upsert(item, synchronize=self._synchronize, reconcile=reconcile)
 
+    def update_item(self, user_id, memory_id, *, reinforce_now=False, **changes):
+        return self.metadata._update_item(user_id, memory_id, reinforce_now=reinforce_now, changes=changes,
+                                          synchronize=self._synchronize_edit)
+
+    def _synchronize_edit(self, old, item):
+        if (old.zone, old.content) == (item.zone, item.content):
+            return  # Retention policy metadata is authoritative in SQLite.
+        rows = [row for row in self._remote_matches(item.user_id) if self._belongs(row, item.user_id, item.memory_id)]
+        current = [row for row in rows if row['metadata'].get('zone') == item.zone]
+        undo = []
+        try:
+            if current:
+                for row in current:
+                    previous = row.get('memory', old.content)
+                    undo.append(lambda rid=row['id'], text=previous: self.client.update(rid, text))
+                    self.client.update(row['id'], item.content)
+            else:
+                result = self.client.add(item.content, user_id=item.user_id, infer=False,
+                                         metadata={'owner': item.user_id, 'local_id': item.memory_id, 'zone': item.zone})
+                added = result['results'] if isinstance(result, dict) else result
+                for row in added:
+                    undo.append(lambda rid=row['id']: self.client.delete(rid))
+            for row in rows:
+                zone = row['metadata'].get('zone')
+                if zone != item.zone:
+                    previous = row.get('memory', old.content)
+                    undo.append(lambda text=previous, zone=zone: self.client.add(
+                        text, user_id=old.user_id, infer=False,
+                        metadata={'owner': old.user_id, 'local_id': old.memory_id, 'zone': zone}))
+                    self.client.delete(row['id'])
+        except Exception:
+            for restore in reversed(undo):
+                try:
+                    restore()
+                except Exception:
+                    # Preserve the initiating error and allow a subsequent retry to reconcile the remote rows.
+                    continue
+            raise
+
     def _synchronize(self, action, old, item):
         owner, zone = item.user_id, item.zone
         rows = [row for row in self._remote_matches(owner)
@@ -349,14 +433,13 @@ class Mem0Adapter:
         return self.metadata.touch_ids(user_id, ids, now=now, cooldown_hours=cooldown_hours, boost=boost)
 
     def delete_ids(self, user_id, ids):
-        known = {item.memory_id for item in self.list_items(user_id)}
-        selected = known.intersection(ids)
-        if not selected:
-            return []
+        return self.metadata._delete_ids(user_id, sorted(set(ids)), self._delete_remote_ids)
+
+    def _delete_remote_ids(self, user_id, ids):
+        selected = set(ids)
         for row in self._remote_matches(user_id):
             if self._belongs(row, user_id) and row['metadata'].get('local_id') in selected:
                 self.client.delete(row['id'])
-        return self.metadata.delete_ids(user_id, sorted(selected))
 
     def delete_import_id(self, user_id, zone, memory_id):
         """Remove a ledger-owned import, including any remote orphan after a failed local commit."""

@@ -1,0 +1,625 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Memory Observatory · OAK</title>
+<style>
+:root {
+  color-scheme: dark; --bg:#090d16; --panel:#101824; --line:#253346; --text:#e8eff8; --muted:#99aec3;
+  --green:#2dd4bf; --blue:#38bdf8; --amber:#f59e0b; --red:#f43f5e; --violet:#a5a3fa;
+  --mono:ui-monospace,Consolas,monospace; font:14px/1.55 system-ui,'Microsoft YaHei',sans-serif;
+  color:var(--text); background:var(--bg); font-variant-numeric:tabular-nums; scroll-padding:75px;
+}
+* { box-sizing:border-box; }
+[hidden] { display:none!important; }
+body { margin:0; min-width:300px; }
+button,input,textarea,select { font:inherit; color:inherit; }
+button,a,input,textarea,select { outline-offset:4px; }
+:focus-visible { outline:2px solid var(--blue); }
+a { color:inherit; text-decoration:none; }
+button,input,select,textarea,.link { border:1px solid var(--line); border-radius:7px; background:#0c131e; padding:8px 11px; }
+button,.link { cursor:pointer; white-space:nowrap; }
+button:hover,.link:hover { border-color:var(--blue); color:var(--blue); }
+button:disabled { opacity:.55; cursor:wait; }
+button.primary { background:var(--green); color:#051914; border-color:var(--green); font-weight:750; }
+button.danger { color:#ff8799; }
+button[aria-pressed=true] { border-color:var(--green); color:var(--green); background:#10282a; }
+input:not([type=checkbox]),select,textarea { min-width:0; width:100%; }
+input[type=range],input[type=checkbox] { accent-color:var(--green); }
+textarea { resize:vertical; }
+label { display:grid; gap:5px; color:var(--muted); }
+label.check { display:flex; align-items:center; gap:6px; }
+h1,h2,h3,p { margin:0; }
+h1 { font-size:clamp(2.2rem,5vw,4.35rem); font-weight:680; line-height:1.07; letter-spacing:-.06em; }
+h2 { font-size:1.24rem; }
+small,.muted { color:var(--muted); }
+.mono,.eyebrow,.metric strong,.score { font-family:var(--mono); }
+.eyebrow { color:var(--green); text-transform:uppercase; letter-spacing:.14em; font-size:.76rem; margin-bottom:6px; }
+.shell { width:min(1500px,calc(100% - 64px)); margin:auto; }
+.mast { position:sticky; top:0; z-index:4; background:#090d16f2; border-bottom:1px solid var(--line); }
+.mast .shell,.row,.legend,.actions,.pills { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+.mast .shell { min-height:60px; justify-content:space-between; padding-block:7px; }
+.brand { display:flex; align-items:center; gap:10px; font-weight:730; letter-spacing:.03em; }
+.brand svg { width:29px; height:29px; color:var(--green); }
+nav { display:flex; gap:18px; color:var(--muted); }
+nav a:hover { color:var(--green); }
+.hero { position:relative; isolation:isolate; overflow:hidden; padding:56px 0 38px; border-bottom:1px solid var(--line);
+  background:radial-gradient(ellipse at 80% 90%,#103340 0,transparent 55%),repeating-linear-gradient(90deg,#273e593c 0 1px,transparent 1px 38px),repeating-linear-gradient(0deg,#273e593c 0 1px,transparent 1px 38px); }
+.hero .shell { display:flex; align-items:end; justify-content:space-between; gap:20px; }
+.hero h1 span { color:var(--green); }
+.hero p:last-child { margin-top:12px; color:#b0c2d3; }
+.orbit { position:absolute; z-index:-1; right:clamp(70px,14vw,260px); top:-70px; width:350px; height:350px; opacity:.46; color:var(--green); }
+#dashboard { display:grid; gap:16px; padding-block:20px 54px; }
+.metrics { display:grid; gap:1px; grid-template-columns:repeat(7,minmax(0,1fr)); border:1px solid var(--line); border-radius:11px; background:var(--line); overflow:hidden; }
+.metric { background:var(--panel); padding:13px 15px; min-width:0; }
+.metric small { display:block; }
+.metric strong { display:block; color:var(--text); font-size:clamp(1.1rem,2.3vw,1.85rem); line-height:1.3; margin-block:4px; }
+.metric em { font-style:normal; color:var(--muted); font-size:.73rem; overflow-wrap:anywhere; }
+.metric:nth-child(4) strong { color:var(--amber); }
+.metric:last-child strong { color:var(--green); font-size:1.1rem; line-height:2.2; }
+.analysis { display:grid; grid-template-columns:minmax(0,1.8fr) minmax(0,1fr); gap:16px; }
+.panel { min-width:0; border:1px solid var(--line); border-radius:11px; background:linear-gradient(145deg,#111b29,var(--panel) 65%); padding:18px; }
+.panel-head { display:flex; justify-content:space-between; align-items:start; gap:12px; margin-bottom:13px; }
+.panel-head p { font-size:.84rem; }
+.legend { color:var(--muted); font-size:.78rem; }
+.legend span { display:inline-flex; align-items:center; gap:5px; }
+.legend i { width:9px; height:9px; border-radius:2px; display:inline-block; }
+canvas { width:100%; display:block; }
+#trajectory { height:252px; }
+#histogram { height:115px; }
+#ring { width:106px; height:106px; flex:none; }
+.ring-row { display:flex; gap:14px; align-items:center; }
+#ring-legend { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }
+.plot-wrap { position:relative; }
+#curve-tooltip { position:absolute; pointer-events:none; display:grid; gap:2px; top:17px; left:52px; background:#09111bf5; border:1px solid #53708e; border-radius:6px; padding:7px 10px; font:.76rem/1.4 var(--mono); }
+#curve-control { width:100%; padding:0; }
+#sources { line-height:1.35; margin-top:6px; }
+.table-wrap { overflow:auto; }
+table { border-collapse:collapse; width:100%; min-width:1060px; text-align:left; }
+th,td { padding:10px 7px; border-bottom:1px solid var(--line); vertical-align:middle; }
+th { color:var(--muted); font-size:.73rem; font-weight:650; white-space:nowrap; }
+tr[data-selected=true] { background:#102a2e; }
+.content { width:22%; min-width:155px; }
+.preview { font-size:.83rem; overflow-wrap:anywhere; }
+.record-id { font-size:.73rem; padding:0; background:transparent; border:0; color:var(--blue); }
+.badge { display:block; white-space:nowrap; font:.72rem/1.5 var(--mono); color:#c1ccdc; }
+[data-health=pinned] { color:var(--violet); }
+[data-health=healthy] { color:var(--green); }
+[data-health=decaying] { color:var(--amber); }
+[data-health=at_risk] { color:#ff8095; }
+progress { display:block; appearance:none; width:min(85px,100%); height:4px; background:#263549; border:0; border-radius:4px; overflow:hidden; }
+progress::-webkit-progress-bar { background:#263549; }
+progress::-webkit-progress-value { background:var(--blue); }
+progress::-moz-progress-bar { background:var(--blue); }
+.actions button { padding:5px 7px; font-size:.75rem; }
+.filters { display:grid; grid-template-columns:1.2fr 1fr 2fr 1.25fr; gap:8px; margin:9px 0; }
+.probe-fields { display:grid; grid-template-columns:1.15fr 2fr auto; gap:8px; align-items:end; }
+.probe-result { display:grid; grid-template-columns:2fr 1fr 1fr auto; gap:12px; align-items:center; border-top:1px solid var(--line); padding:10px 0; }
+.probe-result progress { width:100%; }
+.probe-result progress.retention::-webkit-progress-value { background:var(--green); }
+.probe-result progress.retention::-moz-progress-bar { background:var(--green); }
+.pills { gap:6px; max-height:100px; overflow:auto; padding:5px 0; }
+.pills button { font:.75rem var(--mono); padding:5px 9px; }
+#status { min-height:1.5em; color:var(--muted); }
+#status[data-error=true],.error { color:#ff8799; }
+#login { max-width:500px; margin:30px auto; }
+#login form,dialog form { display:grid; gap:12px; }
+dialog { width:min(555px,calc(100% - 28px)); max-height:calc(100% - 28px); overflow:auto; color:var(--text); background:var(--panel); border:1px solid #415873; border-radius:11px; padding:22px; }
+dialog::backdrop { background:#050910c4; }
+.form-columns { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+@media(max-width:1120px) { .metrics { grid-template-columns:repeat(4,minmax(0,1fr)); } }
+@media(max-width:850px) { .analysis { grid-template-columns:1fr; } .shell { width:calc(100% - 28px); } .hero { padding:35px 0 25px; } nav { display:none; } }
+@media(max-width:540px) { .hero .shell { align-items:start; flex-direction:column; } .metrics { grid-template-columns:repeat(2,minmax(0,1fr)); } .filters,.probe-fields { grid-template-columns:1fr 1fr; } .probe-fields label:nth-child(2) { grid-column:1/-1; } .probe-result { grid-template-columns:1fr 1fr; } .panel { padding:13px; } }
+</style>
+</head>
+<body>
+<header class="mast"><div class="shell">
+  <a class="brand" href="/memory-studio"><svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="13" fill="none" stroke="currentColor"/><path d="M4 19 16 6l12 13M7 23l20-11M10 27l17-8" fill="none" stroke="currentColor"/><circle cx="16" cy="16" r="3" fill="currentColor"/></svg>OAK / MEMORIES</a>
+  <nav aria-label="观测台导航"><a href="#analysis">衰减观测</a><a href="#probe">召回探针</a><a href="#workbench">记忆工作台</a></nav>
+  <a class="link" href="/">← Admin 控制台</a>
+</div></header>
+<section class="hero"><svg class="orbit" viewBox="0 0 320 320" aria-hidden="true"><g fill="none" stroke="currentColor"><circle cx="160" cy="160" r="148" stroke-dasharray="1 7"/><circle cx="160" cy="160" r="119"/><circle cx="160" cy="160" r="86" stroke-dasharray="3 6"/><circle cx="160" cy="160" r="51"/><path d="M160 0v320M0 160h320M47 47l226 226M47 273 273 47" opacity=".55"/></g><circle cx="245" cy="78" r="5" fill="currentColor"/><circle cx="74" cy="162" r="4" fill="currentColor"/></svg>
+  <div class="shell"><div><p class="eyebrow">OAK · 长期记忆观测</p><h1>Memory <span>Observatory</span></h1><p>度量记忆保留、检验语义召回、调校长期记忆。</p></div><button id="refresh" type="button">↻ 刷新观测</button></div>
+</section>
+<main class="shell">
+  <section id="login" class="panel" hidden><form id="login-form"><h2>连接记忆观测台</h2><p class="muted">门户管理员自动登录。直连时填写管理员令牌。</p><label>管理员令牌<input id="secret" type="password" required autocomplete="off"></label><button class="primary">连接</button></form></section>
+  <p id="status" role="status" aria-live="polite"></p>
+  <div id="dashboard" hidden>
+    <section id="metrics" class="metrics" aria-label="全景指标"></section>
+    <div id="analysis" class="analysis">
+      <section class="panel" aria-labelledby="trajectory-title"><header class="panel-head"><div><h2 id="trajectory-title">FSRS 遗忘衰减曲线</h2><p id="curve-caption" class="muted"></p></div><button id="reset-curve" type="button" hidden>返回来源基准</button></header>
+        <div id="curve-legend" class="legend"></div>
+        <div class="plot-wrap"><canvas id="trajectory" role="img" aria-label="未来 120 天保留分曲线"></canvas><div id="curve-tooltip" hidden></div></div>
+        <label>观测天数 <input id="curve-control" type="range" min="0" max="120" value="0"></label><p id="curve-readout" class="muted mono" aria-live="polite"></p>
+      </section>
+      <section class="panel" aria-labelledby="distribution-title"><header class="panel-head"><div><h2 id="distribution-title">保留分与健康状态</h2><p class="muted">实时分档 · 淘汰线 0.12</p></div></header>
+        <canvas id="histogram" role="img" aria-label="保留分分档直方图"></canvas><div id="bucket-legend" class="legend"></div>
+        <div class="ring-row"><canvas id="ring" role="img" aria-label="健康状态环形图"></canvas><div id="ring-legend" class="legend"></div></div><p id="sources" class="muted"></p>
+      </section>
+    </div>
+    <section id="probe" class="panel" aria-labelledby="probe-title"><header class="panel-head"><div><h2 id="probe-title">语义召回探针</h2><p id="ranking" class="muted">探针不会改变访问次数或半衰期。</p></div></header>
+      <form id="probe-form" class="probe-fields"><label>测试所有者<input name="user_id" list="owners" required placeholder="输入或选择已有 ID"></label><label>测试提问<input name="q" required maxlength="32000" placeholder="输入一条测试提问"></label><button class="primary">运行召回探针</button></form>
+      <datalist id="owners"></datalist><p id="probe-status" class="muted" role="status"></p><div id="probe-results"></div>
+    </section>
+    <section id="workbench" class="panel" aria-labelledby="workbench-title"><header class="panel-head"><div><h2 id="workbench-title">记忆工作台</h2><p class="muted">点击 ID 将该记忆载入衰减曲线。</p></div><div class="row"><button id="open-prune" class="danger" type="button">淘汰 / 冷归档</button><button id="new-item" type="button" class="primary">＋ 新增记忆</button></div></header>
+      <div id="owner-pills" class="pills" role="group" aria-label="所有者标签"></div>
+      <div class="filters"><label>所有者<select id="owner-filter"></select></label><label>健康状态<select id="state-filter"><option value="">全部状态</option><option value="pinned">置顶 / 豁免</option><option value="healthy">健康</option><option value="decaying">衰减中</option><option value="at_risk">高危</option></select></label><label>关键词<input id="keyword" type="search" placeholder="内容、ID、分区或来源"></label><label>排序<select id="sort"><option value="score_desc">得分降序</option><option value="score_asc">得分升序</option><option value="stability_desc">半衰期降序</option><option value="recent">最近访问</option></select></label></div>
+      <div class="table-wrap" tabindex="0" aria-label="记忆记录"><table><thead><tr><th>ID / 归属 / 分区</th><th>正文预览</th><th>来源 / 健康状态</th><th>半衰期</th><th>访问</th><th>闲置</th><th>保留分</th><th>预计淘汰</th><th>操作</th></tr></thead><tbody id="records"></tbody></table></div>
+      <div class="row"><small id="table-count"></small><button id="previous" type="button">上一页</button><button id="next" type="button">下一页</button></div>
+    </section>
+  </div>
+</main>
+<dialog id="editor" aria-labelledby="editor-title"><form id="edit-form"><h2 id="editor-title"></h2>
+  <div class="form-columns"><label>所有者 ID<input name="user_id" list="owners" required></label><label>分区<input name="zone" required maxlength="96"></label></div>
+  <label>正文<textarea name="content" rows="6" maxlength="32000" required></textarea></label>
+  <div class="form-columns"><label>来源<select name="source_type" id="source-options"></select></label><label>效用分<input type="number" name="utility_score" required min="0" max="1" step="any"></label></div>
+  <label>半衰期（天）<input type="number" name="stability_days" required min="0.01" max="365" step="any"></label><input id="stability-slider" aria-label="拖动调整半衰期" type="range" min="0.01" max="365" step="0.01"><p id="edit-preview" class="muted mono"></p>
+  <div class="row"><label class="check"><input name="is_pinned" type="checkbox">永固置顶</label><label class="check"><input name="resolved" type="checkbox">已解决</label></div>
+  <p id="edit-error" class="error" role="status"></p><div class="row"><button class="primary">保存记忆</button><button id="close-editor" type="button">取消</button></div>
+</form></dialog>
+<dialog id="prune-dialog" aria-labelledby="prune-title"><form id="prune-form"><h2 id="prune-title">手动淘汰 / 冷归档</h2><p class="muted">对指定分区执行保留策略。低分或超出容量的活跃记忆会被删除。</p><label>所有者 ID<input name="user_id" list="owners" required></label><label>分区<input name="zone" list="zones" value="personal" required></label><datalist id="zones"></datalist><p id="prune-error" class="error" role="status"></p><div class="row"><button class="danger">确认执行</button><button id="close-prune" type="button">取消</button></div></form></dialog>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const palette = {green:'#2dd4bf', blue:'#38bdf8', amber:'#f59e0b', red:'#f43f5e', violet:'#a5a3fa', muted:'#99aec3', grid:'#27384d'};
+const health = {pinned:['置顶 / 豁免',palette.violet], healthy:['健康',palette.green], decaying:['衰减中',palette.amber], at_risk:['高危',palette.red]};
+const sources = {
+  verified_case:['验证案例',90,.95,palette.green], user_explicit:['用户明确记忆',30,.7,palette.blue],
+  auto_distilled:['自动蒸馏',30,.85,palette.violet], chitchat:['闲聊',30,0,palette.amber],
+};
+const bucketNames = ['≥0.80','0.50–0.80','0.25–0.50','0.12–0.25','<0.12'];
+const bucketColors = [palette.green,palette.blue,palette.violet,palette.amber,palette.red];
+const editForm = $('edit-form');
+const pageSize = 25;
+let credential = '';
+let snapshot;
+let selectedId;
+let editingItem;
+let previousItem;
+let page = 0;
+let loadVersion = 0;
+let probeVersion = 0;
+let hoverDay = null;
+let probeRows = [];
+
+function node(tag, text, className) {
+  const element = document.createElement(tag);
+  if (text !== undefined) element.textContent = text;
+  if (className) element.className = className;
+  return element;
+}
+function option(label, value) {
+  const element = node('option', label);
+  element.value = value;
+  return element;
+}
+function button(label, handler, className) {
+  const element = node('button', label, className);
+  element.type = 'button';
+  element.addEventListener('click', handler);
+  return element;
+}
+function status(message, isError = false) {
+  $('status').textContent = message;
+  $('status').dataset.error = String(isError);
+}
+function signIn() {
+  credential = '';
+  snapshot = undefined;
+  selectedId = previousItem = editingItem = undefined;
+  probeRows = [];
+  loadVersion++;
+  probeVersion++;
+  $('dashboard').hidden = true;
+  for (const id of ['records','owners','owner-pills','owner-filter','probe-results','probe-status','zones','curve-caption','curve-tooltip','metrics','sources']) $(id).replaceChildren();
+  $('probe-form').reset();
+  editForm.reset();
+  $('prune-form').reset();
+  for (const id of ['editor','prune-dialog']) if ($(id).open) $(id).close();
+  $('login').hidden = false;
+  $('secret').focus();
+}
+async function api(path, method = 'GET', body) {
+  const headers = credential ? {Authorization:`Bearer ${credential}`} : {};
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  const response = await fetch(path, {method, headers, redirect:'manual', cache:'no-store', credentials:'same-origin',
+    body:body === undefined ? undefined : JSON.stringify(body)});
+  if (response.status === 403 || response.type === 'opaqueredirect') {
+    signIn();
+    throw new Error('请通过门户登录，或输入有效的管理员令牌。');
+  }
+  if (!response.ok) {
+    const detail = (await response.json().catch(() => ({}))).detail;
+    const message = typeof detail === 'string' ? detail : Array.isArray(detail) ? detail.map(issue => issue.loc.at(-1) + ' ' + issue.msg).join(' · ') : '';
+    throw new Error(`操作失败（${response.status}）${message ? ' · ' + message : ''}`);
+  }
+  return response.json();
+}
+function run(task, errorId) {
+  return async event => {
+    event?.preventDefault();
+    const control = event?.submitter || event?.currentTarget;
+    if (control?.disabled) return;
+    if (control?.tagName === 'BUTTON') control.disabled = true;
+    if (errorId) $(errorId).textContent = '';
+    try { await task(); }
+    catch (error) { if (errorId && $('login').hidden) $(errorId).textContent = error.message; else status(error.message, true); }
+    finally { if (control?.tagName === 'BUTTON') control.disabled = false; }
+  };
+}
+const fixed = (value, digits = 2) => Number(value).toFixed(digits);
+const num = value => Number(value).toLocaleString('zh-CN');
+const owner = () => $('owner-filter').value;
+const itemPath = item => `/api/memory/${encodeURIComponent(item.memory_id)}?${new URLSearchParams({user_id:item.user_id})}`;
+const currentRows = () => (snapshot?.items || []).filter(item => !owner() || item.user_id === owner());
+function meter(value, max, label, className) {
+  const element = node('progress', undefined, className);
+  element.max = max;
+  element.value = Math.max(0, Math.min(max, value));
+  element.setAttribute('aria-label', label);
+  return element;
+}
+function legend(label, color) {
+  const element = node('span');
+  const marker = node('i');
+  marker.style.backgroundColor = color;
+  element.append(marker, node('span', label));
+  return element;
+}
+function renderOwners() {
+  const ids = [...new Set(snapshot.summary.owners.map(group => group.user_id))];
+  const previous = owner();
+  $('owner-filter').replaceChildren(option('全部所有者', ''), ...ids.map(id => option(id, id)));
+  if (ids.includes(previous)) $('owner-filter').value = previous;
+  $('owners').replaceChildren(...ids.map(id => option(id, id)));
+  renderOwnerPills(ids);
+}
+function renderOwnerPills(ids = Array.from($('owners').options, entry => entry.value)) {
+  $('owner-pills').replaceChildren(...['', ...ids].map(id => {
+    const control = button(id || '全部', run(() => { $('owner-filter').value = id; return renderScope(); }));
+    control.setAttribute('aria-pressed', String(id === owner()));
+    return control;
+  }));
+}
+function renderMetrics(rows, scoped) {
+  const summary = scoped?.summary || snapshot.summary;
+  const total = rows.length;
+  const metrics = [
+    ['总记忆数',num(total),`${num(summary.archive_count)} 份冷归档`],
+    ['置顶永固',num(summary.pinned),'人工置顶'],
+    ['活跃健康率',`${fixed(total ? 100 * summary.healthy_count / total : 0, 1)}%`,'健康与淘汰豁免'],
+    ['衰退 / 临近淘汰',num(summary.decaying_count),'保留分 < 0.25'],
+    ['平均半衰期',`${fixed(summary.avg_stability_days, 1)} d`,'指数衰减时间尺度'],
+    ['平均保留分',fixed(summary.avg_score, 3),'当前分数'],
+    ['后端同步',snapshot.backend === 'mem0' ? 'Mem0 已配置' : 'SQLite 本地',snapshot.collection],
+  ];
+  $('metrics').replaceChildren(...metrics.map(([label,value,note]) => {
+    const card = node('div', undefined, 'metric');
+    card.append(node('small',label),node('strong',value),node('em',note));
+    return card;
+  }));
+}
+function renderTable() {
+  const key = $('keyword').value.trim().toLowerCase();
+  const filter = $('state-filter').value;
+  const sort = {
+    score_desc:(a,b) => b.retention_score-a.retention_score, score_asc:(a,b) => a.retention_score-b.retention_score,
+    stability_desc:(a,b) => b.stability_days-a.stability_days, recent:(a,b) => Date.parse(b.last_accessed_at)-Date.parse(a.last_accessed_at),
+  }[$('sort').value];
+  const rows = currentRows().filter(item => (!filter || item.health_state === filter) &&
+    (!key || [item.content,item.memory_id,item.zone,item.source_type].some(text => text.toLowerCase().includes(key)))).sort(sort);
+  page = Math.max(0, Math.min(page, Math.ceil(rows.length / pageSize) - 1));
+  const start = page * pageSize;
+  const visible = rows.slice(start,start+pageSize);
+  $('records').replaceChildren(...visible.map(renderRow));
+  $('table-count').textContent = visible.length ? `${start+1}–${start+visible.length} / ${num(rows.length)} 条` : '当前筛选无记录';
+  $('previous').disabled = page === 0;
+  $('next').disabled = start+visible.length >= rows.length;
+}
+function renderRow(item) {
+  const row = node('tr');
+  row.dataset.selected = String(selectedId === item.memory_id);
+  const identity = node('td');
+  const id = button(item.memory_id.slice(0,12), () => selectItem(item.memory_id, true), 'record-id mono');
+  id.title = item.memory_id;
+  id.setAttribute('aria-label', `观测记忆 ${item.memory_id}`);
+  identity.append(id,node('div',item.user_id,'mono'),node('small',item.zone));
+  const content = node('td', undefined, 'content');
+  content.append(node('div',item.content.length > 105 ? item.content.slice(0,105)+'…' : item.content,'preview'));
+  const source = node('td');
+  source.append(node('span',item.source_type,'badge'));
+  const state = node('small',(item.is_pinned ? '🔒 ' : '') + health[item.health_state][0]);
+  state.dataset.health = item.health_state;
+  source.append(state);
+  const stability = node('td',`${fixed(item.stability_days,1)} d`,'mono');
+  stability.append(meter(item.stability_days,snapshot.formula.max_stability_days,'半衰期'));
+  const score = node('td',fixed(item.retention_score,4),'score');
+  score.dataset.health = item.health_state;
+  const actions = node('td');
+  const controls = node('div',undefined,'actions');
+  controls.append(button('编辑 / 调参',() => openEditor(item)),button('⚡ 强化',run(() => boost(item))),
+    button('删除',run(() => removeItem(item)),'danger'));
+  actions.append(controls);
+  row.append(identity,content,source,stability,node('td',num(item.access_count),'mono'),node('td',`${fixed(item.idle_days,1)} d`,'mono'),
+    score,node('td',item.days_to_threshold === null ? '豁免' : item.days_to_threshold ? `${fixed(item.days_to_threshold,1)} d` : '已达阈值','mono'),actions);
+  return row;
+}
+function selectItem(id, scroll = false) {
+  selectedId = id;
+  previousItem = undefined;
+  renderTable();
+  drawTrajectory();
+  if (scroll) $('analysis').scrollIntoView({block:'start'});
+}
+function surface(id) {
+  const canvas = $(id);
+  const width = canvas.clientWidth;
+  const height = canvas.clientHeight;
+  if (!width || !height) return null;
+  const density = Math.min(3,window.devicePixelRatio || 1);
+  const w = Math.round(width*density);
+  const h = Math.round(height*density);
+  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+  const ctx = canvas.getContext('2d');
+  ctx.setTransform(density,0,0,density,0,0);
+  ctx.clearRect(0,0,width,height);
+  ctx.font = '11px Consolas, monospace';
+  return {ctx,width,height};
+}
+function line(ctx,x1,y1,x2,y2,color,dash = []) {
+  ctx.strokeStyle = color;
+  ctx.setLineDash(dash);
+  ctx.beginPath(); ctx.moveTo(x1,y1); ctx.lineTo(x2,y2); ctx.stroke();
+  ctx.setLineDash([]);
+}
+function sampleSeries(item, name, color) {
+  const futureAccess = Math.max(0,(Date.parse(item.last_accessed_at)-Date.parse(snapshot.as_of))/86400000);
+  return {name,color,score:day => item.retention_score * Math.pow(2,-Math.max(0,day-futureAccess)/item.stability_days)};
+}
+function drawTrajectory() {
+  if (!snapshot) return;
+  const area = surface('trajectory');
+  if (!area) return;
+  const {ctx,width,height} = area;
+  const item = currentRows().find(row => row.memory_id === selectedId);
+  const formula = snapshot.formula;
+  const series = item ? [sampleSeries(item,`当前 · ${fixed(item.stability_days,1)} d`,palette.green)] :
+    Object.entries(sources).map(([source,[label,days,utility,color]]) => ({name:`${label} ${days} d`,color,
+      score:day => formula.source_weights[source]*(.25+.75*utility)*Math.pow(2,-day/days)}));
+  if (item && previousItem?.memory_id === item.memory_id) series.push(sampleSeries(previousItem,`强化前 · ${fixed(previousItem.stability_days,1)} d`,palette.blue));
+  $('curve-caption').textContent = item ? `${item.user_id} / ${item.zone} · ${item.memory_id}` : '来源基准 · 访问次数 0 · 横轴为自观测时刻起的天数';
+  $('reset-curve').hidden = !item;
+  $('curve-legend').replaceChildren(...series.map(curve => legend(curve.name,curve.color)),legend('淘汰阈值',palette.red));
+  const left = 40, top = 16, plotWidth = width-left-19, plotHeight = height-top-24;
+  const maximum = Math.max(1, Math.ceil(Math.max(...series.map(curve => curve.score(0)))*4)/4);
+  const x = day => left + day/120*plotWidth;
+  const y = score => top + (1-score/maximum)*plotHeight;
+  ctx.fillStyle = palette.muted;
+  ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+  for (let i=0; i<=4; i++) {
+    const value = maximum*i/4;
+    line(ctx,left,y(value),width-19,y(value),palette.grid);
+    ctx.fillText(fixed(value),left-6,y(value));
+  }
+  ctx.textAlign = 'center';
+  for (let day=0; day<=120; day+=30) {
+    line(ctx,x(day),top,x(day),y(0),day ? palette.grid : palette.blue,day ? [] : [3,3]);
+    ctx.fillText(day === 0 ? '今' : `${day}d`,x(day),height-10);
+  }
+  const threshold = formula.default_prune_min_score;
+  line(ctx,left,y(threshold),width-19,y(threshold),palette.red,[5,4]);
+  ctx.textAlign = 'right'; ctx.fillStyle = palette.red;
+  ctx.fillText(fixed(threshold),width-20,y(threshold)-8);
+  for (const curve of series) {
+    ctx.beginPath(); ctx.moveTo(x(0),y(curve.score(0)));
+    for (let day=1; day<=120; day++) ctx.lineTo(x(day),y(curve.score(day)));
+    ctx.strokeStyle = curve.color; ctx.lineWidth = 2; ctx.stroke(); ctx.lineWidth = 1;
+  }
+  const day = hoverDay ?? Number($('curve-control').value);
+  if (day) line(ctx,x(day),top,x(day),y(0),palette.muted,[2,3]);
+  for (const curve of series) {
+    ctx.beginPath(); ctx.arc(x(day),y(curve.score(day)),3,0,2*Math.PI); ctx.fillStyle = curve.color; ctx.fill();
+  }
+  const readings = series.map(curve => `${curve.name} ${fixed(curve.score(day),5)}`);
+  $('curve-readout').textContent = `${day} d · ${readings.join(' · ')}`;
+  const tooltip = $('curve-tooltip');
+  tooltip.hidden = hoverDay === null;
+  if (hoverDay !== null) {
+    tooltip.style.left = `${Math.max(left,Math.min(x(day)+10,width-190))}px`;
+    tooltip.replaceChildren(node('strong',`+${day} d`),...readings.map(text => node('span',text)));
+  }
+}
+function drawDistribution(data) {
+  if (!data) return;
+  const bars = surface('histogram');
+  if (!bars) return;
+  const counts = data.decay_buckets.map(bucket => bucket.count);
+  const {ctx,width,height} = bars;
+  const step = width/counts.length;
+  const max = Math.max(1,...counts);
+  for (let i=0; i<=3; i++) line(ctx,0,15+i*(height-38)/3,width,15+i*(height-38)/3,palette.grid);
+  ctx.textAlign = 'center';
+  counts.forEach((count,i) => {
+    const barHeight = count/max*(height-42);
+    const center = (i+.5)*step;
+    ctx.fillStyle = bucketColors[i];
+    ctx.fillRect(center-step*.29,height-23-barHeight,step*.58,barHeight);
+    ctx.fillText(count,center,height-29-barHeight);
+    ctx.fillStyle = palette.muted;
+    ctx.fillText(bucketNames[i],center,height-7,step-2);
+  });
+  $('bucket-legend').replaceChildren(...counts.map((count,i) => legend(`${bucketNames[i]} · ${count}`,bucketColors[i])));
+  const ring = surface('ring');
+  if (!ring) return;
+  const r = ring.ctx;
+  const center = ring.width/2;
+  const radius = center-10;
+  const breakdown = Object.entries(health).map(([key,[label,color]]) => [label,color,data.health_breakdown[key]]);
+  const total = data.summary.total;
+  r.lineWidth = 9;
+  r.beginPath(); r.arc(center,center,radius,0,2*Math.PI); r.strokeStyle = palette.grid; r.stroke();
+  let angle = -Math.PI/2;
+  for (const [,color,count] of breakdown) {
+    if (!count) continue;
+    const span = count/total*2*Math.PI;
+    const gap = Math.min(.035,span/6);
+    r.beginPath(); r.arc(center,center,radius,angle+gap,angle+span-gap); r.strokeStyle = color; r.stroke();
+    angle += span;
+  }
+  r.fillStyle = '#e8eff8'; r.textAlign = 'center'; r.textBaseline = 'middle';
+  r.font = 'bold 18px Consolas, monospace'; r.fillText(num(total),center,center,73);
+  $('ring-legend').replaceChildren(...breakdown.map(([label,color,count]) => legend(`${label} · ${count}`,color)));
+  $('sources').textContent = `${Object.entries(data.source_distribution.by_source).map(([key,count]) => `${sources[key][0]} ${count}`).join(' · ')} | ${Object.keys(data.source_distribution.by_zone).length} 个分区`;
+}
+let scopeData;
+async function renderScope() {
+  page = 0;
+  const userId = owner();
+  renderOwnerPills();
+  if (selectedId && !currentRows().some(item => item.memory_id === selectedId)) selectItem(undefined);
+  renderTable();
+  drawTrajectory();
+  const version = ++loadVersion;
+  const data = userId ? await api(`/api/memory/analytics?${new URLSearchParams({user_id:userId})}`) : snapshot;
+  if (version !== loadVersion || !snapshot) return;
+  scopeData = data;
+  renderMetrics(data.items,data);
+  drawDistribution(data);
+}
+async function refresh() {
+  const version = ++loadVersion;
+  const data = await api('/api/memory/analytics');
+  if (version !== loadVersion) return;
+  snapshot = data;
+  $('login').hidden = true;
+  $('dashboard').hidden = false;
+  renderOwners();
+  await renderScope();
+}
+function openEditor(item) {
+  editingItem = item;
+  editForm.reset();
+  const fields = editForm.elements;
+  for (const [name,value] of Object.entries({user_id:owner(),zone:'personal',content:'',source_type:'auto_distilled',utility_score:.5,stability_days:30,...item})) {
+    const field = fields.namedItem(name);
+    if (!field) continue;
+    if (field.type === 'checkbox') field.checked = value;
+    else field.value = value;
+  }
+  fields.user_id.readOnly = Boolean(item);
+  $('editor-title').textContent = item ? '编辑 / 调参' : '新增记忆';
+  $('edit-error').textContent = '';
+  $('stability-slider').value = fields.stability_days.value;
+  previewEdit();
+  $('editor').showModal();
+}
+function previewEdit() {
+  const fields = editForm.elements;
+  const days = fields.stability_days.valueAsNumber;
+  const utility = fields.utility_score.valueAsNumber;
+  const idle = editingItem?.idle_days || 0;
+  const visits = editingItem?.access_count || 0;
+  const base = snapshot.formula.source_weights[fields.source_type.value]*(.25+.75*utility)*(1+Math.log1p(visits));
+  $('edit-preview').textContent = days > 0 && Number.isFinite(base) ?
+    `估算保留分 · 现在 ${fixed(base * 2**(-idle/days),4)} · +30d ${fixed(base * 2**(-(idle+30)/days),4)}` : '输入有效的半衰期与效用分以预览。';
+}
+async function saveItem() {
+  const fields = editForm.elements;
+  const body = {zone:fields.zone.value.trim(),content:fields.content.value,source_type:fields.source_type.value,
+    utility_score:fields.utility_score.valueAsNumber,stability_days:fields.stability_days.valueAsNumber,
+    is_pinned:fields.is_pinned.checked,resolved:fields.resolved.checked};
+  const saved = editingItem ? await api(itemPath(editingItem),'PUT',body) :
+    await api('/api/memory','POST',{...body,user_id:fields.user_id.value.trim()});
+  $('editor').close();
+  selectedId = saved.memory_id;
+  previousItem = undefined;
+  await refresh();
+  status('已保存记忆。');
+}
+async function boost(item) {
+  const changed = await api(itemPath(item),'PUT',{reinforce_now:true});
+  selectedId = item.memory_id;
+  previousItem = item;
+  await refresh();
+  status(`已强化 · 半衰期 ${fixed(item.stability_days,1)} → ${fixed(changed.stability_days,1)} 天 · 访问 ${changed.access_count} 次`);
+  $('analysis').scrollIntoView({block:'start'});
+}
+async function removeItem(item) {
+  if (!window.confirm(`永久删除 ${item.user_id} 的记忆 ${item.memory_id}？`)) return;
+  const result = await api(itemPath(item),'DELETE');
+  if (selectedId === item.memory_id) selectedId = previousItem = undefined;
+  await refresh();
+  status(result.deleted.length ? '已删除记忆。' : '该记忆已不存在。');
+}
+function pruneZones() {
+  const form = $('prune-form');
+  const zones = snapshot.summary.owners.filter(entry => entry.user_id === form.elements.user_id.value).map(entry => entry.zone);
+  $('zones').replaceChildren(...zones.map(zone => option(zone,zone)));
+}
+async function prune() {
+  const form = $('prune-form');
+  const result = await api('/api/retention/prune','POST',{user_id:form.elements.user_id.value.trim(),zone:form.elements.zone.value.trim()});
+  if (!result.deleted) throw new Error('冷归档服务不可用。');
+  $('prune-dialog').close();
+  await refresh();
+  status(`淘汰 ${result.deleted.length} 条 · 冷归档 ${result.promoted.length} 条 · 豁免 ${result.protected} 条`);
+}
+async function probe() {
+  const fields = $('probe-form').elements;
+  const userId = fields.user_id.value.trim();
+  const version = ++probeVersion;
+  $('probe-results').replaceChildren();
+  $('probe-status').textContent = '正在查询…';
+  const result = await api(`/api/memory/search?${new URLSearchParams({user_id:userId,q:fields.q.value.trim(),limit:10})}`);
+  if (version !== probeVersion) return;
+  const {vector_weight,retention_weight,retention_cap} = result.ranking;
+  const label = result.backend === 'sqlite' ? 'TF-IDF 相似度' : '向量相似度';
+  $('ranking').textContent = `探针综合分 = ${vector_weight} × ${label} + ${retention_weight} × min(FSRS 保留分, ${retention_cap}) · 只读`;
+  probeRows = result.items;
+  $('probe-status').textContent = probeRows.length ? `返回 ${probeRows.length} 条候选，按探针综合分排序。` : '该所有者无召回命中。';
+  $('probe-results').replaceChildren(...probeRows.map(item => {
+    const row = node('div',undefined,'probe-result');
+    const vector = node('div',`${label} ${fixed(item.vector_score,4)}`,'mono');
+    vector.append(meter(item.vector_score,1,label));
+    const retention = node('div',`保留分 ${fixed(item.retention_score,4)}`,'mono');
+    retention.append(meter(item.retention_score,Math.max(1,...probeRows.map(hit => hit.retention_score)),'保留分','retention'));
+    row.append(node('div',`#${item.rank} ${item.content.slice(0,180)}`,'preview'),vector,retention,
+      node('strong',`${item.matched ? '命中' : '未命中'} · ${fixed(item.combined_score,4)}`,'mono'));
+    return row;
+  }));
+}
+$('source-options').replaceChildren(...Object.entries(sources).map(([key,[label]]) => option(`${label} · ${key}`,key)));
+$('login-form').addEventListener('submit',run(async () => { credential = $('secret').value.trim(); $('secret').value = ''; await refresh(); status('已连接。'); }));
+$('refresh').addEventListener('click',run(async () => { await refresh(); status('已刷新观测快照。'); }));
+$('owner-filter').addEventListener('change',run(renderScope));
+for (const id of ['sort','state-filter','keyword']) $(id).addEventListener('input',() => { page = 0; renderTable(); });
+$('previous').addEventListener('click',() => { page--; renderTable(); });
+$('next').addEventListener('click',() => { page++; renderTable(); });
+$('reset-curve').addEventListener('click',() => selectItem(undefined));
+$('curve-control').addEventListener('input',() => { hoverDay = null; drawTrajectory(); });
+$('trajectory').addEventListener('pointermove',event => {
+  const box = $('trajectory').getBoundingClientRect();
+  hoverDay = Math.round(120*Math.max(0,Math.min(1,(event.clientX-box.left-40)/(box.width-59))));
+  drawTrajectory();
+});
+$('trajectory').addEventListener('pointerleave',() => { hoverDay = null; drawTrajectory(); });
+$('new-item').addEventListener('click',() => openEditor());
+$('close-editor').addEventListener('click',() => $('editor').close());
+editForm.addEventListener('submit',run(saveItem,'edit-error'));
+editForm.addEventListener('input',event => {
+  if (event.target.id === 'stability-slider') editForm.elements.stability_days.value = event.target.value;
+  if (event.target.name === 'stability_days') $('stability-slider').value = event.target.value;
+  previewEdit();
+});
+$('open-prune').addEventListener('click',() => { $('prune-form').elements.user_id.value = owner(); pruneZones(); $('prune-error').textContent = ''; $('prune-dialog').showModal(); });
+$('prune-form').elements.user_id.addEventListener('input',pruneZones);
+$('close-prune').addEventListener('click',() => $('prune-dialog').close());
+$('prune-form').addEventListener('submit',run(prune,'prune-error'));
+$('probe-form').addEventListener('submit',run(probe,'probe-status'));
+new ResizeObserver(() => { if (snapshot) { drawTrajectory(); drawDistribution(scopeData); } }).observe($('analysis'));
+run(refresh)();
+</script>
+</body>
+</html>

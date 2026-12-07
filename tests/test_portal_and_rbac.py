@@ -149,6 +149,28 @@ class PortalRBACTests(unittest.TestCase):
         self.assertEqual(self.client.post(f'/api/drafts/{draft_c}/reject', headers=identity('reviewer')).json()['status'], 'rejected')
         self.assertEqual(self.client.get(f'/api/drafts/{draft_c}/other', headers=identity('reviewer')).status_code, 403)
 
+    def test_memory_studio_admin_only_and_no_store(self):
+        item = self.service.memory_remember(Principal('alice', 'Alice'), 'Experimental trace')
+        record = item['memory_id']
+        cases = (
+            ('GET', '/memory-studio', None, 200), ('GET', '/memory-studio/', None, 200),
+            ('GET', '/api/memory/analytics', None, 200),
+            ('GET', '/api/memory/search?user_id=alice&q=trace', None, 200),
+            ('POST', '/api/memory', {'user_id': 'alice', 'content': 'New calibration'}, 201),
+            ('PUT', f'/api/memory/{record}?user_id=alice', {'is_pinned': True}, 200),
+        )
+        for method, path, payload, expected in cases:
+            for headers, allowed in ((None, False), (identity('member'), False), (identity('reviewer'), False),
+                                     (identity('admin'), True)):
+                with self.subTest(method=method, path=path, headers=headers):
+                    response = self.client.request(method, path, json=payload, headers=headers)
+                    self.assertEqual(response.status_code, expected if allowed else 403)
+                    self.assertEqual(response.headers['Cache-Control'], 'no-store')
+                    if path.startswith('/memory-studio'):
+                        self.assertIn('管理员令牌', response.text)
+                        self.assertIn('frame-ancestors', response.headers['Content-Security-Policy'])
+                        self.assertNotIn('Experimental trace', response.text)
+
     def test_member_cannot_read_or_change_any_profile_memory_or_archive(self):
         member = identity('members')
         store = self.service.config_store
@@ -393,6 +415,19 @@ class PortalTemplateTests(unittest.TestCase):
         self.assertNotRegex(text, r'(?i)\b(?:src|href)\s*=\s*["\']\s*(?:https?:)?//|@import\s')
         self.assertNotIn('localStorage', text)
         self.assertNotIn('sessionStorage', text)
+
+    def test_memory_studio_uses_only_safe_dom_and_same_origin_resources(self):
+        text = (ROOT / 'admin_panel/static/memory_studio.html').read_text(encoding='utf-8')
+        for snippet in ('document.createElement', '.textContent', 'credential', '管理员令牌',
+                        '/api/memory/analytics', '/api/memory/search', '/api/retention/prune',
+                        'reinforce_now', 'pointermove', 'getContext', 'trajectory', 'histogram', 'ring'):
+            self.assertIn(snippet, text)
+        self.assertNotRegex(text, r'\b(?:innerHTML|outerHTML|insertAdjacentHTML|localStorage|sessionStorage)\b')
+        self.assertNotRegex(text, r'(?i)document\.write\s*\(|\beval\s*\(|<[^>]*\son[a-z]+\s*=')
+        self.assertNotRegex(text, r'(?i)https?://|@import\s|(?:src|href)\s*=\s*["\']\s*//')
+        self.assertNotRegex(text, r'\b(?:\d{1,3}\.){3}\d{1,3}\b|(?i:bearer\s+[a-z0-9._~+/=-]{8,})')
+        main = (ROOT / 'admin_panel/static/index.html').read_text(encoding='utf-8')
+        self.assertIn('href="/memory-studio"', main)
 
     def test_admin_page_pixel_stage_and_portal_launch(self):
         text = (ROOT / 'admin_panel/static/index.html').read_text(encoding='utf-8')

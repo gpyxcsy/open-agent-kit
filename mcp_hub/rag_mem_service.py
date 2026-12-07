@@ -7,7 +7,7 @@ import math
 from threading import RLock
 
 from .context_cache import ContextManager, Evidence, HotCache, Turn, estimate_tokens, should_refresh_rag
-from .retention import MemoryItem, retention_score
+from .retention import DEEP_BOOST, MemoryItem, retention_score
 from .security import redact, safe_identifier, sanitize_comments, unsafe_reason
 
 DOCS_COLLECTION = 'kb_docs_v1'
@@ -167,7 +167,7 @@ class RAGMemoryService:
         if ids and callable(touch_ids):
             if deep:
                 try:
-                    touch_ids(user, ids, cooldown_hours=0.0, boost=2.0)
+                    touch_ids(user, ids, cooldown_hours=0.0, boost=DEEP_BOOST)
                     return
                 except TypeError:
                     pass

@@ -214,6 +214,54 @@ class MemoryIndexAdapterTests(unittest.TestCase):
                 self.assertEqual(remote.mock_calls, [])
 
 
+class Mem0EditTests(unittest.TestCase):
+    def test_edit_updates_index_and_replaces_zone_without_crossing_owners(self):
+        records = {}
+        client = Mock()
+
+        def add(content, *, user_id, infer, metadata):
+            remote_id = f'{user_id}-{metadata["local_id"]}-{metadata["zone"]}'
+            records.setdefault(remote_id, {'id': remote_id, 'memory': content, 'metadata': metadata})
+            return {'results': [records[remote_id]]}
+
+        def update(remote_id, content):
+            records[remote_id] = {**records[remote_id], 'memory': content}
+
+        client.add.side_effect = add
+        client.update.side_effect = update
+        client.delete.side_effect = records.pop
+        client.get_all.side_effect = lambda **_: {'results': list(records.values())}
+        memory = Mem0Adapter(':memory:', {}, client=client)
+        self.addCleanup(memory.close)
+        item = memory.upsert(MemoryItem.create('alice', 'personal', 'Telescope first'))
+        foreign = add('Other optics', user_id='bob', infer=False,
+                      metadata={'owner': 'bob', 'local_id': item.memory_id, 'zone': 'personal'})['results'][0]
+        remote_id = f'alice-{item.memory_id}-personal'
+        self.assertEqual(memory.update_item('bob', item.memory_id, content='Forbidden'), None)
+        edited = memory.update_item('alice', item.memory_id, content='Telescope second')
+        client.update.assert_called_once_with(remote_id, 'Telescope second')
+        self.assertNotEqual(edited.content_hash, item.content_hash)
+
+        def fail_after_remote_write(remote_id, content):
+            update(remote_id, content)
+            if content == 'Invalid transient update':
+                raise OSError('Synthetic network interruption')
+
+        client.update.side_effect = fail_after_remote_write
+        with self.assertRaises(OSError):
+            memory.update_item('alice', item.memory_id, content='Invalid transient update')
+        self.assertEqual(memory.list_items('alice'), [edited])
+        self.assertEqual(records[remote_id]['memory'], edited.content)
+        moved = memory.update_item('alice', item.memory_id, zone='context', reinforce_now=True)
+        self.assertEqual((moved.access_count, moved.stability_days), (1, 48))
+        self.assertEqual(memory.list_items('alice', 'context'), [moved])
+        self.assertNotIn(remote_id, records)
+        self.assertIn(f'alice-{item.memory_id}-context', records)
+        self.assertEqual(records[foreign['id']], foreign)
+        self.assertEqual(memory.delete_ids('alice', [item.memory_id]), [item.memory_id])
+        self.assertEqual(list(records), [foreign['id']])
+
+
 class AdminTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -292,6 +340,90 @@ class AdminTests(unittest.TestCase):
             self.assertAlmostEqual(row['retention_score'], retention_score(item, now), places=5)
             self.assertEqual(self.service.memory.list_items(item.user_id, item.zone).count(item), 1)
         self.assertEqual(self.store.get_config()['kb_epoch'], epoch)
+
+    def test_memory_studio_observes_retention_without_touching(self):
+        url = '/api/memory/analytics'
+        now = datetime.now(UTC)
+        low = MemoryItem.create('alice', 'personal', 'Idle optics', now=now - timedelta(days=30),
+                                source_type='user_explicit', utility_score=.5, stability_days=30)
+        weak = MemoryItem.create('alice', 'context', 'Optics chat', source_type='chitchat')
+        case = MemoryItem.create('group-sample', 'context', 'Optics case', source_type='verified_case',
+                                 utility_score=1, stability_days=90)
+        pinned = MemoryItem.create('alice', 'personal', 'Optics pinned', is_pinned=True,
+                                   now=(now - timedelta(days=4)).replace(tzinfo=None))
+        for item in (low, weak, case, pinned):
+            self.service.memory.upsert(item, reconcile=False)
+        self.service.retention.archive.save(case)
+        response = self.client.get(url, headers=self.auth, params={'sort': 'score_asc'})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers['Cache-Control'], 'no-store')
+        report = response.json()
+        self.assertEqual(report['collection'], MEMORY_COLLECTION)
+        self.assertEqual(report['summary']['total'], 4)
+        self.assertEqual(report['summary']['pinned'], 1)
+        self.assertEqual(report['summary']['archive_count'], 1)
+        self.assertEqual(report['summary']['healthy_count'], 2)
+        self.assertEqual(report['projection_days'], [0, 7, 15, 30, 60, 90])
+        self.assertEqual(report['formula'], {'source_weights': {'verified_case': 1, 'user_explicit': .8,
+                         'auto_distilled': .3, 'chitchat': .02}, 'default_prune_min_score': .12,
+                         'default_cooldown_hours': 12, 'default_boost': 1.6, 'deep_boost': 2, 'max_stability_days': 365})
+        records = {row['memory_id']: row for row in report['items']}
+        self.assertEqual(list(records)[0], weak.memory_id)
+        self.assertEqual(list(records)[-1], case.memory_id)
+        self.assertEqual(records[weak.memory_id]['days_to_threshold'], 0)
+        self.assertIsNone(records[case.memory_id]['days_to_threshold'])
+        self.assertIsNone(records[pinned.memory_id]['days_to_threshold'])
+        measured = records[low.memory_id]
+        self.assertAlmostEqual(measured['idle_days'], 30, places=4)
+        self.assertAlmostEqual(measured['age_days'], 30, places=4)
+        self.assertAlmostEqual(measured['retention_score'], .25, places=4)
+        self.assertAlmostEqual(measured['decay_factor'], .5, places=4)
+        self.assertAlmostEqual(measured['projected_curve'][3], .125, places=4)
+        self.assertAlmostEqual(measured['days_to_threshold'], 31.7668, places=3)
+        self.assertEqual(sum(bucket['count'] for bucket in report['decay_buckets']), 4)
+        self.assertEqual(report['source_distribution']['by_zone']['context']['chitchat'], 1)
+        scoped = self.client.get(url, headers=self.auth, params={'user_id': 'alice'}).json()
+        self.assertEqual(scoped['summary']['total'], 3)
+        self.assertEqual(scoped['summary']['archive_count'], 0)
+        self.assertEqual(self.store.get_config()['kb_epoch'], 0)
+
+    def test_memory_studio_crud_and_read_only_probe(self):
+        base = {'user_id': 'alice', 'content': 'Calibration optics log', 'zone': 'personal',
+                'stability_days': 12.5, 'utility_score': .6, 'source_type': 'user_explicit'}
+        for invalid in ({'zone': '../invalid'}, {'stability_days': 366}, {'utility_score': 1.1},
+                        {'source_type': 'unknown'}, {'is_pinned': 1}, {'content': ' '}):
+            response = self.client.post('/api/memory', headers=self.auth, json={**base, **invalid})
+            self.assertEqual(response.status_code, 422)
+            self.assertEqual(response.headers['Cache-Control'], 'no-store')
+        created = self.client.post('/api/memory', headers=self.auth, json=base)
+        self.assertEqual(created.status_code, 201)
+        self.assertEqual(self.client.post('/api/memory', headers=self.auth, json=base).status_code, 409)
+        original = created.json()
+        url = f"/api/memory/{original['memory_id']}"
+        self.assertEqual(self.client.put(url, params={'user_id': 'bob'}, headers=self.auth, json={}).status_code, 404)
+        self.assertEqual(self.client.put(url, params={'user_id': 'alice'}, headers=self.auth,
+                                        json={'is_pinned': None}).status_code, 422)
+        changes = {'content': 'Updated telemetry notes', 'zone': 'context', 'is_pinned': True,
+                   'resolved': True, 'utility_score': .9, 'stability_days': 30, 'reinforce_now': True}
+        updated = self.client.put(url, params={'user_id': 'alice'}, headers=self.auth, json=changes)
+        self.assertEqual(updated.status_code, 200)
+        saved = updated.json()
+        self.assertEqual(saved['memory_id'], original['memory_id'])
+        self.assertEqual(saved['created_at'], original['created_at'])
+        self.assertNotEqual(saved['content_hash'], original['content_hash'])
+        self.assertEqual((saved['stability_days'], saved['access_count']), (48, 1))
+        self.assertTrue(saved['is_pinned'] and saved['resolved'])
+        self.assertEqual(self.service.memory.list_items('alice', 'personal'), [])
+        probe = self.client.get('/api/memory/search', params={'user_id': 'alice', 'q': 'telemetry'}, headers=self.auth)
+        self.assertEqual(probe.headers['Cache-Control'], 'no-store')
+        match, = probe.json()['items']
+        self.assertEqual((match['rank'], match['matched'], match['zone']), (1, True, 'context'))
+        self.assertAlmostEqual(match['combined_score'], .7 * match['vector_score'] + .3 * min(1, match['retention_score']))
+        self.assertEqual(self.service.memory.list_items('alice')[0].access_count, 1)
+        self.assertEqual(self.store.get_config()['kb_epoch'], 2)
+        self.assertEqual(self.client.delete(url, params={'user_id': 'alice'}, headers=self.auth).json(),
+                         {'deleted': [original['memory_id']]})
+        self.assertEqual(self.store.get_config()['kb_epoch'], 3)
 
     def test_memory_index_requires_admin(self):
         client = TestClient(create_app(self.store, self.service, admin_token='test-only', gateway_token='test-gateway'))
