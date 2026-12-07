@@ -168,7 +168,7 @@ def mcp_query(url, *, token=None, timeout=120):
     return query
 
 
-def milvus_query(backend, *, confidence=.65):
+def milvus_query(backend, *, confidence=.52):
     service = RAGMemoryService(None, retrieve_docs=backend.retrieve_docs, include_memory_in_rag=False,
                                document_namespace=PHILOSOPHY_COLLECTION, confidence=confidence,
                                settings=lambda: {'rag_mode': 'strict', 'allow_base_model': False})

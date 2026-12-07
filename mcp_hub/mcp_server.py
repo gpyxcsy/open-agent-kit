@@ -71,8 +71,10 @@ def build_service(root=None, *, public_only=False, auto_flush_context=None):
     retention = MemoryRetentionEngine(memory, Archive(root / 'archive'), sync_archive=memory.sync_archive, on_change=store.increment_epoch)
     if auto_flush_context is None:
         auto_flush_context = os.getenv('OAK_AUTO_FLUSH_CONTEXT') == '1'
+    confidence = float(os.getenv('OAK_PHILOSOPHY_CONFIDENCE', '0.52')) if philosophy else .65
     service = RAGMemoryService(memory, retrieve_docs=backend.retrieve_docs, settings=store.get_config,
                                increment_epoch=store.increment_epoch, retention=retention,
+                               confidence=confidence,
                                auto_flush_context=auto_flush_context and not public_only,
                                include_memory_in_rag=not philosophy,
                                document_namespace=PHILOSOPHY_COLLECTION if philosophy else DOCS_COLLECTION)
