@@ -395,8 +395,8 @@ button:disabled { opacity: .65; cursor: wait; }
       </div>
       <div class="records">
         <div><strong>1. 直接网页对话</strong><p class="record-body">点击顶部或主区的「打开 DSH 工作台」进入对话页；切换不同预设（如「正统马克思主义学者」连接哲学经典全集库，「软件工程搭档」连接工程库），均已禁用外部联网搜索。</p></div>
-        <div><strong>2. 为什么档案 / 记忆目前为空？</strong><p class="record-body">「用户档案」需管理员手工新建或导入；「记忆与冷归档」按具体用户 ID 隔离存储，只有发生过开启记忆的对话或使用记忆工具写入后才会产生，不会跨账号自动显示。本地网页操作账号默认写入在 <code>oak_operator</code> 或门户账号名（如 <code>admin</code>）下。</p></div>
-        <div><strong>3. 如何快速检索记忆与接入 QQ / 飞书</strong><p class="record-body">在下方「记忆与冷归档」点击「查看全部记忆」，或点击所有者标签查询该身份的记忆与归档。如需对外接入 QQ / 飞书，先在「成员渠道授权」勾选对应渠道并保存，再由适配器网关调用。</p></div>
+        <div><strong>2. 为什么记忆目前可能很少或按 ID 隔离？</strong><p class="record-body">「记忆与冷归档」按具体用户 ID 或群 ID（如 <code>3282484329</code>、<code>group-1054925832</code>）隔离存储，只有发生过开启记忆的对话、触发 60% 会话压缩或使用 <code>/记住</code> 写入后才会产生，不会跨账号混淆。</p></div>
+        <div><strong>3. 如何快速检索记忆与导入语料</strong><p class="record-body">在下方「记忆与冷归档」点击「查看全部记忆」，或点击所有者标签查询该身份的记忆与归档。在「哲学语料一键入库」可直接上传 DOCX / EPUB / PDF / MD / TXT 并自动清洗追加进 <code>philosophy_chunks_v1</code>。</p></div>
       </div>
     </section>
     <section id="config-board" class="board" aria-labelledby="config-title" hidden>
@@ -1271,8 +1271,8 @@ async function connect() {
     ['runtime', admin && capabilities.config],
     ['guide', admin && capabilities.config],
     ['config', admin && capabilities.config, loadConfig],
-    ['grants', admin && capabilities.channel_grants, loadGrants],
-    ['profiles', admin && capabilities.profiles_all, loadProfiles],
+    ['grants', false],
+    ['profiles', false],
     ['vault', admin && capabilities.memory_all, loadMemorySummary],
     ['philosophy', admin && me.philosophy_upload_available],
     ['drafts', (admin || me.role === 'reviewer') && capabilities.drafts, loadDrafts],
