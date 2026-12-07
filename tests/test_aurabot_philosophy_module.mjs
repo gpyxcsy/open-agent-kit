@@ -192,7 +192,7 @@ test('persona and rules add common boundaries and prompts add only the current m
   bot.run('日常', group());
 });
 
-async function mockMcp(t) {
+async function mockMcp(t, { beforeResponse, recallItems } = {}) {
   const requests = [];
   let redirect = false;
   const server = createServer(async (req, res) => {
@@ -205,7 +205,10 @@ async function mockMcp(t) {
       return;
     }
     const decision = { smart_rag_query: 'grounded', memory_recall: 'recalled', memory_remember: 'stored' }[body.params.name];
-    const items = body.params.name === 'memory_recall' ? [{ memory_id: 'm1', zone: 'personal', content: '同步后的记忆内容' }] : undefined;
+    const items = body.params.name === 'memory_recall'
+      ? recallItems ?? [{ memory_id: 'm1', zone: 'personal', content: '同步后的记忆内容' }]
+      : undefined;
+    if (beforeResponse) await beforeResponse(body.params);
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ jsonrpc: '2.0', id: body.id, result: {
       structuredContent: { decision, ...(items ? { items } : {}) },
@@ -322,7 +325,7 @@ test('hard commands /记住 /回忆 use deep mode, compaction auto-stores and re
   const afterManual = await prompt(bot, dm(), { queryText: '顺便聊聊' });
   assert.match(afterManual, /主人主动 \/回忆 的 OAK 深度记忆.*同步后的记忆内容/s);
 
-  // Code-enforced auto-recall on recall cues in owner DM, blocked in visitor DM or non-owner group turn
+  // Automatic recall is available in owner DMs, blocked in visitor DMs and mixed group turns.
   const forcedDm = await prompt(bot, dm(), { queryText: '我之前说过喜欢什么' });
   assert.match(forcedDm, /OAK 前置自动召回.*同步后的记忆内容/s);
   assert.equal(mock.requests[2].body.params.name, 'memory_recall');
@@ -352,6 +355,70 @@ test('hard commands /记住 /回忆 use deep mode, compaction auto-stores and re
   assert.equal(mock.requests[4].body.params.name, 'memory_recall');
   const afterCompact = await prompt(bot, dm(), { queryText: '继续' });
   assert.match(afterCompact, /会话刚完成压缩，OAK 自动召回的相关长期记忆.*同步后的记忆内容/s);
+});
+
+test('ordinary owner DM text triggers lightweight recall, while short chat and placeholders are skipped', async (t) => {
+  const mock = await mockMcp(t);
+  const bot = host(testDir(t), { mcpUrl: mock.url, mcpToken: 'synthetic-node-fixture' });
+  const queryText = '今晚做个接口联调看看方案';
+  assert.match(await prompt(bot, dm(), { queryText }), /OAK 前置自动召回.*同步后的记忆内容/s);
+  for (const text of ['哈哈', '嗯', '好的谢谢！', '[动画表情]', '[图片][语音]', '写接口']) {
+    assert.doesNotMatch(await prompt(bot, dm(), { queryText: text }), /OAK 前置自动召回/);
+  }
+  assert.deepEqual(mock.requests.map(({ headers, body }) => [headers['x-user-id'], body.params]), [[OWNER, {
+    name: 'memory_recall', arguments: { query: queryText, limit: 4, max_tokens: 900 },
+  }]]);
+});
+
+test('empty automatic recall adds no memory block', async (t) => {
+  const mock = await mockMcp(t, { recallItems: [] });
+  const bot = host(testDir(t), { mcpUrl: mock.url, mcpToken: 'synthetic-node-fixture' });
+  assert.doesNotMatch(await prompt(bot, dm(), { queryText: '今晚做个接口联调看看方案' }), /OAK 前置自动召回/);
+  assert.equal(mock.requests.length, 1);
+});
+
+test('automatic capture runs in the background only for qualifying owner DM statements', async (t) => {
+  let finishWrite;
+  const holdWrite = new Promise((resolve) => { finishWrite = resolve; });
+  const mock = await mockMcp(t, { beforeResponse: ({ name }) => name === 'memory_remember' ? holdWrite : undefined });
+  const settings = { mcpUrl: mock.url, mcpToken: 'synthetic-node-fixture' };
+  const bot = host(testDir(t), settings);
+  const disabled = host(testDir(t), { ...settings, autoCaptureNotes: false });
+  const content = '我习惯写 Python 先写类型注解';
+  const writes = [];
+  const fetch = globalThis.fetch;
+  t.mock.method(globalThis, 'fetch', (url, options) => {
+    const response = fetch(url, options);
+    if (JSON.parse(options.body).params.name === 'memory_remember') writes.push({ response, signal: options.signal });
+    return response;
+  });
+
+  try {
+    assert.match(await prompt(bot, dm(), { queryText: content }), /日常模式/);
+    assert.equal(writes.length, 1);
+    assert.equal(writes[0].signal.aborted, false, 'prompt completed while the write response was still held');
+  } finally {
+    finishWrite();
+  }
+  assert.equal((await writes[0].response).ok, true);
+
+  bot.turns.set('owner-group', [OWNER]);
+  await prompt(bot, group(), { sessionId: 'owner-group', queryText: content });
+  await prompt(bot, dm(VISITOR), { queryText: content });
+  await prompt(disabled, dm(), { queryText: content });
+  for (const queryText of ['你记得我喜欢什么吗？', '我喜欢写类型注解？', '我喜欢什么颜色',
+    '/记住我喜欢写类型注解', '我喜欢写类型注解[图片]', '我喜欢写类型注解[动画表情]',
+    '我喜欢写代码', `我喜欢${'编'.repeat(498)}`]) {
+    await prompt(bot, dm(), { queryText });
+  }
+  assert.equal(writes.length, 1);
+  assert.deepEqual(mock.requests.filter(({ body }) => body.params.name === 'memory_remember')
+    .map(({ headers, body }) => [headers['x-user-id'], body.params.arguments]), [[OWNER, {
+    content, zone: 'personal', deep: false,
+  }]]);
+  assert.match(bot.run('模式', dm()), /记忆身份：10001（自动沉淀开）。/);
+  assert.match(bot.run('模式', group()), /记忆身份：group-20001（自动沉淀开）。/);
+  assert.match(disabled.run('模式', dm()), /记忆身份：10001（自动沉淀关）。/);
 });
 
 test('group half-hour 5-reply cap blocks excess guest triggers and resets when owner chats', async (t) => {

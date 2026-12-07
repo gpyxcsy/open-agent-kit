@@ -77,11 +77,11 @@ canvas { width:100%; display:block; }
 #curve-control { width:100%; padding:0; }
 #sources { line-height:1.35; margin-top:6px; }
 .table-wrap { overflow:auto; }
-table { border-collapse:collapse; width:100%; min-width:1060px; text-align:left; }
-th,td { padding:10px 7px; border-bottom:1px solid var(--line); vertical-align:middle; }
+table { border-collapse:collapse; width:100%; min-width:860px; text-align:left; }
+th,td { padding:10px 6px; border-bottom:1px solid var(--line); vertical-align:middle; }
 th { color:var(--muted); font-size:.73rem; font-weight:650; white-space:nowrap; }
 tr[data-selected=true] { background:#102a2e; }
-.content { width:22%; min-width:155px; }
+.content { width:24%; min-width:140px; }
 .preview { font-size:.83rem; overflow-wrap:anywhere; }
 .record-id { font-size:.73rem; padding:0; background:transparent; border:0; color:var(--blue); }
 .badge { display:block; white-space:nowrap; font:.72rem/1.5 var(--mono); color:#c1ccdc; }
@@ -89,11 +89,13 @@ tr[data-selected=true] { background:#102a2e; }
 [data-health=healthy] { color:var(--green); }
 [data-health=decaying] { color:var(--amber); }
 [data-health=at_risk] { color:#ff8095; }
-progress { display:block; appearance:none; width:min(85px,100%); height:4px; background:#263549; border:0; border-radius:4px; overflow:hidden; }
+progress { display:block; appearance:none; width:min(70px,100%); height:4px; background:#263549; border:0; border-radius:4px; overflow:hidden; }
 progress::-webkit-progress-bar { background:#263549; }
 progress::-webkit-progress-value { background:var(--blue); }
 progress::-moz-progress-bar { background:var(--blue); }
-.actions button { padding:5px 7px; font-size:.75rem; }
+.actions { gap:5px; }
+.actions button { padding:4px 7px; font-size:.73rem; }
+td .actions { flex-wrap:nowrap; white-space:nowrap; }
 .filters { display:grid; grid-template-columns:1.2fr 1fr 2fr 1.25fr; gap:8px; margin:9px 0; }
 .probe-fields { display:grid; grid-template-columns:1.15fr 2fr auto; gap:8px; align-items:end; }
 .probe-result { display:grid; grid-template-columns:2fr 1fr 1fr auto; gap:12px; align-items:center; border-top:1px solid var(--line); padding:10px 0; }
@@ -112,13 +114,106 @@ dialog::backdrop { background:#050910c4; }
 @media(max-width:1120px) { .metrics { grid-template-columns:repeat(4,minmax(0,1fr)); } }
 @media(max-width:850px) { .analysis { grid-template-columns:1fr; } .shell { width:calc(100% - 28px); } .hero { padding:35px 0 25px; } nav { display:none; } }
 @media(max-width:540px) { .hero .shell { align-items:start; flex-direction:column; } .metrics { grid-template-columns:repeat(2,minmax(0,1fr)); } .filters,.probe-fields { grid-template-columns:1fr 1fr; } .probe-fields label:nth-child(2) { grid-column:1/-1; } .probe-result { grid-template-columns:1fr 1fr; } .panel { padding:13px; } }
+/* Observatory controls and instrument surfaces */
+:root { --bg:#09131a; --panel:#101e27; --line:#28404c; --text:#edf6f7; --muted:#a1bac5; }
+body { background: radial-gradient(ellipse at 100% 0, #153644, transparent 58rem), var(--bg); }
+.mast { background:#0a1720ed; backdrop-filter:blur(14px); }
+.brand { white-space:nowrap; }
+.hero { padding:38px 0 34px; background:radial-gradient(ellipse at 78% 100%,#1b5362 0,transparent 60%),linear-gradient(90deg,#34617046 1px,transparent 1px),linear-gradient(#34617046 1px,transparent 1px); background-size:auto,34px 34px,34px 34px; }
+.hero h1 { font-size:clamp(2.1rem,5vw,4.1rem); }
+.hero .shell > button { align-self:end; }
+.online { display:inline-flex; align-items:center; gap:8px; color:var(--muted); font-size:.78rem; font-weight:700; white-space:nowrap; }
+.online i { width:7px; height:7px; background:#8299a6; border-radius:50%; flex:none; }
+.online[data-state=online] { color:#82e8d9; }
+.online[data-state=online] i { background:#4de2c6; animation:signal 2.5s ease-out infinite; }
+.online[data-state=offline] i { background:#ff8799; }
+@keyframes signal { 0% { box-shadow:0 0 0 0 #4de2c67a; } 72%,100% { box-shadow:0 0 0 8px #4de2c600; } }
+#status { margin-top:12px; font-size:.84rem; }
+#status:empty { display:none; }
+.metrics { gap:9px; border:0; border-radius:0; background:transparent; }
+.metric { min-height:103px; border:1px solid var(--line); border-radius:13px; background:linear-gradient(135deg,#17303a,#101e27 82%); }
+.metric strong { margin-block:5px; }
+.panel { border-radius:16px; background:linear-gradient(155deg,#142731,#101d26 67%); padding:19px; box-shadow:0 9px 24px #040a1050; }
+.panel-head h2 { letter-spacing:-.025em; }
+.analysis { grid-template-columns:minmax(0,1.72fr) minmax(300px,1fr); }
+.model { margin-bottom:14px; padding:12px; border:1px solid #2e4b56; background:#0b1921; border-radius:10px; }
+.model h3 { font-size:.85rem; }
+.equation { padding:5px 0; color:#8ee9db; font:600 clamp(.84rem,1.5vw,1.1rem)/1.85 var(--mono); overflow-wrap:anywhere; }
+.model-data { display:flex; align-items:start; gap:5px 12px; flex-wrap:wrap; margin:4px 0 0; }
+.model-data div { display:flex; gap:5px; font-size:.73rem; color:var(--muted); }
+.model-data dd { margin:0; color:var(--text); font-family:var(--mono); }
+.mode-switch { display:flex; flex-wrap:wrap; gap:4px; padding:4px; width:fit-content; background:#0c1720; border:1px solid var(--line); border-radius:9px; margin-bottom:12px; }
+.mode-switch button { border-color:transparent; background:transparent; padding:6px 9px; font-size:.78rem; }
+.mode-switch button[aria-pressed=true] { color:#b9fff3; background:#1e4948; border-color:#37716d; }
+.mode-switch button:disabled { cursor:default; }
+.simulator { display:grid; gap:8px; margin-bottom:12px; padding:10px 11px; background:#0b1921; border:1px solid #2e4b56; border-radius:9px; }
+.simulator-fields { display:grid; grid-template-columns:1.35fr 1fr 1fr 1fr; gap:7px; }
+.simulator-fields label { font-size:.73rem; }
+.simulator-fields input,.simulator-fields select { padding:5px 6px; }
+#trajectory { height:280px; }
+#histogram { height:152px; }
+.plot-wrap { margin-top:5px; }
+.plot-tip { position:absolute; z-index:2; pointer-events:none; display:grid; gap:5px; top:8px; max-width:calc(100% - 15px); padding:8px 9px; color:var(--text); background:#0a161ff9; border:1px solid #60828f; box-shadow:0 6px 18px #03090c95; border-radius:8px; font: .73rem/1.45 var(--mono); }
+#curve-tooltip { top:8px; padding:8px 9px; border-radius:8px; border-color:#60828f; background:#0a161ff9; }
+.curve-day { display:grid; grid-template-columns:auto minmax(0,1fr); gap:9px; align-items:center; font-size:.76rem; }
+#curve-readout { margin-top:6px; display:grid; gap:3px; font-size:.73rem; }
+.chart-empty { display:grid; align-content:center; min-height:140px; padding:14px; margin-block:8px; border:1px dashed #3b5a69; border-radius:10px; text-align:center; background:#10212a; }
+.chart-empty strong { display:block; color:var(--text); margin-bottom:4px; }
+#bucket-legend { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:4px; }
+#bucket-legend button { min-width:0; white-space:normal; padding:5px 2px; font-size:.68rem; }
+#bucket-legend button strong { display:block; font-family:var(--mono); }
+.ring-row { gap:13px; margin-top:18px; padding-top:15px; border-top:1px solid var(--line); }
+#ring { width:112px; height:112px; }
+#ring-legend { flex:1; grid-template-columns:1fr; gap:5px; }
+.ring-key { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:5px; font-size:.75rem; }
+.ring-key strong { text-align:right; color:var(--text); font-family:var(--mono); }
+#sources { font-size:.75rem; }
+.probe-result { grid-template-columns:minmax(160px,1.05fr) minmax(0,2fr); padding:12px; gap:14px; border:1px solid var(--line); border-radius:11px; background:#0f1d26; }
+.probe-result[data-top=true] { border-color:#3d8c80; background:#163337; }
+#probe-results { display:grid; gap:7px; }
+#probe-status:not(:empty) { margin:10px 0; }
+.probe-content { display:grid; gap:4px; }
+.probe-rank { color:var(--green); font:700 .73rem var(--mono); }
+.probe-bars { display:grid; gap:5px; }
+.probe-bar { display:grid; grid-template-columns:9ch minmax(0,1fr) 8ch; gap:7px; align-items:center; font-size:.72rem; }
+.probe-bar output { text-align:right; font-family:var(--mono); }
+.probe-result progress { width:100%; height:6px; }
+.probe-result progress.combined::-webkit-progress-value { background:var(--violet); }
+.probe-result progress.combined::-moz-progress-bar { background:var(--violet); }
+.table-wrap { border:1px solid var(--line); border-radius:10px; margin-top:14px; }
+.table-wrap thead { background:#0c1a23; }
+th,td { padding:10px 8px; }
+tr:last-child td { border-bottom:0; }
+tbody tr:hover { background:#17313a; }
+.actions { gap:4px; }
+.actions button { padding:5px 6px; }
+.table-foot { margin-top:10px; }
+.table-foot small { margin-right:auto; }
+#editor { position:fixed; inset:0 0 0 auto; margin:0; width:min(530px,100%); max-width:100%; height:100%; max-height:100%; border-radius:16px 0 0 16px; padding:clamp(17px,4vw,30px); background:linear-gradient(155deg,#182e3a,var(--panel) 60%); }
+#editor[open] { animation:drawer-in .2s ease-out both; }
+@keyframes drawer-in { from { opacity:.65; transform:translateX(24px); } }
+.dialog-head { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+@media (max-width:960px) { .analysis { grid-template-columns:minmax(0,1fr); } }
+@media (max-width:850px) { .mast .shell { gap:7px; } .hero { padding:28px 0; } }
+@media (max-width:540px) {
+  .brand { font-size:.8rem; gap:4px; } .brand svg { width:22px; height:22px; }
+  .mast .link { font-size:.76rem; padding:6px; } .online { font-size:.72rem; }
+  .hero .shell > button { align-self:start; }
+  .panel { padding:13px; } .simulator-fields { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .probe-result { grid-template-columns:minmax(0,1fr); gap:8px; }
+  #trajectory { height:236px; }
+}
+@media (prefers-reduced-motion:reduce) { *,*::before,*::after { animation:none!important; scroll-behavior:auto!important; } }
 </style>
 </head>
 <body>
 <header class="mast"><div class="shell">
   <a class="brand" href="/memory-studio"><svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="13" fill="none" stroke="currentColor"/><path d="M4 19 16 6l12 13M7 23l20-11M10 27l17-8" fill="none" stroke="currentColor"/><circle cx="16" cy="16" r="3" fill="currentColor"/></svg>OAK / MEMORIES</a>
   <nav aria-label="观测台导航"><a href="#analysis">衰减观测</a><a href="#probe">召回探针</a><a href="#workbench">记忆工作台</a></nav>
-  <a class="link" href="/">← Admin 控制台</a>
+  <div class="row">
+    <span id="connection" class="online" data-state="connecting" role="status"><i aria-hidden="true"></i><span id="connection-label">正在连接</span></span>
+    <a class="link" href="/">← 返回主控制台</a>
+  </div>
 </div></header>
 <section class="hero"><svg class="orbit" viewBox="0 0 320 320" aria-hidden="true"><g fill="none" stroke="currentColor"><circle cx="160" cy="160" r="148" stroke-dasharray="1 7"/><circle cx="160" cy="160" r="119"/><circle cx="160" cy="160" r="86" stroke-dasharray="3 6"/><circle cx="160" cy="160" r="51"/><path d="M160 0v320M0 160h320M47 47l226 226M47 273 273 47" opacity=".55"/></g><circle cx="245" cy="78" r="5" fill="currentColor"/><circle cx="74" cy="162" r="4" fill="currentColor"/></svg>
   <div class="shell"><div><p class="eyebrow">OAK · 长期记忆观测</p><h1>Memory <span>Observatory</span></h1><p>度量记忆保留、检验语义召回、调校长期记忆。</p></div><button id="refresh" type="button">↻ 刷新观测</button></div>
@@ -129,35 +224,63 @@ dialog::backdrop { background:#050910c4; }
   <div id="dashboard" hidden>
     <section id="metrics" class="metrics" aria-label="全景指标"></section>
     <div id="analysis" class="analysis">
-      <section class="panel" aria-labelledby="trajectory-title"><header class="panel-head"><div><h2 id="trajectory-title">FSRS 遗忘衰减曲线</h2><p id="curve-caption" class="muted"></p></div><button id="reset-curve" type="button" hidden>返回来源基准</button></header>
+      <section class="panel" aria-labelledby="trajectory-title">
+        <header class="panel-head"><div><h2 id="trajectory-title">FSRS 遗忘衰减曲线</h2><p id="curve-caption" class="muted"></p></div></header>
+        <section class="model" aria-labelledby="model-title">
+          <h3 id="model-title">FSRS 数学模型与实时参数</h3>
+          <p class="equation">S(t) = 2<sup>−Δt / H</sup> × W<sub>source</sub> × (0.25 + 0.75u) × (1 + ln(1 + c))</p>
+          <p class="muted"><small>Δt 闲置天数 · H 半衰期 · W 来源权重 · u 效用 · c 访问次数</small></p>
+          <dl id="model-data" class="model-data"></dl>
+        </section>
+        <div class="mode-switch" role="group" aria-label="曲线类型">
+          <button type="button" data-curve-mode="actual" aria-pressed="true">当前库实际曲线</button>
+          <button type="button" data-curve-mode="selected" aria-pressed="false" disabled>选中记忆曲线</button>
+          <button type="button" data-curve-mode="theory" aria-pressed="false">4 类来源理论曲线</button>
+        </div>
+        <div id="simulator" class="simulator" hidden>
+          <h3>半衰期衰减模拟器 <small>What-If Simulator</small></h3>
+          <div class="simulator-fields">
+            <label>来源<select id="sim-source"></select></label>
+            <label>半衰期（天）<input id="sim-half" type="number" min="0.01" max="365" step="any"></label>
+            <label>效用分<input id="sim-utility" type="number" min="0" max="1" step="any"></label>
+            <label>访问次数<input id="sim-visits" type="number" min="0" max="1000000" step="1" value="0"></label>
+          </div>
+          <label>拖动半衰期 <input id="sim-slider" type="range" min="0.01" max="365" step="0.01"></label>
+          <small id="sim-status" role="status"></small>
+        </div>
         <div id="curve-legend" class="legend"></div>
-        <div class="plot-wrap"><canvas id="trajectory" role="img" aria-label="未来 120 天保留分曲线"></canvas><div id="curve-tooltip" hidden></div></div>
-        <label>观测天数 <input id="curve-control" type="range" min="0" max="120" value="0"></label><p id="curve-readout" class="muted mono" aria-live="polite"></p>
+        <div id="curve-empty" class="chart-empty" hidden><p><strong>暂无实际观测样本</strong>在工作台新增记忆，或切换到来源理论曲线。</p></div>
+        <div id="curve-plot" class="plot-wrap"><canvas id="trajectory" role="img" aria-label="未来 120 天保留分曲线"></canvas><div id="curve-tooltip" class="plot-tip" hidden></div></div>
+        <label id="curve-day" class="curve-day">观测天数<input id="curve-control" type="range" min="0" max="120" value="0"></label><div id="curve-readout" class="muted mono" aria-live="polite"></div>
       </section>
       <section class="panel" aria-labelledby="distribution-title"><header class="panel-head"><div><h2 id="distribution-title">保留分与健康状态</h2><p class="muted">实时分档 · 淘汰线 0.12</p></div></header>
-        <canvas id="histogram" role="img" aria-label="保留分分档直方图"></canvas><div id="bucket-legend" class="legend"></div>
-        <div class="ring-row"><canvas id="ring" role="img" aria-label="健康状态环形图"></canvas><div id="ring-legend" class="legend"></div></div><p id="sources" class="muted"></p>
+        <div id="distribution-empty" class="chart-empty" hidden><p><strong>当前范围暂无活跃记忆</strong>切换所有者或新增记忆后即可查看保留分分布。</p></div>
+        <div id="distribution-plots">
+          <div class="plot-wrap"><canvas id="histogram" role="img" aria-label="保留分分档直方图"></canvas><div id="histogram-tooltip" class="plot-tip" hidden></div></div>
+          <div id="bucket-legend" class="legend" aria-label="保留分分档计数"></div>
+          <div class="ring-row"><canvas id="ring" role="img" aria-label="健康状态环形图"></canvas><div id="ring-legend" class="legend"></div></div><p id="sources" class="muted"></p>
+        </div>
       </section>
     </div>
     <section id="probe" class="panel" aria-labelledby="probe-title"><header class="panel-head"><div><h2 id="probe-title">语义召回探针</h2><p id="ranking" class="muted">探针不会改变访问次数或半衰期。</p></div></header>
       <form id="probe-form" class="probe-fields"><label>测试所有者<input name="user_id" list="owners" required placeholder="输入或选择已有 ID"></label><label>测试提问<input name="q" required maxlength="32000" placeholder="输入一条测试提问"></label><button class="primary">运行召回探针</button></form>
       <datalist id="owners"></datalist><p id="probe-status" class="muted" role="status"></p><div id="probe-results"></div>
     </section>
-    <section id="workbench" class="panel" aria-labelledby="workbench-title"><header class="panel-head"><div><h2 id="workbench-title">记忆工作台</h2><p class="muted">点击 ID 将该记忆载入衰减曲线。</p></div><div class="row"><button id="open-prune" class="danger" type="button">淘汰 / 冷归档</button><button id="new-item" type="button" class="primary">＋ 新增记忆</button></div></header>
+    <section id="workbench" class="panel" aria-labelledby="workbench-title"><header class="panel-head"><div><h2 id="workbench-title">记忆工作台</h2><p class="muted">点击 ID 将该记忆载入衰减曲线。</p></div><div class="row"><button id="open-prune" class="danger" type="button">↻ 淘汰扫描</button><button id="new-item" type="button" class="primary">＋ 新增记忆</button></div></header>
       <div id="owner-pills" class="pills" role="group" aria-label="所有者标签"></div>
       <div class="filters"><label>所有者<select id="owner-filter"></select></label><label>健康状态<select id="state-filter"><option value="">全部状态</option><option value="pinned">置顶 / 豁免</option><option value="healthy">健康</option><option value="decaying">衰减中</option><option value="at_risk">高危</option></select></label><label>关键词<input id="keyword" type="search" placeholder="内容、ID、分区或来源"></label><label>排序<select id="sort"><option value="score_desc">得分降序</option><option value="score_asc">得分升序</option><option value="stability_desc">半衰期降序</option><option value="recent">最近访问</option></select></label></div>
       <div class="table-wrap" tabindex="0" aria-label="记忆记录"><table><thead><tr><th>ID / 归属 / 分区</th><th>正文预览</th><th>来源 / 健康状态</th><th>半衰期</th><th>访问</th><th>闲置</th><th>保留分</th><th>预计淘汰</th><th>操作</th></tr></thead><tbody id="records"></tbody></table></div>
-      <div class="row"><small id="table-count"></small><button id="previous" type="button">上一页</button><button id="next" type="button">下一页</button></div>
+      <div class="row table-foot"><small id="table-count"></small><button id="previous" type="button">上一页</button><button id="next" type="button">下一页</button></div>
     </section>
   </div>
 </main>
-<dialog id="editor" aria-labelledby="editor-title"><form id="edit-form"><h2 id="editor-title"></h2>
+<dialog id="editor" aria-labelledby="editor-title"><form id="edit-form"><header class="dialog-head"><h2 id="editor-title"></h2><button id="close-editor" type="button" aria-label="关闭编辑抽屉">关闭</button></header>
   <div class="form-columns"><label>所有者 ID<input name="user_id" list="owners" required></label><label>分区<input name="zone" required maxlength="96"></label></div>
   <label>正文<textarea name="content" rows="6" maxlength="32000" required></textarea></label>
   <div class="form-columns"><label>来源<select name="source_type" id="source-options"></select></label><label>效用分<input type="number" name="utility_score" required min="0" max="1" step="any"></label></div>
   <label>半衰期（天）<input type="number" name="stability_days" required min="0.01" max="365" step="any"></label><input id="stability-slider" aria-label="拖动调整半衰期" type="range" min="0.01" max="365" step="0.01"><p id="edit-preview" class="muted mono"></p>
   <div class="row"><label class="check"><input name="is_pinned" type="checkbox">永固置顶</label><label class="check"><input name="resolved" type="checkbox">已解决</label></div>
-  <p id="edit-error" class="error" role="status"></p><div class="row"><button class="primary">保存记忆</button><button id="close-editor" type="button">取消</button></div>
+  <p id="edit-error" class="error" role="status"></p><div class="row"><button class="primary">保存记忆</button></div>
 </form></dialog>
 <dialog id="prune-dialog" aria-labelledby="prune-title"><form id="prune-form"><h2 id="prune-title">手动淘汰 / 冷归档</h2><p class="muted">对指定分区执行保留策略。低分或超出容量的活跃记忆会被删除。</p><label>所有者 ID<input name="user_id" list="owners" required></label><label>分区<input name="zone" list="zones" value="personal" required></label><datalist id="zones"></datalist><p id="prune-error" class="error" role="status"></p><div class="row"><button class="danger">确认执行</button><button id="close-prune" type="button">取消</button></div></form></dialog>
 <script>
@@ -180,9 +303,16 @@ let editingItem;
 let previousItem;
 let page = 0;
 let loadVersion = 0;
+let scopeVersion = 0;
+let sessionVersion = 0;
 let probeVersion = 0;
 let hoverDay = null;
-let probeRows = [];
+let chartSeries = [];
+let curveMode = 'actual';
+let observationOnline = false;
+const horizon = 120;
+const dayMilliseconds = 86400000;
+const curveTabs = Array.from(document.querySelectorAll('[data-curve-mode]'));
 
 function node(tag, text, className) {
   const element = document.createElement(tag);
@@ -205,15 +335,27 @@ function status(message, isError = false) {
   $('status').textContent = message;
   $('status').dataset.error = String(isError);
 }
+function setConnection(state, label) {
+  observationOnline = state === 'online';
+  $('connection').dataset.state = state;
+  $('connection-label').textContent = label;
+}
 function signIn() {
   credential = '';
   snapshot = undefined;
   selectedId = previousItem = editingItem = undefined;
-  probeRows = [];
+  scopeData = undefined;
+  chartSeries = [];
+  curveMode = 'actual';
+  hoverDay = null;
+  $('curve-control').value = 0;
+  setConnection('offline', '待授权');
   loadVersion++;
+  scopeVersion++;
+  sessionVersion++;
   probeVersion++;
   $('dashboard').hidden = true;
-  for (const id of ['records','owners','owner-pills','owner-filter','probe-results','probe-status','zones','curve-caption','curve-tooltip','metrics','sources']) $(id).replaceChildren();
+  for (const id of ['records','owners','owner-pills','owner-filter','probe-results','probe-status','zones','curve-caption','curve-tooltip','curve-readout','metrics','sources','model-data']) $(id).replaceChildren();
   $('probe-form').reset();
   editForm.reset();
   $('prune-form').reset();
@@ -224,8 +366,16 @@ function signIn() {
 async function api(path, method = 'GET', body) {
   const headers = credential ? {Authorization:`Bearer ${credential}`} : {};
   if (body !== undefined) headers['Content-Type'] = 'application/json';
-  const response = await fetch(path, {method, headers, redirect:'manual', cache:'no-store', credentials:'same-origin',
-    body:body === undefined ? undefined : JSON.stringify(body)});
+  const session = sessionVersion;
+  let response;
+  try {
+    response = await fetch(path, {method, headers, redirect:'manual', cache:'no-store', credentials:'same-origin',
+      body:body === undefined ? undefined : JSON.stringify(body)});
+  } catch (error) {
+    if (session === sessionVersion) setConnection('offline', '连接中断');
+    throw error;
+  }
+  if (session !== sessionVersion) throw new Error('门户会话已变更。');
   if (response.status === 403 || response.type === 'opaqueredirect') {
     signIn();
     throw new Error('请通过门户登录，或输入有效的管理员令牌。');
@@ -235,7 +385,9 @@ async function api(path, method = 'GET', body) {
     const message = typeof detail === 'string' ? detail : Array.isArray(detail) ? detail.map(issue => issue.loc.at(-1) + ' ' + issue.msg).join(' · ') : '';
     throw new Error(`操作失败（${response.status}）${message ? ' · ' + message : ''}`);
   }
-  return response.json();
+  const data = await response.json();
+  if (!observationOnline && session === sessionVersion) setConnection('online', '实时在线');
+  return data;
 }
 function run(task, errorId) {
   return async event => {
@@ -290,7 +442,7 @@ function renderMetrics(rows, scoped) {
     ['总记忆数',num(total),`${num(summary.archive_count)} 份冷归档`],
     ['置顶永固',num(summary.pinned),'人工置顶'],
     ['活跃健康率',`${fixed(total ? 100 * summary.healthy_count / total : 0, 1)}%`,'健康与淘汰豁免'],
-    ['衰退 / 临近淘汰',num(summary.decaying_count),'保留分 < 0.25'],
+    ['低保留分记忆',num(summary.decaying_count),'低于 0.25，含淘汰豁免'],
     ['平均半衰期',`${fixed(summary.avg_stability_days, 1)} d`,'指数衰减时间尺度'],
     ['平均保留分',fixed(summary.avg_score, 3),'当前分数'],
     ['后端同步',snapshot.backend === 'mem0' ? 'Mem0 已配置' : 'SQLite 本地',snapshot.collection],
@@ -314,6 +466,13 @@ function renderTable() {
   const start = page * pageSize;
   const visible = rows.slice(start,start+pageSize);
   $('records').replaceChildren(...visible.map(renderRow));
+  if (!visible.length) {
+    const empty = node('td', '当前筛选无记录。调整筛选，或新增一条记忆。', 'muted');
+    empty.colSpan = 9;
+    const row = node('tr');
+    row.append(empty);
+    $('records').append(row);
+  }
   $('table-count').textContent = visible.length ? `${start+1}–${start+visible.length} / ${num(rows.length)} 条` : '当前筛选无记录';
   $('previous').disabled = page === 0;
   $('next').disabled = start+visible.length >= rows.length;
@@ -330,7 +489,7 @@ function renderRow(item) {
   content.append(node('div',item.content.length > 105 ? item.content.slice(0,105)+'…' : item.content,'preview'));
   const source = node('td');
   source.append(node('span',item.source_type,'badge'));
-  const state = node('small',(item.is_pinned ? '🔒 ' : '') + health[item.health_state][0]);
+  const state = node('small',item.is_pinned ? '📌 已置顶' : health[item.health_state][0]);
   state.dataset.health = item.health_state;
   source.append(state);
   const stability = node('td',`${fixed(item.stability_days,1)} d`,'mono');
@@ -339,8 +498,9 @@ function renderRow(item) {
   score.dataset.health = item.health_state;
   const actions = node('td');
   const controls = node('div',undefined,'actions');
-  controls.append(button('编辑 / 调参',() => openEditor(item)),button('⚡ 强化',run(() => boost(item))),
-    button('删除',run(() => removeItem(item)),'danger'));
+  controls.append(button(`⚡ 强化 ×${snapshot.formula.default_boost}`,run(() => boost(item))),
+    button(item.is_pinned ? '取消置顶' : '📌 置顶',run(() => togglePin(item))),
+    button('✎ 编辑调参',() => openEditor(item)),button('🗑 删除',run(() => removeItem(item)),'danger'));
   actions.append(controls);
   row.append(identity,content,source,stability,node('td',num(item.access_count),'mono'),node('td',`${fixed(item.idle_days,1)} d`,'mono'),
     score,node('td',item.days_to_threshold === null ? '豁免' : item.days_to_threshold ? `${fixed(item.days_to_threshold,1)} d` : '已达阈值','mono'),actions);
@@ -350,7 +510,7 @@ function selectItem(id, scroll = false) {
   selectedId = id;
   previousItem = undefined;
   renderTable();
-  drawTrajectory();
+  applyCurveMode(id ? 'selected' : 'actual');
   if (scroll) $('analysis').scrollIntoView({block:'start'});
 }
 function surface(id) {
@@ -374,90 +534,214 @@ function line(ctx,x1,y1,x2,y2,color,dash = []) {
   ctx.beginPath(); ctx.moveTo(x1,y1); ctx.lineTo(x2,y2); ctx.stroke();
   ctx.setLineDash([]);
 }
-function sampleSeries(item, name, color) {
-  const futureAccess = Math.max(0,(Date.parse(item.last_accessed_at)-Date.parse(snapshot.as_of))/86400000);
-  return {name,color,score:day => item.retention_score * Math.pow(2,-Math.max(0,day-futureAccess)/item.stability_days)};
+function timestamp(text) {
+  return Date.parse(/(?:Z|[+-]\d{2}:\d{2})$/i.test(text) ? text : `${text}Z`);
+}
+function memoryModel(item) {
+  const age = (timestamp(snapshot.as_of)-timestamp(item.last_accessed_at))/dayMilliseconds;
+  const half = item.stability_days;
+  const base = scoreBase(item.source_type,item.utility_score,item.access_count);
+  return {half,age,base,exempt:item.health_state === 'pinned'};
+}
+function scoreBase(source, utility, visits) {
+  return snapshot.formula.source_weights[source]*(.25+.75*utility)*(1+Math.log1p(visits));
+}
+const decay = (model, day) => 2**(-Math.max(0,model.age+day)/model.half);
+const projected = (model, day) => model.base*decay(model,day);
+function crossing(model) {
+  const threshold = snapshot.formula.default_prune_min_score;
+  return projected(model,0) < threshold ? 0 : Math.max(0,model.half*Math.log2(model.base/threshold)-model.age);
+}
+function sampleSeries(name,color,models) {
+  const average = (evaluate, day) => models.reduce((sum,model) => sum+evaluate(model,day),0)/models.length;
+  const score = day => average(projected,day);
+  let due = crossing(models[0]);
+  if (models.length > 1) {
+    let low = 0;
+    let high = models.reduce((latest,model) => Math.max(latest,crossing(model)),0);
+    if (score(0) < snapshot.formula.default_prune_min_score) high = 0;
+    for (let step=0; step<24 && high>low; step++) {
+      const middle = (low+high)/2;
+      if (score(middle) < snapshot.formula.default_prune_min_score) high = middle;
+      else low = middle;
+    }
+    due = high;
+  }
+  return {name,color,exempt:models.every(model => model.exempt),due,
+    samples:Array.from({length:horizon+1},(_,day) => ({score:score(day), factor:average(decay,day)}))};
+}
+function renderModelData() {
+  const formula = snapshot.formula;
+  const values = [
+    ['淘汰线',fixed(formula.default_prune_min_score)], ['强化',`×${formula.default_boost}`],
+    ['冷却',`${formula.default_cooldown_hours} 小时`], ['半衰期上限',`${formula.max_stability_days} 天`],
+    ['快照时间',new Date(snapshot.as_of).toLocaleTimeString('zh-CN',{hour12:false})],
+    ...Object.entries(formula.source_weights).map(([key,value]) => [sources[key][0],fixed(value)]),
+  ];
+  $('model-data').replaceChildren(...values.map(([label,value]) => {
+    const pair = node('div');
+    pair.append(node('dt',label),node('dd',value));
+    return pair;
+  }));
+  editForm.elements.stability_days.max = $('stability-slider').max = $('sim-half').max = $('sim-slider').max = formula.max_stability_days;
+}
+function resetSimulation() {
+  const [,half,utility] = sources[$('sim-source').value];
+  $('sim-half').value = $('sim-slider').value = half;
+  $('sim-utility').value = utility;
+  $('sim-visits').value = 0;
+}
+function buildCurves() {
+  if (!snapshot) return;
+  const rows = currentRows();
+  const item = rows.find(row => row.memory_id === selectedId);
+  if (curveMode === 'selected' && !item) curveMode = 'actual';
+  $('simulator').hidden = curveMode !== 'theory';
+  for (const tab of curveTabs) {
+    tab.setAttribute('aria-pressed',String(tab.dataset.curveMode === curveMode));
+    if (tab.dataset.curveMode === 'selected') tab.disabled = !item;
+  }
+  chartSeries = [];
+  if (curveMode === 'actual') {
+    const models = rows.map(memoryModel);
+    if (models.length) chartSeries.push(sampleSeries('库内平均',palette.green,models));
+    const remaining = models.filter(model => !model.exempt);
+    if (remaining.length && remaining.length !== models.length) chartSeries.push(sampleSeries('可淘汰记忆平均',palette.blue,remaining));
+    $('curve-caption').textContent = `${owner() || '所有者全库'} · ${num(rows.length)} 条样本 · 以当前快照为起点，假设后续无访问`;
+  } else if (curveMode === 'selected') {
+    chartSeries.push(sampleSeries(`当前 · ${fixed(item.stability_days,1)} d`,palette.green,[memoryModel(item)]));
+    if (previousItem?.memory_id === item.memory_id) chartSeries.push(sampleSeries(`强化前 · ${fixed(previousItem.stability_days,1)} d`,palette.blue,[memoryModel(previousItem)]));
+    $('curve-caption').textContent = `${item.user_id} / ${item.zone} · ${item.memory_id}`;
+  } else {
+    for (const [source,[label,half,utility,color]] of Object.entries(sources)) {
+      chartSeries.push(sampleSeries(`${label} ${half} d`,color,[{half,age:0,base:scoreBase(source,utility,0),exempt:source === 'verified_case'}]));
+    }
+    const fields = ['sim-half','sim-utility','sim-visits'].map($);
+    const [half,utility,visits] = fields.map(field => field.valueAsNumber);
+    const valid = fields.every(field => field.value !== '' && field.validity.valid);
+    const source = $('sim-source').value;
+    if (valid) chartSeries.push(sampleSeries(`模拟 · ${fixed(half,1)} d`,'#f0f6ff',[{half,age:0,base:scoreBase(source,utility,visits),exempt:source === 'verified_case'}]));
+    $('sim-status').textContent = valid ? '模拟参数即时生效。四条基准曲线从零次访问开始。' : '请输入有效的半衰期、效用分和整数访问次数。';
+    $('curve-caption').textContent = '同一时间尺度下的基准与模拟 · 从最近一次访问起算';
+  }
+  const empty = !chartSeries.length;
+  $('curve-empty').hidden = !empty;
+  $('curve-plot').hidden = $('curve-day').hidden = empty;
+  $('curve-legend').replaceChildren(...chartSeries.map(curve => legend(curve.name,curve.color)),
+    ...(empty ? [] : [legend('淘汰线',palette.red)]));
+  drawTrajectory();
+}
+function applyCurveMode(mode) {
+  curveMode = mode;
+  hoverDay = null;
+  buildCurves();
 }
 function drawTrajectory() {
-  if (!snapshot) return;
+  const readings = $('curve-readout');
+  const tip = $('curve-tooltip');
+  if (!chartSeries.length) { readings.replaceChildren(); tip.hidden = true; return; }
   const area = surface('trajectory');
   if (!area) return;
   const {ctx,width,height} = area;
-  const item = currentRows().find(row => row.memory_id === selectedId);
-  const formula = snapshot.formula;
-  const series = item ? [sampleSeries(item,`当前 · ${fixed(item.stability_days,1)} d`,palette.green)] :
-    Object.entries(sources).map(([source,[label,days,utility,color]]) => ({name:`${label} ${days} d`,color,
-      score:day => formula.source_weights[source]*(.25+.75*utility)*Math.pow(2,-day/days)}));
-  if (item && previousItem?.memory_id === item.memory_id) series.push(sampleSeries(previousItem,`强化前 · ${fixed(previousItem.stability_days,1)} d`,palette.blue));
-  $('curve-caption').textContent = item ? `${item.user_id} / ${item.zone} · ${item.memory_id}` : '来源基准 · 访问次数 0 · 横轴为自观测时刻起的天数';
-  $('reset-curve').hidden = !item;
-  $('curve-legend').replaceChildren(...series.map(curve => legend(curve.name,curve.color)),legend('淘汰阈值',palette.red));
-  const left = 40, top = 16, plotWidth = width-left-19, plotHeight = height-top-24;
-  const maximum = Math.max(1, Math.ceil(Math.max(...series.map(curve => curve.score(0)))*4)/4);
-  const x = day => left + day/120*plotWidth;
-  const y = score => top + (1-score/maximum)*plotHeight;
+  const left = 38, top = 14, right = width-17, bottom = height-26;
+  const maximum = Math.max(1, Math.ceil(Math.max(...chartSeries.map(curve => curve.samples[0].score))*4)/4);
+  const x = day => left + day/horizon*(right-left);
+  const y = score => top+(1-score/maximum)*(bottom-top);
   ctx.fillStyle = palette.muted;
   ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
   for (let i=0; i<=4; i++) {
     const value = maximum*i/4;
-    line(ctx,left,y(value),width-19,y(value),palette.grid);
-    ctx.fillText(fixed(value),left-6,y(value));
+    line(ctx,left,y(value),right,y(value),palette.grid);
+    ctx.fillText(fixed(value),left-5,y(value));
   }
   ctx.textAlign = 'center';
-  for (let day=0; day<=120; day+=30) {
-    line(ctx,x(day),top,x(day),y(0),day ? palette.grid : palette.blue,day ? [] : [3,3]);
-    ctx.fillText(day === 0 ? '今' : `${day}d`,x(day),height-10);
+  for (let day=0; day<=horizon; day+=30) {
+    line(ctx,x(day),top,x(day),bottom,palette.grid,day ? [] : [3,3]);
+    ctx.fillText(`${day}d`,x(day),height-10);
   }
-  const threshold = formula.default_prune_min_score;
-  line(ctx,left,y(threshold),width-19,y(threshold),palette.red,[5,4]);
+  const threshold = snapshot.formula.default_prune_min_score;
+  line(ctx,left,y(threshold),right,y(threshold),palette.red,[5,4]);
   ctx.textAlign = 'right'; ctx.fillStyle = palette.red;
-  ctx.fillText(fixed(threshold),width-20,y(threshold)-8);
-  for (const curve of series) {
-    ctx.beginPath(); ctx.moveTo(x(0),y(curve.score(0)));
-    for (let day=1; day<=120; day++) ctx.lineTo(x(day),y(curve.score(day)));
-    ctx.strokeStyle = curve.color; ctx.lineWidth = 2; ctx.stroke(); ctx.lineWidth = 1;
+  ctx.fillText(fixed(threshold),right,y(threshold)-8);
+  for (const [index,curve] of chartSeries.entries()) {
+    const trace = () => {
+      ctx.beginPath(); ctx.moveTo(x(0),y(curve.samples[0].score));
+      curve.samples.slice(1).forEach((sample, day) => ctx.lineTo(x(day+1),y(sample.score)));
+    };
+    if (index === 0 && curveMode !== 'theory') {
+      const shade = ctx.createLinearGradient(0,top,0,bottom);
+      shade.addColorStop(0,'#2dd4bf45'); shade.addColorStop(1,'#2dd4bf00');
+      trace(); ctx.lineTo(right,bottom); ctx.lineTo(left,bottom); ctx.closePath(); ctx.fillStyle = shade; ctx.fill();
+    }
+    trace(); ctx.strokeStyle = curve.color; ctx.lineWidth = 2;
+    if (curve.name.startsWith('模拟')) ctx.setLineDash([5,4]);
+    ctx.stroke(); ctx.setLineDash([]); ctx.lineWidth = 1;
   }
   const day = hoverDay ?? Number($('curve-control').value);
-  if (day) line(ctx,x(day),top,x(day),y(0),palette.muted,[2,3]);
-  for (const curve of series) {
-    ctx.beginPath(); ctx.arc(x(day),y(curve.score(day)),3,0,2*Math.PI); ctx.fillStyle = curve.color; ctx.fill();
+  line(ctx,x(day),top,x(day),bottom,palette.muted,[2,3]);
+  const lines = chartSeries.map(curve => {
+    const {score,factor} = curve.samples[day];
+    ctx.beginPath(); ctx.arc(x(day),y(score),3,0,2*Math.PI); ctx.fillStyle = curve.color; ctx.fill();
+    const remaining = Math.max(0,curve.due-day);
+    const thresholdText = `${remaining > 0 ? fixed(remaining,1)+' 天' : '已达淘汰线'}${curve.exempt ? '（豁免）' : ''}`;
+    return `${curve.name} | 保留分 ${fixed(score,4)} | decay_factor ${fixed(factor,4)} | 距 ${fixed(threshold)} ${thresholdText}`;
+  });
+  if (hoverDay === null) readings.replaceChildren(node('strong',`观测 +${day} 天`),...lines.map(value => node('span',value)));
+  tip.hidden = hoverDay === null;
+  if (!tip.hidden) {
+    tip.replaceChildren(node('strong',`+${day} 天`),...lines.map(value => node('span',value)));
+    tip.style.left = `${Math.max(5,Math.min(x(day)+8,width-tip.offsetWidth-5))}px`;
   }
-  const readings = series.map(curve => `${curve.name} ${fixed(curve.score(day),5)}`);
-  $('curve-readout').textContent = `${day} d · ${readings.join(' · ')}`;
-  const tooltip = $('curve-tooltip');
-  tooltip.hidden = hoverDay === null;
-  if (hoverDay !== null) {
-    tooltip.style.left = `${Math.max(left,Math.min(x(day)+10,width-190))}px`;
-    tooltip.replaceChildren(node('strong',`+${day} d`),...readings.map(text => node('span',text)));
-  }
+}
+function showBucket(index, description) {
+  const tip = $('histogram-tooltip');
+  tip.hidden = index === null;
+  if (tip.hidden) return;
+  const width = $('histogram').clientWidth;
+  tip.replaceChildren(node('strong',bucketNames[index]),node('span',description));
+  tip.style.left = `${Math.max(4,Math.min(width*(index+.5)/bucketNames.length-tip.offsetWidth/2,width-tip.offsetWidth-4))}px`;
 }
 function drawDistribution(data) {
   if (!data) return;
+  const total = data.summary.total;
+  $('distribution-empty').hidden = Boolean(total);
+  $('distribution-plots').hidden = !total;
+  if (!total) return;
   const bars = surface('histogram');
   if (!bars) return;
   const counts = data.decay_buckets.map(bucket => bucket.count);
   const {ctx,width,height} = bars;
   const step = width/counts.length;
   const max = Math.max(1,...counts);
-  for (let i=0; i<=3; i++) line(ctx,0,15+i*(height-38)/3,width,15+i*(height-38)/3,palette.grid);
+  for (let i=0; i<=3; i++) line(ctx,0,14+i*(height-40)/3,width,14+i*(height-40)/3,palette.grid);
   ctx.textAlign = 'center';
   counts.forEach((count,i) => {
-    const barHeight = count/max*(height-42);
+    const barHeight = count/max*(height-50);
     const center = (i+.5)*step;
-    ctx.fillStyle = bucketColors[i];
-    ctx.fillRect(center-step*.29,height-23-barHeight,step*.58,barHeight);
-    ctx.fillText(count,center,height-29-barHeight);
+    const paint = ctx.createLinearGradient(0,height-24-barHeight,0,height-24);
+    paint.addColorStop(0,bucketColors[i]); paint.addColorStop(1,`${bucketColors[i]}57`);
+    ctx.fillStyle = paint;
+    ctx.fillRect(center-step*.29,height-24-Math.max(1,barHeight),step*.58,Math.max(1,barHeight));
+    ctx.fillStyle = '#edf6f7';
+    ctx.fillText(num(count),center,height-30-barHeight);
     ctx.fillStyle = palette.muted;
     ctx.fillText(bucketNames[i],center,height-7,step-2);
   });
-  $('bucket-legend').replaceChildren(...counts.map((count,i) => legend(`${bucketNames[i]} · ${count}`,bucketColors[i])));
+  $('bucket-legend').replaceChildren(...counts.map((count,i) => {
+    const detail = `${num(count)} 条 · ${fixed(100*count/total,1)}%`;
+    const control = button('',() => showBucket(i,detail));
+    control.setAttribute('aria-label',`${bucketNames[i]}：${detail}`);
+    control.append(node('strong',bucketNames[i]),node('span',`${fixed(100*count/total,1)}%`));
+    control.addEventListener('focus',() => showBucket(i,detail));
+    control.addEventListener('blur',() => showBucket(null));
+    return control;
+  }));
   const ring = surface('ring');
   if (!ring) return;
   const r = ring.ctx;
   const center = ring.width/2;
   const radius = center-10;
   const breakdown = Object.entries(health).map(([key,[label,color]]) => [label,color,data.health_breakdown[key]]);
-  const total = data.summary.total;
   r.lineWidth = 9;
   r.beginPath(); r.arc(center,center,radius,0,2*Math.PI); r.strokeStyle = palette.grid; r.stroke();
   let angle = -Math.PI/2;
@@ -468,22 +752,29 @@ function drawDistribution(data) {
     r.beginPath(); r.arc(center,center,radius,angle+gap,angle+span-gap); r.strokeStyle = color; r.stroke();
     angle += span;
   }
-  r.fillStyle = '#e8eff8'; r.textAlign = 'center'; r.textBaseline = 'middle';
-  r.font = 'bold 18px Consolas, monospace'; r.fillText(num(total),center,center,73);
-  $('ring-legend').replaceChildren(...breakdown.map(([label,color,count]) => legend(`${label} · ${count}`,color)));
+  const rate = `${fixed(100*data.summary.healthy_count/total,1)}%`;
+  $('ring').setAttribute('aria-label',`健康率 ${rate}，含健康与淘汰豁免`);
+  r.fillStyle = '#edf6f7'; r.textAlign = 'center'; r.textBaseline = 'middle';
+  r.font = 'bold 19px Consolas, monospace'; r.fillText(rate,center,center-6,88);
+  r.fillStyle = palette.muted; r.font = '11px sans-serif'; r.fillText('健康率',center,center+13);
+  $('ring-legend').replaceChildren(...breakdown.map(([label,color,count]) => {
+    const key = node('div',undefined,'ring-key');
+    key.append(legend(label,color),node('strong',`${num(count)} · ${fixed(100*count/total,1)}%`));
+    return key;
+  }));
   $('sources').textContent = `${Object.entries(data.source_distribution.by_source).map(([key,count]) => `${sources[key][0]} ${count}`).join(' · ')} | ${Object.keys(data.source_distribution.by_zone).length} 个分区`;
 }
 let scopeData;
-async function renderScope() {
-  page = 0;
+async function renderScope(resetPage = true) {
+  if (resetPage) page = 0;
   const userId = owner();
   renderOwnerPills();
-  if (selectedId && !currentRows().some(item => item.memory_id === selectedId)) selectItem(undefined);
+  if (selectedId && !currentRows().some(item => item.memory_id === selectedId)) selectedId = previousItem = undefined;
   renderTable();
-  drawTrajectory();
-  const version = ++loadVersion;
+  buildCurves();
+  const version = ++scopeVersion;
   const data = userId ? await api(`/api/memory/analytics?${new URLSearchParams({user_id:userId})}`) : snapshot;
-  if (version !== loadVersion || !snapshot) return;
+  if (version !== scopeVersion || !snapshot) return;
   scopeData = data;
   renderMetrics(data.items,data);
   drawDistribution(data);
@@ -495,8 +786,9 @@ async function refresh() {
   snapshot = data;
   $('login').hidden = true;
   $('dashboard').hidden = false;
+  renderModelData();
   renderOwners();
-  await renderScope();
+  await renderScope(false);
 }
 function openEditor(item) {
   editingItem = item;
@@ -534,6 +826,7 @@ async function saveItem() {
     await api('/api/memory','POST',{...body,user_id:fields.user_id.value.trim()});
   $('editor').close();
   selectedId = saved.memory_id;
+  curveMode = 'selected';
   previousItem = undefined;
   await refresh();
   status('已保存记忆。');
@@ -542,9 +835,17 @@ async function boost(item) {
   const changed = await api(itemPath(item),'PUT',{reinforce_now:true});
   selectedId = item.memory_id;
   previousItem = item;
+  curveMode = 'selected';
   await refresh();
-  status(`已强化 · 半衰期 ${fixed(item.stability_days,1)} → ${fixed(changed.stability_days,1)} 天 · 访问 ${changed.access_count} 次`);
-  $('analysis').scrollIntoView({block:'start'});
+  const halfLife = `半衰期 ${fixed(item.stability_days,1)} → ${fixed(changed.stability_days,1)} 天`;
+  const update = changed.access_count > item.access_count ? '已强化' : '已刷新访问时间，冷却期内暂停倍增';
+  status(`${update} · ${halfLife} · 访问 ${changed.access_count} 次`);
+}
+async function togglePin(item) {
+  const changed = await api(itemPath(item),'PUT',{is_pinned:!item.is_pinned});
+  if (selectedId === item.memory_id) previousItem = undefined;
+  await refresh();
+  status(changed.is_pinned ? '已置顶，记忆获淘汰豁免。' : '已取消人工置顶。');
 }
 async function removeItem(item) {
   if (!window.confirm(`永久删除 ${item.user_id} 的记忆 ${item.memory_id}？`)) return;
@@ -572,39 +873,65 @@ async function probe() {
   const version = ++probeVersion;
   $('probe-results').replaceChildren();
   $('probe-status').textContent = '正在查询…';
-  const result = await api(`/api/memory/search?${new URLSearchParams({user_id:userId,q:fields.q.value.trim(),limit:10})}`);
+  let result;
+  try { result = await api(`/api/memory/search?${new URLSearchParams({user_id:userId,q:fields.q.value.trim(),limit:10})}`); }
+  catch (error) { if (version === probeVersion) throw error; return; }
   if (version !== probeVersion) return;
   const {vector_weight,retention_weight,retention_cap} = result.ranking;
   const label = result.backend === 'sqlite' ? 'TF-IDF 相似度' : '向量相似度';
   $('ranking').textContent = `探针综合分 = ${vector_weight} × ${label} + ${retention_weight} × min(FSRS 保留分, ${retention_cap}) · 只读`;
-  probeRows = result.items;
-  $('probe-status').textContent = probeRows.length ? `返回 ${probeRows.length} 条候选，按探针综合分排序。` : '该所有者无召回命中。';
-  $('probe-results').replaceChildren(...probeRows.map(item => {
+  const items = result.items;
+  $('probe-status').textContent = items.length ? `返回 ${items.length} 条候选 · 综合分降序，同分时按相似度与记忆 ID 排序。条形共用刻度。` : '该所有者无召回命中。';
+  const scale = Math.max(1,...items.flatMap(item => [item.vector_score,item.retention_score,item.combined_score]));
+  function bar(name,value,className) {
+    const row = node('div',undefined,'probe-bar');
+    row.append(node('span',name),meter(value,scale,name,className),node('output',fixed(value,4)));
+    return row;
+  }
+  $('probe-results').replaceChildren(...items.map(item => {
     const row = node('div',undefined,'probe-result');
-    const vector = node('div',`${label} ${fixed(item.vector_score,4)}`,'mono');
-    vector.append(meter(item.vector_score,1,label));
-    const retention = node('div',`保留分 ${fixed(item.retention_score,4)}`,'mono');
-    retention.append(meter(item.retention_score,Math.max(1,...probeRows.map(hit => hit.retention_score)),'保留分','retention'));
-    row.append(node('div',`#${item.rank} ${item.content.slice(0,180)}`,'preview'),vector,retention,
-      node('strong',`${item.matched ? '命中' : '未命中'} · ${fixed(item.combined_score,4)}`,'mono'));
+    row.dataset.top = String(item.matched && item.rank === 1);
+    const content = node('div',undefined,'probe-content');
+    content.append(node('div',item.rank === 1 && item.matched ? 'TOP 1 · 命中' : `#${item.rank} · ${item.matched ? '命中' : '未命中'}`,'probe-rank'),
+      node('p',item.content.length > 180 ? item.content.slice(0,180)+'…' : item.content,'preview'));
+    const bars = node('div',undefined,'probe-bars');
+    bars.append(bar(label,item.vector_score),bar('FSRS 保留分',item.retention_score,'retention'),bar('综合分',item.combined_score,'combined'));
+    row.append(content,bars);
     return row;
   }));
 }
 $('source-options').replaceChildren(...Object.entries(sources).map(([key,[label]]) => option(`${label} · ${key}`,key)));
+$('sim-source').replaceChildren(...Object.entries(sources).map(([key,[label]]) => option(label,key)));
+$('sim-source').value = 'auto_distilled';
+resetSimulation();
 $('login-form').addEventListener('submit',run(async () => { credential = $('secret').value.trim(); $('secret').value = ''; await refresh(); status('已连接。'); }));
 $('refresh').addEventListener('click',run(async () => { await refresh(); status('已刷新观测快照。'); }));
-$('owner-filter').addEventListener('change',run(renderScope));
+$('owner-filter').addEventListener('change',run(() => renderScope()));
 for (const id of ['sort','state-filter','keyword']) $(id).addEventListener('input',() => { page = 0; renderTable(); });
 $('previous').addEventListener('click',() => { page--; renderTable(); });
 $('next').addEventListener('click',() => { page++; renderTable(); });
-$('reset-curve').addEventListener('click',() => selectItem(undefined));
+for (const tab of curveTabs) tab.addEventListener('click',() => applyCurveMode(tab.dataset.curveMode));
+$('sim-source').addEventListener('change',() => { resetSimulation(); buildCurves(); });
+$('simulator').addEventListener('input',event => {
+  if (event.target.id === 'sim-slider') $('sim-half').value = event.target.value;
+  if (event.target.id === 'sim-half') $('sim-slider').value = event.target.value;
+  buildCurves();
+});
 $('curve-control').addEventListener('input',() => { hoverDay = null; drawTrajectory(); });
 $('trajectory').addEventListener('pointermove',event => {
   const box = $('trajectory').getBoundingClientRect();
-  hoverDay = Math.round(120*Math.max(0,Math.min(1,(event.clientX-box.left-40)/(box.width-59))));
-  drawTrajectory();
+  const day = Math.round(horizon*Math.max(0,Math.min(1,(event.clientX-box.left-38)/(box.width-55))));
+  if (hoverDay !== day) { hoverDay = day; drawTrajectory(); }
 });
 $('trajectory').addEventListener('pointerleave',() => { hoverDay = null; drawTrajectory(); });
+$('histogram').addEventListener('pointermove',event => {
+  const box = $('histogram').getBoundingClientRect();
+  const index = Math.max(0,Math.min(bucketNames.length-1,Math.floor((event.clientX-box.left)/box.width*bucketNames.length)));
+  if (!scopeData?.summary.total) return;
+  const count = scopeData.decay_buckets[index].count;
+  showBucket(index,`${num(count)} 条 · ${fixed(100*count/scopeData.summary.total,1)}%`);
+});
+$('histogram').addEventListener('pointerleave',() => showBucket(null));
 $('new-item').addEventListener('click',() => openEditor());
 $('close-editor').addEventListener('click',() => $('editor').close());
 editForm.addEventListener('submit',run(saveItem,'edit-error'));
@@ -618,7 +945,26 @@ $('prune-form').elements.user_id.addEventListener('input',pruneZones);
 $('close-prune').addEventListener('click',() => $('prune-dialog').close());
 $('prune-form').addEventListener('submit',run(prune,'prune-error'));
 $('probe-form').addEventListener('submit',run(probe,'probe-status'));
-new ResizeObserver(() => { if (snapshot) { drawTrajectory(); drawDistribution(scopeData); } }).observe($('analysis'));
+const resizeCharts = new ResizeObserver(entries => {
+  if (!snapshot) return;
+  if (entries.some(entry => entry.target === $('trajectory'))) drawTrajectory();
+  if (entries.some(entry => entry.target === $('histogram'))) drawDistribution(scopeData);
+});
+resizeCharts.observe($('trajectory'));
+resizeCharts.observe($('histogram'));
+let checkingConnection = false;
+async function checkConnection() {
+  if (document.hidden || $('dashboard').hidden || checkingConnection) return;
+  checkingConnection = true;
+  const session = sessionVersion;
+  try { await api('/healthz'); }
+  catch { if (session === sessionVersion) setConnection('offline', '连接中断'); }
+  finally { checkingConnection = false; }
+}
+window.addEventListener('offline',() => { if (!$('dashboard').hidden) setConnection('offline','连接中断'); });
+window.addEventListener('online',checkConnection);
+document.addEventListener('visibilitychange',checkConnection);
+setInterval(checkConnection,30000);
 run(refresh)();
 </script>
 </body>

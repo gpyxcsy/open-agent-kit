@@ -285,6 +285,126 @@ button:disabled { opacity: .65; cursor: wait; }
   :root { scroll-behavior: auto; }
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+/* Console reading order and data surfaces */
+body {
+  background: radial-gradient(ellipse at 78% 85px, #c9ede6 0, transparent 43rem),
+    linear-gradient(#2a77560a 1px, transparent 1px), linear-gradient(90deg, #2a77560a 1px, transparent 1px), var(--bg);
+  background-size: auto, 32px 32px, 32px 32px, auto;
+  font-variant-numeric: tabular-nums;
+}
+.shell { width: min(1200px, calc(100% - 64px)); }
+.nav { width: min(1200px, calc(100% - 64px)); min-height: 60px; height: auto; padding: 8px 13px; border-radius: 16px; }
+.nav-links { gap: 6px; }
+.nav-links a { border-radius: 7px; padding: 7px 10px; }
+.nav .identity { overflow-wrap: anywhere; }
+main { padding-top: 24px; }
+.board-grid { gap: 17px; }
+.board { border-radius: 20px; padding: clamp(19px, 2.5vw, 32px); background: #ffffffeb; backdrop-filter: blur(12px); }
+@media (hover: hover) and (pointer: fine) { #console .board:hover { translate: none; border-color: #23ad9860; } }
+.hero, .compact .hero {
+  display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); align-items: stretch;
+  gap: clamp(18px, 3vw, 42px); min-height: 0; padding: clamp(22px, 3.4vw, 44px);
+  border: 1px solid #4585734a; border-radius: 24px; box-shadow: var(--shadow);
+  background: linear-gradient(112deg, #fbfffd 24%, #e8f6f2ef 100%);
+}
+.hero h1 { font-size: clamp(2.1rem, 4.2vw, 3.85rem); line-height: 1.04; }
+.hero .lede { max-width: 40rem; margin-block: 13px 16px; }
+.hero-pill { margin-bottom: 12px; }
+.hero-actions { gap: 7px; margin-bottom: 20px; }
+.hero-actions .cta, .observatory-link { padding: 9px 12px; border-radius: 9px; }
+.hero-actions .cta.primary { background: var(--action); }
+.hero-stage {
+  width: 100%; min-height: 220px; overflow: hidden; align-items: center; border-radius: 16px;
+  border: 1px solid #8dbdb0; background: radial-gradient(ellipse at 50% 54%, #dcfcff 0, #c9ebe6 56%, #bddfd7);
+}
+.hero-stage::before { inset: 0; background: repeating-radial-gradient(ellipse at 50% 54%, transparent 0 26px, #277e7122 27px 28px, transparent 29px 47px); }
+.hero-stage::after { inset: 0; mask-image: none; opacity: .37; background: linear-gradient(#40817525 1px, transparent 1px), linear-gradient(90deg, #40817525 1px, transparent 1px); background-size: 26px 26px; }
+.hero-stage .stage-art { align-self: stretch; }
+.hero-stage canvas { width: 100%; aspect-ratio: 6 / 5; max-height: 348px; }
+.hero-stage .stage-cap { top: 13px; left: 13px; right: auto; border-radius: 6px; }
+.terminal { border-radius: 12px; }
+.terminal-content { min-height: 135px; }
+.terminal [role='tabpanel'] { min-height: 0; }
+.metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.metrics > div { display: block; padding: 5px 7px; border: 1px solid #315047; border-radius: 6px; background: #142520; }
+.metrics > div:nth-child(3) { grid-column: span 1; }
+.metrics > div:last-child { grid-column: span 2; }
+.metrics dt { font-size: .66rem; }
+.metrics dd { font-size: .76rem; font-weight: 650; }
+.interlude { min-height: 45px; }
+.interlude canvas { height: 40px; }
+.sidecar { display: none; }
+@media (min-width: 1330px) {
+  .sidecar { display: grid; --dock-size: 43px; right: max(10px, calc((100vw - 1312px) / 2)); }
+}
+.block-head { margin-bottom: 20px; }
+.section-heading { display: flex; justify-content: space-between; align-items: flex-start; gap: 14px; flex-wrap: wrap; }
+#config-board { --span: 12; }
+#config { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 16px; }
+#config > .checks, #config > .actions { align-self: start; }
+#config input, #config select { min-height: 41px; }
+#config .switch input { min-height: 0; }
+.guide-steps, .pipeline { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.guide-steps { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.guide-steps li { padding: 13px 16px; border: 1px solid var(--line); border-radius: 16px; background: var(--bg); }
+.guide-steps strong { display: block; }
+.guide-steps p { color: var(--muted); font-size: .84rem; margin-top: 4px; }
+.ingest-grid { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+.dropzone { position: relative; display: grid; justify-items: start; min-height: 125px; gap: 5px; padding: 17px; border: 1px dashed #538b80; border-radius: 13px; background: #eef9f6; cursor: pointer; }
+.dropzone:hover, .dropzone:focus-within, .dropzone.is-dragging { border-color: var(--action); background: #d9f3ec; }
+.dropzone:focus-within { outline: 2px solid var(--primary); outline-offset: 2px; }
+.dropzone input[type='file'] { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.upload-symbol { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 9px; background: #ccece3; color: var(--action); font-size: 1.15rem; }
+.upload-file { color: var(--muted); font-weight: 500; overflow-wrap: anywhere; }
+.ingest-meta { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.ingest-meta input { font-size: .84rem; }
+.pipeline { grid-template-columns: 1fr; counter-reset: ingest-step; }
+.pipeline li { display: flex; align-items: center; gap: 9px; min-width: 0; padding: 7px 10px; border-radius: 8px; background: var(--soft); font-size: .83rem; }
+.pipeline li::before { counter-increment: ingest-step; content: '0' counter(ingest-step); color: var(--action); font: 700 .72rem var(--mono); }
+.ingest-results { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 7px; margin: 15px 0 0; }
+.ingest-results div { min-width: 0; padding: 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--bg); }
+.ingest-results dt { color: var(--muted); font: .75rem var(--mono); overflow-wrap: anywhere; }
+.ingest-results dd { margin: 4px 0 0; font: 700 1.15rem var(--mono); color: var(--action); overflow-wrap: anywhere; }
+#philosophy-status { min-height: 1.55em; font-size: .82rem; }
+#philosophy-status[data-error='true'] { color: var(--danger); }
+.observatory-link { display: grid; align-content: center; gap: 1px; background: var(--term); color: var(--term-ink); }
+.observatory-link small { color: var(--term-green); }
+.vault-index { border: 1px solid var(--line); background: var(--bg); padding: 13px; border-radius: 12px; }
+.vault-index .record-body { margin: 0; }
+.owner-badge { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 5px; background: var(--surface); color: var(--action); }
+.owner-badge .owner-count { padding: 1px 5px; background: var(--soft); border-radius: 6px; }
+.owner-badge .owner-pin, .record-pinned { background: #e9e6fa; color: #504399; }
+#memory .record-state { overflow-wrap: anywhere; }
+.memory-metadata { align-items: center; gap: 6px 8px; }
+.memory-metadata div { align-items: center; padding: 3px 7px; background: #e8f3ef; border-radius: 6px; }
+.memory-metadata .retention-score { background: #d4efe7; color: var(--action); font-weight: 700; }
+.memory-metadata progress { appearance: none; width: 54px; height: 4px; border: 0; border-radius: 5px; overflow: hidden; background: #bddbd2; }
+.memory-metadata progress::-webkit-progress-bar { background: #bddbd2; }
+.memory-metadata progress::-webkit-progress-value { background: var(--primary); }
+.memory-metadata progress::-moz-progress-bar { background: var(--primary); }
+@media (max-width: 900px) {
+  .hero, .compact .hero { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
+  .hero-stage canvas { max-height: 270px; }
+  .shell, .nav { width: calc(100% - 32px); }
+}
+@media (max-width: 700px) {
+  main { padding-top: 14px; }
+  .hero, .compact .hero { grid-template-columns: minmax(0, 1fr); padding: 18px; }
+  .hero-stage { min-height: 0; max-height: 225px; }
+  .hero-stage canvas { max-height: 215px; }
+  .ingest-grid, #config { grid-template-columns: minmax(0, 1fr); }
+  .pipeline { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .guide-steps { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 460px) {
+  .shell, .nav { width: calc(100% - 22px); }
+  .hero-actions .cta { padding: 8px; }
+  .ingest-meta { grid-template-columns: minmax(0, 1fr); }
+  .ingest-results { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .nav .connection { display: flex; }
+  .nav .identity { display: none; }
+  .nav-actions #dsh-enter { display: none; }
+}
 </style>
 </head>
 <body id="top">
@@ -339,9 +459,10 @@ button:disabled { opacity: .65; cursor: wait; }
         <h1 id="view-title"></h1>
         <p class="lede" id="view-lede"></p>
         <div class="actions hero-actions">
-          <button id="hero-dsh" class="cta primary" type="button" hidden>打开 DSH 工作台 →</button>
+          <button id="hero-dsh" class="cta primary" type="button" hidden>打开 DSH 工作台 ↗</button>
+          <a id="hero-memory" class="cta ink" href="/memory-studio" hidden>打开 OAK 记忆科学观测台 ↗</a>
+          <a id="hero-ingest" class="cta outline" href="#philosophy-board" hidden>哲学语料一键入库 ↓</a>
           <a id="hero-next" class="cta ink" href="#config-board" hidden>前往配置看板 ↓</a>
-          <button id="hero-refresh" class="cta outline" type="button" hidden>刷新缓存</button>
         </div>
         <section id="runtime-board" class="terminal" aria-label="RUNTIME · 运行概览" hidden>
           <div class="terminal-bar">
@@ -377,7 +498,7 @@ button:disabled { opacity: .65; cursor: wait; }
       </div>
       <div class="pixel-stage hero-stage">
         <button type="button" class="stage-art" aria-label="与蓝鲸助理交互" aria-controls="hero-bubble" aria-expanded="false">
-          <span class="stage-cap" aria-hidden="true">✦ OAK ASSISTANT</span>
+          <span class="stage-cap" aria-hidden="true">OAK 像素助理</span>
           <canvas width="432" height="360" data-stage="hero" aria-hidden="true"></canvas>
         </button>
         <div id="hero-bubble" class="bubble" role="status" hidden></div>
@@ -387,16 +508,70 @@ button:disabled { opacity: .65; cursor: wait; }
       <canvas width="320" height="54" data-stage="interlude" aria-hidden="true"></canvas>
       <a class="pixel-link" href="#config-board">NEXT 功能看板 ↓</a>
     </div>
-    <section id="guide-board" class="board full" aria-labelledby="guide-title" hidden>
+    <section id="philosophy-board" class="board full" aria-labelledby="philosophy-title" hidden>
       <div class="block-head">
-        <p class="eyebrow">QUICK START</p>
-        <h2 id="guide-title">快速使用指引</h2>
-        <p class="lede">现在可直接通过上方按钮进入 DSH 工作台对话；用户档案与长期记忆会随各账号会话沉淀或由管理员在此维护。</p>
+        <p class="eyebrow">PHILOSOPHY CORPUS</p><h2 id="philosophy-title">哲学语料一键入库</h2>
+        <p class="lede">增量写入 <code>philosophy_chunks_v1</code>。</p>
       </div>
-      <div class="records">
-        <div><strong>1. 直接网页对话</strong><p class="record-body">点击顶部或主区的「打开 DSH 工作台」进入对话页；切换不同预设（如「正统马克思主义学者」连接哲学经典全集库，「软件工程搭档」连接工程库），均已禁用外部联网搜索。</p></div>
-        <div><strong>2. 为什么记忆目前可能很少或按 ID 隔离？</strong><p class="record-body">「记忆与冷归档」按具体用户 ID 或群 ID（如 <code>3282484329</code>、<code>group-1054925832</code>）隔离存储，只有发生过开启记忆的对话、触发 60% 会话压缩或使用 <code>/记住</code> 写入后才会产生，不会跨账号混淆。</p></div>
-        <div><strong>3. 如何快速检索记忆与导入语料</strong><p class="record-body">在下方「记忆与冷归档」点击「查看全部记忆」，或点击所有者标签查询该身份的记忆与归档。在「哲学语料一键入库」可直接上传 DOCX / EPUB / PDF / MD / TXT 并自动清洗追加进 <code>philosophy_chunks_v1</code>。</p></div>
+      <div class="ingest-grid">
+        <form id="philosophy-upload" class="stack">
+          <label id="philosophy-drop" class="dropzone" for="philosophy-file">
+            <span class="upload-symbol" aria-hidden="true">↑</span>
+            <strong>拖入一份文档，或点击选择</strong>
+            <span id="philosophy-file-name" class="upload-file">DOCX · EPUB · PDF · MD · TXT / 最大 128 MiB</span>
+            <input id="philosophy-file" type="file" name="file" required accept=".docx,.epub,.pdf,.md,.txt" aria-describedby="philosophy-file-name">
+          </label>
+          <fieldset class="checks stack"><legend>TXT / MD 可选书目信息</legend>
+            <div class="fields ingest-meta">
+              <label>书名<input name="title" maxlength="120" placeholder="留空自动推断"></label>
+              <label>作者<input name="author" maxlength="80"></label>
+              <label>版次<input name="edition" maxlength="80"></label>
+            </div>
+          </fieldset>
+          <div class="actions"><button>上传并清洗入库</button></div>
+        </form>
+        <ol class="pipeline" aria-label="入库处理流程">
+          <li>清洗去噪</li><li>BGE 400-Token 切片</li><li>Parent-Child 父子构建</li><li>Milvus 增量写入</li>
+        </ol>
+      </div>
+      <dl class="ingest-results" aria-label="最近一次入库结果">
+        <div><dt>chunks · 生成切片</dt><dd id="upload-chunks">—</dd></div>
+        <div><dt>added · 新增写入</dt><dd id="upload-added">—</dd></div>
+        <div><dt>kb_epoch · 库版本</dt><dd id="upload-epoch">—</dd></div>
+        <div><dt>skipped_scan_pages · 跳过扫描页</dt><dd id="upload-skipped">—</dd></div>
+      </dl>
+      <p id="philosophy-status" class="record-body" role="status"></p>
+    </section>
+    <section id="vault-board" class="board full" aria-labelledby="vault-title" hidden>
+      <div class="block-head section-heading">
+        <div><p class="eyebrow">MEMORY VAULT</p><h2 id="vault-title">记忆与冷归档</h2></div>
+        <a class="cta observatory-link" href="/memory-studio">前往 Memory Observatory 科学观测台 ↗<small>曲线 · 探针 · 调参</small></a>
+      </div>
+      <div class="vault-index stack">
+        <div class="actions">
+          <button type="button" id="memory-all">查看全部记忆</button>
+          <button type="button" class="secondary" id="memory-refresh">刷新索引所有者</button>
+        </div>
+        <p id="memory-summary" class="record-body" role="status"></p>
+        <div id="memory-owners" class="actions" role="group" aria-label="记忆所有者"></div>
+      </div>
+      <form id="lookup" class="stack">
+        <div class="fields">
+          <label>用户 ID<input required name="user_id" value="oak_operator" placeholder="如 oak_operator、admin 或成员 user_id" pattern="[A-Za-z0-9_\-]{1,128}"></label>
+          <label>淘汰与重建范围<input required name="zone" value="personal" pattern="[A-Za-z0-9_\-]{1,128}"></label>
+        </div>
+        <div class="actions"><button>检索记录</button><button class="secondary" id="lookup-admin" type="button">查 admin</button><button class="secondary" id="prune" type="button">淘汰低频记忆</button><button class="secondary" id="rebuild" type="button">重建归档索引</button></div>
+      </form>
+      <div class="vault-lists" id="vault-results" hidden>
+        <div>
+          <h3 id="memory-title">记忆</h3><ul id="memory" class="records"></ul>
+          <div class="actions vault-pagination" id="memory-pagination" hidden>
+            <button type="button" class="secondary" id="memory-previous">上一页</button>
+            <button type="button" class="secondary" id="memory-next">下一页</button>
+            <span id="memory-page-status" role="status"></span>
+          </div>
+        </div>
+        <div id="archive-results"><h3>冷归档</h3><ul id="archive" class="records"></ul></div>
       </div>
     </section>
     <section id="config-board" class="board" aria-labelledby="config-title" hidden>
@@ -416,6 +591,17 @@ button:disabled { opacity: .65; cursor: wait; }
         </div>
         <div class="actions"><button>保存配置</button><button class="secondary" id="refresh" type="button">刷新缓存</button></div>
       </form>
+    </section>
+    <section id="guide-board" class="board full" aria-labelledby="guide-title" hidden>
+      <div class="block-head">
+        <p class="eyebrow">QUICK START</p>
+        <h2 id="guide-title">快速使用指引</h2>
+      </div>
+      <ol class="guide-steps">
+        <li><strong>打开工作台</strong><p>进入 DSH，选择「正统马克思主义学者」预设访问哲学语料。</p></li>
+        <li><strong>定位长期记忆</strong><p>选择所有者或检索 <code>oak_operator</code>，再打开观测台分析保留分。</p></li>
+        <li><strong>补充哲学语料</strong><p>上传一份文档，查看新增切片与语料库版本。</p></li>
+      </ol>
     </section>
     <section id="grants-board" class="board" aria-labelledby="grants-title" hidden>
       <div class="block-head">
@@ -449,54 +635,6 @@ button:disabled { opacity: .65; cursor: wait; }
       </form>
       <ul id="profiles" class="records"></ul>
     </section>
-    <section id="vault-board" class="board full" aria-labelledby="vault-title" hidden>
-      <div class="block-head"><p class="eyebrow">MEMORY VAULT</p><h2 id="vault-title">记忆与冷归档</h2></div>
-      <div class="vault-index stack">
-        <div class="actions">
-          <button type="button" id="memory-all">查看全部记忆</button>
-          <button type="button" class="secondary" id="memory-refresh">刷新索引所有者</button>
-          <a class="cta outline" href="/memory-studio">打开记忆科学观测台 ↗</a>
-        </div>
-        <p id="memory-summary" class="record-body" role="status"></p>
-        <div id="memory-owners" class="actions" role="group" aria-label="记忆所有者"></div>
-      </div>
-      <form id="lookup" class="stack">
-        <div class="fields">
-          <label>用户 ID<input required name="user_id" value="oak_operator" placeholder="如 oak_operator、admin 或成员 user_id" pattern="[A-Za-z0-9_\-]{1,128}"></label>
-          <label>淘汰与重建范围<input required name="zone" value="personal" pattern="[A-Za-z0-9_\-]{1,128}"></label>
-        </div>
-        <div class="actions"><button>检索记录</button><button class="secondary" id="lookup-admin" type="button">查 admin</button><button class="secondary" id="prune" type="button">淘汰低频记忆</button><button class="secondary" id="rebuild" type="button">重建归档索引</button></div>
-      </form>
-      <div class="vault-lists" id="vault-results" hidden>
-        <div>
-          <h3 id="memory-title">记忆</h3><ul id="memory" class="records"></ul>
-          <div class="actions vault-pagination" id="memory-pagination" hidden>
-            <button type="button" class="secondary" id="memory-previous">上一页</button>
-            <button type="button" class="secondary" id="memory-next">下一页</button>
-            <span id="memory-page-status" role="status"></span>
-          </div>
-        </div>
-        <div id="archive-results"><h3>冷归档</h3><ul id="archive" class="records"></ul></div>
-      </div>
-    </section>
-    <section id="philosophy-board" class="board full" aria-labelledby="philosophy-title" hidden>
-      <div class="block-head">
-        <p class="eyebrow">PHILOSOPHY CORPUS</p><h2 id="philosophy-title">哲学语料一键入库</h2>
-        <p class="lede">上传 DOCX / EPUB / PDF / MD / TXT，自动完成清洗、400 token 切片、BGE 向量化并追加写入 <code>philosophy_chunks_v1</code>。</p>
-      </div>
-      <form id="philosophy-upload" class="stack">
-        <div class="fields">
-          <label>选择文件<input type="file" name="file" required accept=".docx,.epub,.pdf,.md,.txt"></label>
-          <label>书名（TXT/MD 可选补全）<input name="title" maxlength="120" placeholder="留空则从文件名或内容推断"></label>
-          <label>作者（TXT/MD 可选补全）<input name="author" maxlength="80" placeholder="如 马克思 / 列宁"></label>
-        </div>
-        <div class="fields">
-          <label>版次（TXT/MD 可选补全）<input name="edition" maxlength="80" placeholder="如 人民出版社第2版"></label>
-        </div>
-        <div class="actions"><button>上传并清洗入库</button></div>
-        <p id="philosophy-status" class="record-body"></p>
-      </form>
-    </section>
     <section id="drafts-board" class="board full" aria-labelledby="drafts-title" hidden>
       <div class="block-head"><p class="eyebrow">OUTBOX</p><h2 id="drafts-title">外部草稿审批</h2></div>
       <button class="secondary" id="drafts-reload" type="button">刷新队列</button>
@@ -527,7 +665,7 @@ button:disabled { opacity: .65; cursor: wait; }
 const byId = id => document.getElementById(id);
 const channelNames = new Map([['feishu', '飞书'], ['qq', 'QQ']]);
 const roleViews = new Map([
-  ['admin', ['让知识与记忆，直连', 'Agent 工作台。']],
+  ['admin', ['Open Agent Kit', '研究控制台']],
   ['reviewer', ['让每一份草稿，', '安心发布。']],
   ['member', ['让每一次对话，', '从授权开始。']],
 ]);
@@ -549,7 +687,7 @@ const sectionNames = new Map([
   ['vault', '记忆库'], ['philosophy', '哲学入库'], ['drafts', '外部草稿'], ['access', '个人授权'],
 ]);
 const stageDescriptions = new Map([
-  ['admin', '在一个控制台查看实时运行状态，配置 Agent，并管理成员渠道、用户档案与记忆。'],
+  ['admin', '查看 Agent 运行参数、导入哲学语料并管理长期记忆。'],
   ['reviewer', '集中审阅准备发送的草稿，检查内容后再决定是否放行。'],
   ['member', '查看已授权的对话渠道和管理员备注，了解当前账号的使用范围。'],
 ]);
@@ -772,6 +910,10 @@ function stageBubbles() {
 }
 
 let activeSections = [];
+let navigationPages = [];
+const uploadMetrics = ['chunks', 'added', 'epoch', 'skipped'];
+// The memory list payload omits the FSRS policy; keep this scale in sync with MAX_STABILITY_DAYS.
+const fsrsMaxStabilityDays = 365;
 let scrollFrame = 0;
 function updateScroll() {
   if (scrollFrame) return;
@@ -1062,8 +1204,19 @@ async function loadMemorySummary() {
   for (const owner of owners) {
     const button = document.createElement('button');
     button.type = 'button';
-    button.className = 'tag';
-    button.textContent = `${owner.user_id} · ${owner.zone} · ${owner.count} 条${owner.pinned ? ` · ${owner.pinned} 置顶` : ''}`;
+    button.className = 'tag owner-badge';
+    const label = document.createElement('span');
+    label.textContent = `${owner.user_id} / ${owner.zone}`;
+    const count = document.createElement('span');
+    count.className = 'owner-count';
+    count.textContent = `${owner.count} 条`;
+    button.append(label, count);
+    if (owner.pinned) {
+      const pinned = document.createElement('span');
+      pinned.className = 'owner-count owner-pin';
+      pinned.textContent = `${owner.pinned} 置顶`;
+      button.append(pinned);
+    }
     button.onclick = run(() => {
       const fields = byId('lookup').elements;
       fields.user_id.value = owner.user_id;
@@ -1079,6 +1232,7 @@ function renderMemory(items, refresh) {
   render('memory', items, (row, item) => {
     record(row, `${item.user_id} · ${item.zone}`, item.content,
       item.is_pinned ? `置顶 · ${item.source_type}` : item.source_type);
+    if (item.is_pinned) row.querySelector('.record-state')?.classList.add('record-pinned');
     const metadata = document.createElement('dl');
     metadata.className = 'memory-metadata';
     for (const [label, value] of [
@@ -1094,6 +1248,14 @@ function renderMemory(items, refresh) {
       name.textContent = label;
       detail.textContent = value ?? '—';
       pair.append(name, detail);
+      if (label === '保留分') pair.classList.add('retention-score');
+      if (label === '半衰期' && Number.isFinite(item.stability_days)) {
+        const meter = document.createElement('progress');
+        meter.max = fsrsMaxStabilityDays;
+        meter.value = item.stability_days;
+        meter.setAttribute('aria-label', `FSRS 半衰期 ${item.stability_days} 天，上限 ${meter.max} 天`);
+        pair.append(meter);
+      }
       metadata.append(pair);
     }
     row.append(metadata);
@@ -1159,6 +1321,9 @@ async function loadDrafts() {
   const revision = viewRevision;
   const drafts = await api('/api/drafts');
   if (revision !== viewRevision) return;
+  const board = byId('drafts-board');
+  board.hidden = currentIdentity.role !== 'reviewer' && !drafts.some(draft => draft.status === 'pending');
+  sectionNavigation(navigationPages.map(([name]) => [name, !byId(`${name}-board`).hidden]));
   render('drafts', drafts, (row, draft) => {
     record(row, `${draft.platform} · ${draft.thread_id}`, draft.content, states.get(draft.status) || draft.status);
     if (draft.status === 'pending') {
@@ -1204,6 +1369,8 @@ function clearView() {
   byId('sidecar').classList.remove('is-active');
   byId('runtime-board').dispatchEvent(new Event('reset-tabs'));
   activeSections = [];
+  navigationPages = [];
+  resetPhilosophyUpload();
   for (const bubble of document.querySelectorAll('.bubble')) bubble.hidden = true;
   for (const button of document.querySelectorAll('.stage-art')) {
     button.setAttribute('aria-expanded', 'false');
@@ -1261,7 +1428,8 @@ async function connect() {
   byId('logout').hidden = false;
   byId('dsh-enter').hidden = !dshReady;
   byId('hero-dsh').hidden = !dshReady;
-  byId('hero-refresh').hidden = !(admin && capabilities.config);
+  byId('hero-memory').hidden = !(admin && capabilities.memory_all);
+  byId('hero-ingest').hidden = !(admin && me.philosophy_upload_available);
   const permissionLabels = [
     [capabilities.config, '配置'], [capabilities.profiles_all, '档案'], [capabilities.memory_all, '记忆'],
     [capabilities.channel_grants, '渠道'], [capabilities.drafts, '审批'], [capabilities.dsh_launch && me.dsh_available, 'DSH'],
@@ -1270,32 +1438,33 @@ async function connect() {
   byId('runtime-access').textContent = `账号  ${user}\n角色  ${me.role}\n允许  ${permissionLabels.join('、') || '无'}\nDSH   ${dshReady ? '可用' : '不可用'}`;
   const pages = [
     ['runtime', admin && capabilities.config],
-    ['guide', admin && capabilities.config],
+    ['philosophy', admin && me.philosophy_upload_available],
+    ['vault', admin && capabilities.memory_all, loadMemorySummary],
     ['config', admin && capabilities.config, loadConfig],
+    ['guide', admin && capabilities.config],
     ['grants', false],
     ['profiles', false],
-    ['vault', admin && capabilities.memory_all, loadMemorySummary],
-    ['philosophy', admin && me.philosophy_upload_available],
     ['drafts', (admin || me.role === 'reviewer') && capabilities.drafts, loadDrafts],
     ['access', me.role === 'member' && capabilities.self_access, loadAccess],
   ];
   const loads = [];
+  navigationPages = pages;
   for (const [name, visible, load] of pages) {
-    byId(`${name}-board`).hidden = !visible;
+    const deferred = name === 'drafts' && admin;
+    byId(`${name}-board`).hidden = !visible || deferred;
     if (visible && load) loads.push(load());
   }
   byId('console').classList.toggle('compact', !admin);
   const firstBoard = pages.find(([name, visible]) => name !== 'runtime' && visible)?.[0];
   const next = byId('hero-next');
-  next.hidden = !firstBoard;
+  next.hidden = !firstBoard || (admin && ['vault', 'philosophy'].includes(firstBoard));
   if (firstBoard) {
     next.href = `#${firstBoard}-board`;
     next.textContent = `前往${firstBoard === 'config' ? '配置看板' : sectionNames.get(firstBoard)} ↓`;
   }
-  byId('interlude').hidden = !(capabilities.config && admin);
-  if (firstBoard) byId('interlude').querySelector('a').href = next.hash;
+  byId('interlude').hidden = true;
   byId('console').hidden = false;
-  sectionNavigation(pages);
+  sectionNavigation(pages.map(([name]) => [name, !byId(`${name}-board`).hidden]));
   connection(true, '在线');
   if (credential) report('登录成功');
   if (credential) byId('hero').focus({ preventScroll: true });
@@ -1351,7 +1520,6 @@ const refreshCache = run(async () => {
   report('缓存版本已更新');
 });
 byId('refresh').onclick = refreshCache;
-byId('hero-refresh').onclick = refreshCache;
 byId('grants-reload').onclick = run(loadGrants);
 byId('profiles-reload').onclick = run(loadProfiles);
 byId('drafts-reload').onclick = run(loadDrafts);
@@ -1387,6 +1555,46 @@ byId('rebuild').onclick = run(async () => {
   await Promise.all([loadMemorySummary(), loadConfig(), request === vaultRequest && lookup(scope.user_id)]);
   report(`已重建 ${result.rebuilt} 份归档`);
 });
+const dropZone = byId('philosophy-drop');
+const fileInput = byId('philosophy-file');
+const fileDescription = byId('philosophy-file-name');
+const uploadHint = fileDescription.textContent;
+function setUploadStatus(text, isError = false) {
+  const status = byId('philosophy-status');
+  status.textContent = text;
+  status.dataset.error = String(isError);
+}
+function resetPhilosophyUpload() {
+  byId('philosophy-upload').reset();
+  fileInput.setCustomValidity('');
+  fileDescription.textContent = uploadHint;
+  setUploadStatus('');
+  for (const metric of uploadMetrics) byId(`upload-${metric}`).textContent = '—';
+}
+function updateFileSelection() {
+  const file = fileInput.files[0];
+  if (!file) { fileDescription.textContent = uploadHint; return; }
+  fileDescription.textContent = `${file.name} · ${Math.max(1, Math.round(file.size / 1024)).toLocaleString('zh-CN')} KiB`;
+  const error = !/\.(docx|epub|pdf|md|txt)$/i.test(file.name) ? '请选择支持的文件格式。'
+    : file.size > 128 * 1024 * 1024 ? '文件超过 128 MiB。' : !file.size ? '请选择非空文档。' : '';
+  fileInput.setCustomValidity(error);
+  setUploadStatus(error, Boolean(error));
+}
+fileInput.addEventListener('change', () => { fileInput.setCustomValidity(''); updateFileSelection(); });
+dropZone.addEventListener('dragover', event => {
+  event.preventDefault();
+  event.dataTransfer.dropEffect = 'copy';
+  dropZone.classList.add('is-dragging');
+});
+dropZone.addEventListener('dragleave', () => dropZone.classList.remove('is-dragging'));
+dropZone.addEventListener('drop', event => {
+  event.preventDefault();
+  dropZone.classList.remove('is-dragging');
+  if (fileInput.disabled) return;
+  if (event.dataTransfer.files.length !== 1) { setUploadStatus('请每次拖入一份文档。', true); return; }
+  fileInput.files = event.dataTransfer.files;
+  fileInput.dispatchEvent(new Event('change'));
+});
 byId('philosophy-upload').onsubmit = run(async () => {
   const form = byId('philosophy-upload');
   const file = form.elements.file.files[0];
@@ -1399,8 +1607,13 @@ byId('philosophy-upload').onsubmit = run(async () => {
   });
   const headers = credential ? {Authorization: `Bearer ${credential}`} : {};
   headers['Content-Type'] = 'application/octet-stream';
-  const statusEl = byId('philosophy-status');
-  statusEl.textContent = `正在清洗切片并向量化 ${file.name}…`;
+  const revision = viewRevision;
+  const submission = form.querySelector('button');
+  setUploadStatus(`正在处理 ${file.name}，请等待服务器返回入库结果。`);
+  for (const metric of uploadMetrics) byId(`upload-${metric}`).textContent = '—';
+  fileInput.disabled = true;
+  dropZone.setAttribute('aria-busy', 'true');
+  submission.disabled = true;
   try {
     const response = await fetch(`/api/philosophy/upload?${params}`, {
       method: 'POST', headers, cache: 'no-store', redirect: 'manual', body: file,
@@ -1411,16 +1624,24 @@ byId('philosophy-upload').onsubmit = run(async () => {
       throw new Error(`上传入库失败（${response.status}${detail ? ': ' + detail : ''}）`);
     }
     const data = await response.json();
+    if (revision !== viewRevision) return;
     const res = data.result || {};
     const ingest = res.ingest || {};
-    statusEl.textContent = `完成：${data.file}｜生成切片 ${res.chunks || 0} 条，新增 ${ingest.added || 0}、更新 ${ingest.modified || 0}、未变 ${ingest.unchanged || 0}、跳过扫描页 ${data.skipped_scan_pages || 0}，当前 kb_epoch=${ingest.kb_epoch ?? '—'}`;
+    for (const [index, value] of [res.chunks ?? 0, ingest.added ?? 0, ingest.kb_epoch, data.skipped_scan_pages ?? 0].entries()) {
+      byId(`upload-${uploadMetrics[index]}`).textContent = value ?? '—';
+    }
+    setUploadStatus(`${data.file} 已完成 · 更新 ${ingest.modified ?? 0} · 未变 ${ingest.unchanged ?? 0}`);
     form.reset();
-    await loadConfig();
-    report(`已入库 ${data.file}（${res.chunks || 0} 条切片）`);
+    fileDescription.textContent = uploadHint;
   } catch (error) {
-    statusEl.textContent = error.message;
-    throw error;
+    if (revision === viewRevision) setUploadStatus(error.message, true);
+    return;
+  } finally {
+    fileInput.disabled = false;
+    submission.disabled = false;
+    dropZone.removeAttribute('aria-busy');
   }
+  await loadConfig();
 });
 stageScenes();
 stageBubbles();
