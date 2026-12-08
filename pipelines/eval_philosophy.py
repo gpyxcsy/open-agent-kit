@@ -77,8 +77,10 @@ GOLDEN_TEST_SET = (
 
 def _source_labels(row):
     labels = [row['source']]
+    if isinstance(source_display := row.get('source_display'), str):
+        labels.append(source_display)
     for line in row['text'].splitlines()[:2]:
-        if canonical(line).startswith('[出处:'):
+        if canonical(line).startswith(('[出处:', '[来源:')):
             labels.append(line)
     return [normalize_evidence_text(label) for label in labels]
 

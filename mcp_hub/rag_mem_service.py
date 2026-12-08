@@ -4,11 +4,12 @@ from datetime import UTC, datetime
 from itertools import groupby
 import json
 import math
+import re
 from threading import RLock
 
 from .context_cache import ContextManager, Evidence, HotCache, Turn, estimate_tokens, should_refresh_rag
 from .retention import DEEP_BOOST, MemoryItem, retention_score
-from .security import redact, safe_identifier, sanitize_comments, unsafe_reason
+from .security import canonical, redact, safe_identifier, sanitize_comments, unsafe_reason
 
 DOCS_COLLECTION = 'kb_docs_v1'
 MEMORY_COLLECTION = 'mem0_longterm_v1'
@@ -19,6 +20,72 @@ _MAX_RECALL_TOKENS = 4000
 _BRIEF_ITEM_TOKENS = 120
 _RECALL_MIN_SCORE = .25
 _RESIDENT_MIN_RETENTION = .7
+_PHILOSOPHY_AUTHOR_PLACEHOLDER = re.compile(
+    r'作者未标|未知|kingsoft[- ]pdf|microsoft(?:\s*(?:帐户|账户))?|'
+    r'lenovo|kdc|mvehu|weidong|user|admin|administrator|owner|wps|adobe|ssreader|unknown|none|'
+    r'(?=[a-z0-9_-]*\d)[a-z0-9_-]{1,12}', re.I,
+)
+_PHILOSOPHY_MISSING_DETAIL = re.compile(
+    r'未标页章|(?:版次|版本|页码|页章)未标|'
+    r'(?:(?:版次|版本|印刷页|PDF\s*页序|页码)[、,，]\s*)*(?:版次|版本|印刷页|PDF\s*页序|页码)\s*均?未标', re.I,
+)
+_PHILOSOPHY_TYPE_HEADER = re.compile(
+    r'^\[(正文|编者按|脚注|评论)(?:\s*·\s*([^\r\n]*))?\][ \t]*(?:\r?\n|$)'
+)
+_PHILOSOPHY_PAGE = r'第\s*[0-9一二三四五六七八九十百千万零〇两]+\s*页'
+_PHILOSOPHY_BODY_PAGE = re.compile(rf'\(\s*({_PHILOSOPHY_PAGE})\s*\)')
+
+
+def _clean_philosophy_evidence_row(row):
+    text = row['text']
+    if not text.startswith('[出处:'):
+        return row
+    header, _, body = text.partition('\n')
+    header = header.rstrip()
+    if not header.endswith(']'):
+        return row
+    identity, *location_fields = header[len('[出处:'):-1].split('|')
+    identity = identity.strip()
+    if identity.casefold().startswith('n/a/'):
+        author, title = '', identity[4:].strip()
+    else:
+        author, separator, title = map(str.strip, identity.partition('/'))
+        if not separator:
+            author, title = '', author
+    if _PHILOSOPHY_AUTHOR_PLACEHOLDER.fullmatch(canonical(author)):
+        author = ''
+    if title == '书名未标':
+        title = ''
+    if title and author and not title.startswith('《'):
+        title = f'《{title}》'
+
+    locations = [field for part in location_fields
+                 if (field := part.strip()) and not _PHILOSOPHY_MISSING_DETAIL.fullmatch(canonical(field))]
+    kind, edition = '', ''
+    if marker := _PHILOSOPHY_TYPE_HEADER.match(body):
+        kind, edition = marker[1], (marker[2] or '').strip()
+        edition_key = canonical(edition)
+        if edition_key.casefold() == 'ocr' or _PHILOSOPHY_MISSING_DETAIL.fullmatch(edition_key):
+            edition = ''
+        body = body[marker.end():]
+        # The ingest header has one blank separator before the excerpt begins.
+        if body.startswith('\r\n'):
+            body = body[2:]
+        elif body.startswith('\n'):
+            body = body[1:]
+    if not any(re.search(_PHILOSOPHY_PAGE, canonical(field)) for field in locations):
+        if page := _PHILOSOPHY_BODY_PAGE.search(canonical(body)):
+            locations.append(page[1])
+
+    source_display = '· '.join(filter(None, (author + title, edition, *locations)))
+    headers = []
+    if source_display:
+        row['source_display'] = source_display
+        headers.append(f'[来源：{source_display}]\n')
+    if kind and kind != '正文':
+        headers.append(f'[{kind}]\n')
+    row['text'] = ''.join(headers) + body
+    return row
 
 
 def _serialized_tokens(value):
@@ -144,6 +211,8 @@ class RAGMemoryService:
                 row['work_id'] = item.work_id
             if item.parent_id:
                 row['parent_id'] = item.parent_id
+            if self.document_namespace == item.collection == PHILOSOPHY_COLLECTION:
+                row = _clean_philosophy_evidence_row(row)
             rows.append(row)
         fitted, metrics = _fit_rows(rows, 'text', budget, prefer_complete=any(item.parent_id for item in evidence))
         if fitted:

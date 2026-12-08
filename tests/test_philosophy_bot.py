@@ -16,10 +16,11 @@ import yaml
 from admin_panel.app import create_app
 from admin_panel.config_store import ConfigStore
 from gateways.base import DSHRunner, Gateway, stable_session_id
+from mcp_hub.context_cache import Evidence
 from mcp_hub.mcp_server import build_service
 from mcp_hub.milvus_backend import MilvusBackend
 from mcp_hub.parent_store import ParentStore
-from mcp_hub.rag_mem_service import Principal
+from mcp_hub.rag_mem_service import DOCS_COLLECTION, Principal, RAGMemoryService
 from mcp_hub.security import canonical
 from pipelines.ingest_pipeline import MAX_TOKENS, bge_token_counter
 from tests.test_admin_and_bundle import BUNDLE, Loader, PRESET, STANDARD_TOOLS
@@ -46,7 +47,7 @@ class AurabotDeploymentTests(unittest.TestCase):
             '不主动涉政', '无产阶级女权', '马克思主义女权', '田园女权', '唯物辩证法', '躺平',
             '`/严肃`', '`/日常`', '`/反驳`', '`/停`', '`/模式`', '本轮模块快照',
             '严禁联网搜索、网页抓取', '理论证据只取本地哲学书库', '纯闲聊水群绝不调',
-            '本地哲学知识库', '绝对核心', '以 OAK 召回的记忆为主', '只作辅助参考',
+            '本地哲学知识库', '绝对核心', '统一由 OAK 记忆承担', '不依赖 QQ 自带记忆',
             '先静默调用 `oak_philosophy_search`',
             '`decision=base_model_fallback` 与 `allow_base_model=true`', '不加任何方括号标签也不播报“书库没搜到”',
             '`oak_memory_recall`', '`oak_memory_remember`', '本群隔离记忆',
@@ -71,9 +72,9 @@ class AurabotDeploymentTests(unittest.TestCase):
         serious = source.split('const SERIOUS = [', 1)[1].split('].join(', 1)[0]
         for expectation in (
             '认真大姐姐形态', '女仆撒娇、口语梗和 ||| 气泡习惯', '正统马克思主义学者大姐姐口吻分段论证',
-            '先静默调用 oak_philosophy_search', '[E1]', '[E2]', '逐条对应论点',
-            '正文原文', '编者按', '脚注', '评论', '书名、版次、印刷页与 PDF 页序',
-            '缺项逐项标为未标', '区分引文、转述与推论', '资料库中暂无对应原文依据',
+            '先静默调用 oak_philosophy_search', '[E1]', '[E2]', 'E1 —— 出处',
+            '引文', '编者按', '脚注', '评论', 'source_display',
+            '严禁输出“作者未标”“未标页章”', '资料库中暂无对应原文依据',
         ):
             with self.subTest(serious=expectation):
                 self.assertIn(expectation, serious)
@@ -489,15 +490,19 @@ class PhilosophyIntegrationTests(unittest.TestCase):
 
     def test_golden_questions_cite_philosophy_pages_without_recalling_memory(self):
         fixtures = {
-            '商品的二重性是什么？': '[出处: 马克思/资本论 | 第一章]\n[正文]\n\n合成题解：商品是使用价值和价值的统一。',
-            '什么是物质第一性？': '[出处: 列宁/唯物主义和经验批判主义 | PDF第2页]\n[正文]\n\n合成题解：物质存在独立于意识。',
+            '商品的二重性是什么？': ('[出处: 马克思/资本论 | 第一章]\n[正文]\n\n',
+                            '合成题解：商品是使用价值和价值的统一。', '马克思《资本论》· 第一章'),
+            '什么是物质第一性？': ('[出处: 列宁/唯物主义和经验批判主义 | PDF第2页]\n[正文]\n\n',
+                           '合成题解：物质存在独立于意识。', '列宁《唯物主义和经验批判主义》· PDF第2页'),
+            '什么是剩余价值？': ('', '合成题解：剩余价值来自剩余劳动。', None),
         }
 
         class Client:
             def search(self, *, collection_name, **kwargs):
                 if collection_name != COLLECTION:
                     raise AssertionError(collection_name)
-                text = list(fixtures.values())[int(kwargs['data'][0][0])]
+                header, excerpt, _ = list(fixtures.values())[int(kwargs['data'][0][0])]
+                text = header + excerpt
                 return [[{'id': 'synthetic', 'distance': .95,
                           'entity': {'text': text, 'source': 'golden.txt'}}]]
 
@@ -509,14 +514,49 @@ class PhilosophyIntegrationTests(unittest.TestCase):
             service = build_service(temp)
             try:
                 with patch.object(service.memory, 'search', side_effect=AssertionError('Unexpected memory retrieval')):
-                    for query, expected in fixtures.items():
+                    for query, (_, excerpt, display) in fixtures.items():
                         response = service.smart_rag_query(Principal('synthetic', '合成测试'), 'golden', query, force=True)
                         self.assertEqual(response['decision'], 'grounded')
                         evidence, = response['evidence']
-                        self.assertEqual((evidence['collection'], evidence['citation'], evidence['text']),
-                                         (COLLECTION, '[E1]', expected))
+                        self.assertEqual((evidence['collection'], evidence['citation']), (COLLECTION, '[E1]'))
+                        if display:
+                            self.assertEqual(evidence['source_display'], display)
+                            self.assertEqual(evidence['text'], f'[来源：{display}]\n{excerpt}')
+                        else:
+                            self.assertEqual(evidence['text'], excerpt)
+                            self.assertNotIn('source_display', evidence)
             finally:
                 service.memory.close()
+
+    def test_philosophy_citations_clean_source_headers_and_keep_the_excerpt(self):
+        for header, excerpt, display, kind in (
+            ('[出处: 作者未标/书名 | 未标页章]\n[正文 · OCR]\n', '正文', '书名', ''),
+            ('[出处: 作者未标/《马列著作选读·哲学》疑难问题解答 | 未标页章]\n[正文 · OCR]\n',
+             '问题解答', '《马列著作选读·哲学》疑难问题解答', ''),
+            ('[出处: 黄楠森/马克思主义哲学史 | 第六章 新世界观的创立 > 二、人的本质]\n[正文]\n\n',
+             '人的本质。\n\n保持原文空行。', '黄楠森《马克思主义哲学史》· 第六章 新世界观的创立 > 二、人的本质', ''),
+            ('[出处: Kingsoft-PDF/哲学选读 | 版次、印刷页、PDF页序均未标]\r\n[脚注 · OCR]\r\n',
+             '（第 12 页）\r\n以此为据。', '哲学选读· 第 12 页', '[脚注]\n'),
+            ('[出处: 列宁/唯物主义和经验批判主义 | PDF第2页 | 第一章]\n[编者按 · 1974]\n\n',
+             '编者说明。', '列宁《唯物主义和经验批判主义》· 1974· PDF第2页· 第一章', '[编者按]\n'),
+            ('[出处: x01/书名未标 | 第三章]\n[评论]\n', '评论原文。', '第三章', '[评论]\n'),
+        ):
+            for collection in (COLLECTION, DOCS_COLLECTION):
+                with self.subTest(header=header, collection=collection):
+                    text = header + excerpt
+                    service = RAGMemoryService(
+                        None, document_namespace=collection, include_memory_in_rag=False,
+                        retrieve_docs=lambda *_: [Evidence('golden.txt', text, .95, collection)],
+                    )
+                    response = service.smart_rag_query(Principal('synthetic', '合成测试'), 'golden', '原文', force=True)
+                    evidence, = response['evidence']
+                    self.assertEqual(evidence['citation'], '[E1]')
+                    if collection == COLLECTION:
+                        self.assertEqual(evidence['source_display'], display)
+                        self.assertEqual(evidence['text'], f'[来源：{display}]\n{kind}{excerpt}')
+                    else:
+                        self.assertNotIn('source_display', evidence)
+                        self.assertEqual(evidence['text'], text)
 
     def test_offline_prompt_applies_to_every_oak_preset_and_sdk_branch(self):
         for path in (BUNDLE / 'presets').glob('*.patch.yml'):

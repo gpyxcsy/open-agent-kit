@@ -157,10 +157,10 @@ test('real mentions, same-group quotes and untargeted theory wake only the inten
 test('persona and rules add common boundaries and prompts add only the current mode', async (t) => {
   const bot = host(testDir(t));
   const seriousDefault = host(testDir(t), { defaultMode: 'serious' });
-  const academicMarkers = /严肃模式|认真大姐姐形态|正统马克思主义学者|\[E\d+\]|原文、编者按和脚注|印刷页与 PDF 页序|资料库中暂无对应原文依据|【通用推理】/;
+  const academicMarkers = /严肃模式|认真大姐姐形态|正统马克思主义学者|\[E\d+\]|编者按、脚注|资料库中暂无对应原文依据|【通用推理】/;
   const assertCommon = (text) => {
     assert.match(text, /禁网铁律/);
-    assert.match(text, /本地哲学知识库.*绝对核心.*OAK.*为主.*自带记忆.*辅助/s);
+    assert.match(text, /本地哲学知识库.*绝对核心.*OAK 记忆.*唯一长期记忆底座/s);
     assert.match(text, /decision=base_model_fallback 和 allow_base_model=true/);
     assert.match(text, /程序验证并执行的主人命令/);
     assert.match(text, /本群隔离记忆/);
@@ -181,11 +181,12 @@ test('persona and rules add common boundaries and prompts add only the current m
   assert.match(maid, /分条连发必须用 \|\|\| 隔开/);
   assert.match(maid, /别用 Markdown.*纯日常绝不查书库/);
   assert.match(maid, /绝不输出【通用推理】等方括号标签.*绝不加“书库里没原文/);
+  assert.match(maid, /只有这轮真查到.*E1——《书名》|正文中不要插播书名.*E1——《书名》/);
   assert.match(maid, /先静默调用 oak_philosophy_search/);
   assertCommon(maid);
   assert.match(maid, /当前主人持续反驳任务/);
   assert.match(maid, /反对唯心论/);
-  assert.doesNotMatch(maid, /严肃模式|认真大姐姐形态|正统马克思主义学者|\[E\d+\]|原文、编者按和脚注|印刷页与 PDF 页序|资料库中暂无对应原文依据/);
+  assert.doesNotMatch(maid, /严肃模式|认真大姐姐形态|正统马克思主义学者|\[E\d+\]|编者按、脚注|资料库中暂无对应原文依据/);
   assert.doesNotMatch(maid, /才可补充.*【通用推理】/);
 
   assert.match(bot.run('严肃', group()), /已切换/);
@@ -193,9 +194,9 @@ test('persona and rules add common boundaries and prompts add only the current m
   const defaultSerious = await prompt(seriousDefault, dm());
   for (const text of [commandedSerious, defaultSerious]) {
     assert.match(text, /严肃模式.*认真大姐姐形态.*收起女仆撒娇、口语梗和 \|\|\| 气泡习惯.*正统马克思主义学者大姐姐口吻分段论证/);
-    assert.match(text, /先静默调用 oak_philosophy_search.*\[E1\].*\[E2\].*正文原文、编者按和脚注.*评论/);
-    assert.match(text, /实有书名、版次、印刷页与 PDF 页序.*缺项逐项标为未标/);
-    assert.match(text, /区分引文、转述与推论/);
+    assert.match(text, /先静默调用 oak_philosophy_search.*\[E1\].*\[E2\].*E1 —— 出处/);
+    assert.match(text, /严禁输出“作者未标”“未标页章”或“找不到作者\/页码”/);
+    assert.match(text, /区分引文、编者按、脚注、评论与推论/);
     assert.match(text, /资料库中暂无对应原文依据.*【通用推理】/);
     assertCommon(text);
     assert.match(text, /当前主人持续反驳任务/);
@@ -205,7 +206,7 @@ test('persona and rules add common boundaries and prompts add only the current m
   assert.match(defaultSerious, /无。历史任务不得继续执行/);
   assert.match(await prompt(bot, dm()), /日常模式/);
   assert.match(bot.run('女仆', group()), /日常/);
-  assert.doesNotMatch(await prompt(bot, group()), /严肃模式|认真大姐姐形态|正统马克思主义学者|\[E\d+\]|原文、编者按和脚注|印刷页与 PDF 页序|资料库中暂无对应原文依据/);
+  assert.doesNotMatch(await prompt(bot, group()), /严肃模式|认真大姐姐形态|正统马克思主义学者|\[E\d+\]|编者按、脚注|资料库中暂无对应原文依据/);
   assert.equal(bot.hooks.get('reply')('【通用推理】外部 https://example.invalid/foo|||群聊', { chatId: group().chatId }),
     '外部 〔外部链接已省略〕|||群聊');
   bot.run('严肃', group());
@@ -332,23 +333,23 @@ test('hard commands /记住 /回忆 use deep mode, compaction auto-stores and re
   const mock = await mockMcp(t);
   const bot = host(testDir(t), { mcpUrl: mock.url, mcpToken: 'synthetic-node-fixture' });
 
-  // Owner hard command /记住 uses deep=true and syncs private memory to Aurabot memory module
+  // Owner hard command /记住 uses deep=true without syncing to built-in Aurabot memory
   const remembered = await bot.run('记住', dm(), '每天晚上吃热白米饭');
   assert.match(remembered, /已深度记入 OAK/);
   assert.equal(mock.requests[0].body.params.name, 'memory_remember');
   assert.deepEqual(mock.requests[0].body.params.arguments, { content: '每天晚上吃热白米饭', zone: 'personal', deep: true });
-  assert.equal(bot.aurabotMemoryAdds.length, 1);
+  assert.equal(bot.aurabotMemoryAdds.length, 0);
 
   // Visitor cannot invoke /记住 or /回忆
   assert.match(await bot.run('记住', dm(VISITOR), '冒充'), /仅主人/);
   assert.match(await bot.run('回忆', dm(VISITOR), '白米饭'), /仅主人/);
 
-  // Owner hard command /回忆 uses deep=true, syncs recall trace, and injects into next prompt
+  // Owner hard command /回忆 uses deep=true and injects into next prompt without Aurabot memory sync
   const recalled = await bot.run('回忆', dm(), '白米饭');
   assert.match(recalled, /已深度召回 1 条 OAK 记忆/);
   assert.equal(mock.requests[1].body.params.name, 'memory_recall');
   assert.deepEqual(mock.requests[1].body.params.arguments, { query: '白米饭', limit: 12, max_tokens: 2400, deep: true, include_pinned: true });
-  assert.equal(bot.aurabotMemoryAdds.length, 2);
+  assert.equal(bot.aurabotMemoryAdds.length, 0);
   const afterManual = await prompt(bot, dm(), { queryText: '顺便聊聊' });
   assert.match(afterManual, /主人主动 \/回忆 的 OAK 深度记忆.*同步后的记忆内容/s);
 

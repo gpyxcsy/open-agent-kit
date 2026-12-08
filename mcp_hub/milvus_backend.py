@@ -27,7 +27,10 @@ _MAX_RERANK_BATCH = 64
 _MAX_PER_WORK = 2
 _DUPLICATE_PREFIX = 80
 _DUPLICATE_OVERLAP = .80
-_CITATION_HEADER = re.compile(r'^\[出处\s*[:：][^\n]*\]\s*\n\[[^\n]*\]\s*\n')
+_CITATION_HEADER = re.compile(
+    r'^\[出处\s*[:：][^\n]*\]\s*\n\[[^\n]*\]\s*\n'
+    r'|^\[来源：[^\n]*\]\n(?:\[(?:编者按|脚注|评论)\]\n)?'
+)
 _CODE = re.compile(r'(?<![a-z0-9-])[a-z0-9]+(?:-[a-z0-9]+)+(?![a-z0-9-])', re.I | re.ASCII)
 _WORD = re.compile(r'[a-z0-9]+(?:[._-][a-z0-9]+)*|[\u3400-\u9fff]+')
 _BM25_ANALYZER = {'tokenizer': 'jieba', 'filter': ['lowercase', {'type': 'regex', 'expr': r'[\p{Han}a-z0-9]'}]}

@@ -175,6 +175,8 @@ class EvaluationTests(unittest.TestCase):
         for case_id, evidence in (
             ('commodity', {'source': '马恩/马克思恩格斯全集(23).md', 'text': '原文'}),
             ('theses', {'source': 'anthology.md', 'text': '[出处: 马恩/马克思恩格斯选集（1） | 第2页]'}),
+            ('theses', {'source': 'anthology.md', 'text': '[来源：马恩《马克思恩格斯选集（1）》· 第2页]\n原文'}),
+            ('theses', {'source': 'anthology.md', 'source_display': '马恩《马克思恩格斯选集（1）》', 'text': '原文'}),
             ('matter', {'source': '列宁/列宁选集(2).md', 'text': '原文'}),
         ):
             with self.subTest(case_id=case_id):
