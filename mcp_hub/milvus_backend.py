@@ -93,7 +93,7 @@ def _post(url, token, timeout, payload):
 
 
 class HTTPEmbedder:
-    def __init__(self, url, token=None, *, timeout=30):
+    def __init__(self, url, token=None, *, timeout=60):
         self.url, self.token, self.timeout = url, token, timeout
 
     def __call__(self, texts):
@@ -102,7 +102,7 @@ class HTTPEmbedder:
 
 
 class HTTPReranker:
-    def __init__(self, url, token=None, *, timeout=60):
+    def __init__(self, url, token=None, *, timeout=90):
         self.url, self.token, self.timeout = url, token, timeout
 
     def __call__(self, query, texts):
