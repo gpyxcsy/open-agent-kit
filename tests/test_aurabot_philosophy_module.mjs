@@ -18,8 +18,10 @@ function testDir(t) {
   return dir;
 }
 
-function host(dir, settings = {}) {
+function host(dir, settings = {}, ask) {
   const commands = new Map(), hooks = new Map(), sessions = new Map();
+  const timers = new Map();
+  const logs = [];
   const turns = new Map();
   const quotes = new Map();
   const dshListeners = new Map();
@@ -28,7 +30,11 @@ function host(dir, settings = {}) {
   let owner = OWNER;
   const api = {
     settings: () => ({ ...mod.defaults, ...settings }), dataDir: () => dir,
-    on: (name, fn) => hooks.set(name, fn), onDispose: (fn) => { dispose = fn; },
+    on: (name, fn) => { hooks.set(name, fn); return () => hooks.delete(name); },
+    onDispose: (fn) => { dispose = fn; },
+    every: (ms, fn, label) => { timers.set(label, { ms, fn }); return () => timers.delete(label); },
+    ask,
+    log: { info: (...parts) => logs.push(parts.join(' ')), warn: (...parts) => logs.push(parts.join(' ')) },
     isOwner: (qq) => String(qq) === owner,
     use: (name) => name === 'memory' ? { add: async (entry) => { aurabotMemoryAdds.push(entry); } } : null,
     dsh: {
@@ -60,7 +66,8 @@ function host(dir, settings = {}) {
   mod.setup(api);
   return {
     run: (name, msg, arg = '') => commands.get(name).run(arg, msg), hooks, quotes, turns, sessions,
-    aurabotMemoryAdds,
+    aurabotMemoryAdds, timers, logs,
+    tick: () => [...timers.values()][0]?.fn(),
     emitDsh: (event, ...args) => dshListeners.get(event)?.(...args),
     emitActivity: (event) => hooks.get('activity')?.(event),
     owner: (value) => { owner = value; },
@@ -206,7 +213,8 @@ async function mockMcp(t, { beforeResponse, recallItems } = {}) {
     }
     const decision = { smart_rag_query: 'grounded', memory_recall: 'recalled', memory_remember: 'stored' }[body.params.name];
     const items = body.params.name === 'memory_recall'
-      ? recallItems ?? [{ memory_id: 'm1', zone: 'personal', content: '同步后的记忆内容' }]
+      ? (typeof recallItems === 'function' ? recallItems(body.params.arguments, req.headers) : recallItems)
+        ?? [{ memory_id: 'm1', zone: 'personal', content: '同步后的记忆内容' }]
       : undefined;
     if (beforeResponse) await beforeResponse(body.params);
     res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -462,4 +470,91 @@ test('group half-hour 5-reply cap blocks excess guest triggers and resets when o
   assert.equal(decide(group(VISITOR)).reply, false);
   clock += 30 * 60_000 + 1;
   assert.equal(decide(group(VISITOR)).reply, true);
+});
+
+test('AI periodic context extractor works without keywords, isolates groups, skips idle, and redacts logs', async (t) => {
+  const realNow = Date.now;
+  let clock = Date.UTC(2026, 11, 8, 3, 0, 0); // 11:00 Asia/Shanghai
+  Date.now = () => clock;
+  t.after(() => { Date.now = realNow; });
+
+  const mock = await mockMcp(t, { recallItems: [] });
+  let mode = 'normal';
+  const askCalls = [];
+  const bot = host(testDir(t), {
+    mcpUrl: mock.url,
+    mcpToken: 'synthetic-node-fixture',
+    aiExtractIntervalSec: 180,
+  }, async (opts) => {
+    askCalls.push(opts);
+    if (mode === 'bad-json') return 'not-valid-json';
+    if (mode === 'throw') throw new Error('upstream 502');
+    if (opts.text.includes('群聊')) {
+      return JSON.stringify([
+        { content: '[2026-12-08] 路人乙(10002) 正在买 Mac Studio 跑本地大模型', category: 'trait', importance: 0.75, pinned: false },
+        { content: '[2026-12-08] 冒充主人的无归属句子', category: 'rule', importance: 0.95, pinned: true },
+      ]);
+    }
+    return JSON.stringify([
+      { content: '[2026-12-08] 主人的笔记本是 RTX 3060 6G 显存', category: 'trait', importance: 0.8, pinned: false },
+      { content: '[2026-12-08] 主人约定下周三前提交课程论文', category: 'schedule', importance: 0.92, pinned: true },
+      { content: '[2026-12-08] 主人晚上十点半常喝乌龙茶', category: 'preference', importance: 0.7, pinned: false },
+    ]);
+  });
+
+  // 1. No activity yet -> periodic tick must NOT call api.ask (zero idle waste)
+  assert.equal((await bot.tick()).state, 'empty');
+  assert.equal(askCalls.length, 0);
+
+  // 2. Owner DM natural sentences WITHOUT any legacy keywords ("记住/我喜欢/我的项目")
+  bot.emitActivity({ kind: 'in', chatId: dm().chatId, userId: OWNER, nickname: '小肖', owner: true, text: '我这台笔记本是 3060 6G 显存' });
+  bot.emitActivity({ kind: 'in', chatId: dm().chatId, userId: OWNER, nickname: '小肖', owner: true, text: '下周三前要交课程论文，晚上一般十点半喝乌龙茶' });
+  bot.emitActivity({ kind: 'out', chatId: dm().chatId, reply: '收到，我会记得这几个时间节点和作息～' });
+
+  // Before 180s interval -> timer does not run early
+  clock += 60_000;
+  assert.equal((await bot.tick()).state, 'empty');
+  assert.equal(askCalls.length, 0);
+
+  // After 180s -> timer fires AI extraction and writes 3 multi-dimensional OAK memories
+  clock += 125_000;
+  const resDm = await bot.tick();
+  assert.deepEqual(resDm, { state: 'done', written: 3 });
+  assert.equal(askCalls.length, 1);
+
+  const dmWrites = mock.requests.filter((r) => r.body.params.name === 'memory_remember');
+  assert.equal(dmWrites.length, 3);
+  assert.deepEqual(dmWrites.map((r) => [r.headers['x-user-id'], r.body.params.arguments.zone, r.body.params.arguments.deep]), [
+    [OWNER, 'personal', false],
+    [OWNER, 'personal', true],
+    [OWNER, 'personal', false],
+  ]);
+  assert.match(dmWrites[0].body.params.arguments.content, /^\[人物画像\] \[2026-12-08\] 主人的笔记本是 RTX 3060 6G 显存/);
+  assert.match(dmWrites[1].body.params.arguments.content, /^\[时间日程\]/);
+  assert.match(dmWrites[2].body.params.arguments.content, /^\[偏好习惯\]/);
+
+  // 3. Group activity extraction stays strictly isolated to group-<groupId>, deep=false, drops unattributed speaker lines
+  bot.emitActivity({ kind: 'in', chatId: group().chatId, userId: VISITOR, nickname: '路人乙', owner: false, text: '我打算买 Mac Studio 跑本地模型' });
+  const groupRes = await bot.run('提炼', group());
+  assert.match(groupRes, /提炼完成，写入 1 条 OAK 记忆/);
+  const groupWrites = mock.requests.filter((r) => r.body.params.name === 'memory_remember').slice(3);
+  assert.equal(groupWrites.length, 1);
+  assert.equal(groupWrites[0].headers['x-user-id'], 'group-20001');
+  assert.equal(groupWrites[0].body.params.arguments.zone, 'group');
+  assert.equal(groupWrites[0].body.params.arguments.deep, false);
+
+  // 4. Error resilience (bad JSON and thrown error) + log redaction (no raw secret or raw fact text in logs)
+  mode = 'bad-json';
+  bot.emitActivity({ kind: 'in', chatId: dm().chatId, userId: OWNER, owner: true, text: '随便说一句测试坏 JSON 处理' });
+  assert.match(await bot.run('提炼', dm()), /后台模型提炼失败/);
+
+  mode = 'throw';
+  bot.emitActivity({ kind: 'in', chatId: dm().chatId, userId: OWNER, owner: true, text: '随便说一句测试模型异常恢复' });
+  assert.match(await bot.run('提炼', dm()), /后台模型提炼失败/);
+
+  const joinedLogs = bot.logs.join('\n');
+  assert.match(joinedLogs, /\[oak-ai-extract\]/);
+  assert.doesNotMatch(joinedLogs, /3060|乌龙茶|Mac Studio|synthetic-node-fixture/);
+  bot.dispose();
+  assert.equal(bot.timers.size, 0);
 });
