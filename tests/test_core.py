@@ -4,6 +4,8 @@ import unittest
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from threading import Event
+from unittest.mock import Mock
 
 from mcp_hub.context_cache import ContextManager, Evidence, HotCache, Turn, should_refresh_rag
 from mcp_hub.mem0_adapter import Mem0Adapter, SQLiteMemoryAdapter
@@ -265,6 +267,58 @@ class ConsolidationTests(unittest.TestCase):
 
 
 class Mem0ContractTests(unittest.TestCase):
+    def test_hybrid_recall_matches_literals_and_fuses_scoped_vector_hits(self):
+        client = Mem0Double()
+        memory = Mem0Adapter(':memory:', {}, client=client)
+        self.addCleanup(memory.close)
+        dual = memory.upsert(MemoryItem.create('alice', 'ops', 'nep 义苍喜欢月世界'))
+        literal = memory.upsert(MemoryItem.create('alice', 'ops', '群名片 658523573 使用 3060'))
+        semantic = memory.upsert(MemoryItem.create('alice', 'ops', 'Anime fan with a gaming desktop'))
+        foreign = memory.upsert(MemoryItem.create('bob', 'ops', literal.content))
+        wrong_zone = memory.upsert(MemoryItem.create('alice', 'other', literal.content))
+        client.rows[dual.memory_id]['score'] = .3
+        client.rows[semantic.memory_id]['score'] = .8
+        rows = [client.rows[item.memory_id] for item in (foreign, wrong_zone, dual, semantic)]
+        rows.append({'metadata': {'owner': 'alice', 'local_id': literal.memory_id, 'zone': 'other'}, 'score': 1})
+        client.search = Mock(return_value={'results': rows})
+        for query, expected in [('3060', literal), ('658523573', literal), ('nep', dual), ('月世界', dual)]:
+            self.assertEqual([item for item, _ in memory.metadata.search('alice', query, zone='ops')], [expected])
+        self.assertEqual(memory.metadata.search('alice', '306', zone='ops'), [])
+        ranked = memory.search('alice', 'nep 义苍 月世界 658523573 3060', zone='ops')
+        self.assertEqual(ranked[0], (dual, 1.))
+        self.assertCountEqual([item for item, _ in ranked], [dual, literal, semantic])
+        self.assertTrue(all(.25 <= score <= 1 for _, score in ranked))
+        client.search.assert_called_once_with('nep 义苍 月世界 658523573 3060', user_id='alice', limit=25)
+
+    def test_cross_encoder_reranks_and_falls_back_on_failure_or_timeout(self):
+        client = Mem0Double()
+        memory = Mem0Adapter(':memory:', {}, client=client, rerank_timeout=.05)
+        self.addCleanup(memory.close)
+        literal = memory.upsert(MemoryItem.create('alice', 'ops', 'nep 3060'))
+        semantic = memory.upsert(MemoryItem.create('alice', 'ops', 'Gaming desktop and animation'))
+        baseline = memory.search('alice', 'nep')
+        self.assertEqual(baseline[0][0], literal)
+        memory.rerank = Mock(side_effect=lambda _, texts: [float(text == semantic.content) for text in texts])
+        ranked = memory.search('alice', 'nep')
+        self.assertEqual([item for item, _ in ranked], [semantic, literal])
+        self.assertAlmostEqual(ranked[0][1], .7 + .3 * dict(baseline)[semantic])
+        memory.rerank.assert_called_once_with('nep', [literal.content, semantic.content])
+        memory.rerank = Mock(side_effect=ValueError('unavailable'))
+        self.assertEqual(memory.search('alice', 'nep'), baseline)
+        started, release = Event(), Event()
+        def blocked(*_args):
+            started.set()
+            release.wait(5)
+            return [0., 1.]
+        memory.rerank = Mock(side_effect=blocked)
+        try:
+            self.assertEqual(memory.search('alice', 'nep'), baseline)
+            self.assertTrue(started.is_set())
+            self.assertEqual(memory.search('alice', 'nep'), baseline)
+            self.assertEqual(memory.rerank.call_count, 1)
+        finally:
+            release.set()
+
     def test_remote_ownership_retry_and_physical_deletion(self):
         client = Mem0Double()
         memory = Mem0Adapter(':memory:', {}, client=client)

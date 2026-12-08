@@ -1,12 +1,13 @@
 """Deterministic SQLite TF-IDF repository and optional Mem0 vector adapter."""
 from collections import Counter
+from concurrent.futures import Future
 from dataclasses import asdict, replace
 from datetime import UTC, datetime
 import json
 import math
 import re
 import sqlite3
-from threading import RLock
+from threading import Lock, RLock, Thread
 
 from .context_cache import terms
 from .retention import DEFAULT_BOOST, DEFAULT_COOLDOWN_HOURS, MemoryItem, reinforce
@@ -316,7 +317,13 @@ class Mem0Adapter:
     Raw Mem0 operations use deterministic ownership metadata and never forward
     model-supplied filters. Provision a dedicated collection and backend token.
     """
-    def __init__(self, path, config, *, client=None, reconciler=None):
+    def __init__(self, path, config, *, client=None, reconciler=None, rerank=None,
+                 rerank_timeout=1.8, rerank_top=15, rerank_max_chars=None):
+        self.rerank = rerank
+        self.rerank_timeout = rerank_timeout
+        self.rerank_top = rerank_top
+        self.rerank_max_chars = rerank_max_chars
+        self._rerank_slot = Lock()
         self.metadata = SQLiteMemoryAdapter(path, reconciler=reconciler)
         if client is None:
             from mem0 import Memory
@@ -411,23 +418,88 @@ class Mem0Adapter:
     def search(self, user_id, query, *, limit=5, zone=None, touch=False):
         if limit <= 0:
             return []
-        safe_identifier(user_id)
-        known = {x.memory_id: x for x in self.list_items(user_id, zone)}
-        result = self.client.search(query, user_id=user_id, limit=limit)
+        candidate_limit = max(limit * 3, 25)
+        lexical = self.metadata.search(user_id, query, limit=candidate_limit, zone=zone, touch=False)
+        known = {item.memory_id: item for item in self.list_items(user_id, zone)}
+        try:
+            result = self.client.search(query, user_id=user_id, limit=candidate_limit)
+        except OSError:
+            result = []  # The SQLite index still serves exact matches when Mem0 is unavailable.
         rows = result['results'] if isinstance(result, dict) else result
-        selected = {}
+        vector = {}
         for row in rows:
             if not self._belongs(row, user_id):
                 continue
-            item = known.get(row['metadata'].get('local_id'))
-            score = float(row.get('score', 0))
-            if item and math.isfinite(score):
-                selected[item.memory_id] = (item, max(score, selected.get(item.memory_id, (item, 0))[1]))
-        ranked = sorted(selected.values(), key=lambda value: (-value[1], value[0].memory_id))[:limit]
+            local_id = row['metadata'].get('local_id')
+            item = known.get(local_id) if isinstance(local_id, str) else None
+            if item is None or row['metadata'].get('zone') != item.zone:
+                continue
+            try:
+                score = float(row.get('score', 0))
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if math.isfinite(score):
+                vector[local_id] = max(score, vector.get(local_id, -math.inf))
+        semantic = [(known[mid], score) for mid, score in sorted(vector.items(), key=lambda pair: (-pair[1], pair[0]))]
+        fused = Counter()
+        raw_best = {}
+        for route in (lexical, semantic):
+            candidates = [(item, score) for item, score in route
+                          if known.get(item.memory_id) == item and not unsafe_reason(item.content)]
+            for rank, (item, score) in enumerate(candidates, 1):
+                fused[item.memory_id] += 1 / (60 + rank)
+                raw_best[item.memory_id] = max(raw_best.get(item.memory_id, 0.), min(1., score))
+        if not fused:
+            return []
+        rrf_max = max(fused.values())
+        fusion_order = sorted(fused, key=lambda mid: (-fused[mid], -raw_best[mid], mid))
+        scores = {mid: max(raw_best[mid], fused[mid] / rrf_max) for mid in fusion_order}
+        base_order = sorted(fusion_order, key=lambda mid: -scores[mid])
+        pool = fusion_order[:min(self.rerank_top, 15, max(limit * 2, 10))]
+        if self.rerank and len(pool) > 1:
+            reranked = self._rerank(query, [known[mid].content for mid in pool])
+            if reranked is not None:
+                for mid, score in zip(pool, reranked, strict=True):
+                    scores[mid] = .7 * score + .3 * scores[mid]
+                pool_ids = set(pool)
+                base_order = sorted(pool, key=lambda mid: -scores[mid]) + [mid for mid in base_order if mid not in pool_ids]
+        ranked = [(known[mid], scores[mid]) for mid in base_order[:limit]]
         if touch:
             touched = self.touch_ids(user_id, (item.memory_id for item, _ in ranked))
             return [(touched[item.memory_id], score) for item, score in ranked if item.memory_id in touched]
         return ranked
+
+    def _rerank(self, query, texts):
+        callback = self.rerank
+        if not self._rerank_slot.acquire(blocking=False):
+            return None
+        result = Future()
+        if self.rerank_max_chars is not None:
+            texts = [text[:self.rerank_max_chars] for text in texts]
+
+        def run():
+            try:
+                try:
+                    scores = [float(score) for score in callback(query, texts)]
+                finally:
+                    self._rerank_slot.release()
+            except Exception as error:
+                result.set_exception(error)
+            else:
+                result.set_result(scores)
+
+        try:
+            Thread(target=run, daemon=True).start()
+        except RuntimeError:
+            self._rerank_slot.release()
+            return None
+        try:
+            scores = result.result(timeout=self.rerank_timeout)
+        except Exception:
+            return None
+        if len(scores) == len(texts) and all(map(math.isfinite, scores)):
+            return [min(1., max(0., score)) for score in scores]
+        return None
 
     def touch_ids(self, user_id, ids, *, now=None, cooldown_hours=12.0, boost=1.6):
         return self.metadata.touch_ids(user_id, ids, now=now, cooldown_hours=cooldown_hours, boost=boost)

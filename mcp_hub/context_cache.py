@@ -26,7 +26,7 @@ class Turn:
     utility_score: float = 0.0
 
 
-_WORD = re.compile(r'[a-zA-Z][a-zA-Z0-9_.-]*|[\u3400-\u9fff]+')
+_WORD = re.compile(r'[a-zA-Z0-9]+(?:[._-][a-zA-Z0-9]+)*|[\u3400-\u9fff]+')
 _ENTITY = re.compile(r'\b(?:[A-Z][A-Za-z0-9_.-]{2,}|[A-Za-z]+[_-]\d+|[45]\d{2})\b')
 _GREETING = re.compile(r'(?:hi|hello|thanks(?: a lot)?|thank you|ok(?:ay)?|你好|您好|谢谢(?:你)?|多谢|收到|好的)[.!！?？。\s]*\Z', re.I)
 _FORMAT = re.compile(r'(?i)(?:请)?(?:把上面|把这些|将上文|改成|转换成|总结|用|翻译|润色|格式化)|(?:reformat|summarize|translate|rewrite|make it|convert it)\b')

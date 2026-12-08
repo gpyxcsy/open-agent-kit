@@ -9,7 +9,7 @@ import re
 import sys
 
 from .mem0_adapter import SQLiteMemoryAdapter
-from .milvus_backend import MilvusBackend, PHILOSOPHY_COLLECTION, SQLiteDocumentBackend
+from .milvus_backend import HTTPReranker, MilvusBackend, PHILOSOPHY_COLLECTION, SQLiteDocumentBackend
 from .rag_mem_service import DOCS_COLLECTION, Principal, RAGMemoryService
 from .retention import Archive, MemoryRetentionEngine
 
@@ -65,7 +65,14 @@ def build_service(root=None, *, public_only=False, auto_flush_context=None):
     elif mem0_url:
         from .mem0_http import Mem0HTTPClient
         from .mem0_adapter import Mem0Adapter
-        memory = Mem0Adapter(root / 'memory.sqlite', {}, client=Mem0HTTPClient(mem0_url, os.getenv('MEM0_TOKEN')))
+        rerank = None
+        if os.getenv('BGE_RERANK_URL', '').strip() and os.getenv('OAK_MEMORY_RERANK') != '0':
+            rerank = getattr(backend, 'rerank', None)
+            if isinstance(rerank, HTTPReranker):
+                rerank = HTTPReranker(rerank.url, rerank.token, timeout=1.8)
+        client = Mem0HTTPClient(mem0_url, os.getenv('MEM0_TOKEN'), search_timeout=1.3 if rerank else 3.1)
+        memory = Mem0Adapter(root / 'memory.sqlite', {}, client=client,
+                             rerank=rerank, rerank_top=8, rerank_max_chars=160)
     else:
         memory = SQLiteMemoryAdapter(root / 'memory.sqlite')
     retention = MemoryRetentionEngine(memory, Archive(root / 'archive'), sync_archive=memory.sync_archive, on_change=store.increment_epoch)

@@ -51,7 +51,7 @@ class Add(BaseModel):
 class Query(BaseModel):
     query: str = Field(min_length=1, max_length=32000)
     user_id: str
-    limit: int = Field(ge=1, le=25)
+    limit: int = Field(ge=1, le=75)
 
 
 class Update(BaseModel):

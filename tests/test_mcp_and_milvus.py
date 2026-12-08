@@ -4,6 +4,8 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import Mock, patch
+from urllib.error import HTTPError
 
 from jsonschema import Draft202012Validator
 
@@ -29,6 +31,45 @@ class MCPTests(unittest.TestCase):
 
     def call(self, name, **arguments):
         return self.server.dispatch(request('tools/call', {'name': name, 'arguments': arguments}))
+
+    def test_memory_reranking_requires_explicit_url_and_respects_opt_out(self):
+        from mcp_hub.milvus_backend import HTTPReranker
+
+        backend = Mock()
+        backend.rerank = HTTPReranker('http://localhost/rerank', timeout=90)
+        env = {'MILVUS_URI': 'http://localhost:19530', 'MEM0_URL': 'http://localhost:8888'}
+        for overrides, enabled in (({}, False), ({'BGE_RERANK_URL': 'http://localhost/rerank'}, True),
+                                   ({'BGE_RERANK_URL': 'http://localhost/rerank', 'OAK_MEMORY_RERANK': '0'}, False)):
+            with self.subTest(overrides=overrides), tempfile.TemporaryDirectory() as root, \
+                    patch.dict('os.environ', env | overrides, clear=True), \
+                    patch.object(MilvusBackend, 'from_env', return_value=backend):
+                memory = build_service(root).memory
+                try:
+                    if enabled:
+                        self.assertEqual(memory.rerank.url, backend.rerank.url)
+                        self.assertEqual(memory.rerank.timeout, 1.8)
+                        self.assertEqual(memory.rerank_timeout, 1.8)
+                        self.assertEqual(memory.rerank_top, 8)
+                        self.assertEqual(backend.rerank.timeout, 90)
+                    else:
+                        self.assertIsNone(memory.rerank)
+                finally:
+                    memory.close()
+
+    def test_mem0_http_requests_extended_candidates_with_legacy_fallback(self):
+        from mcp_hub.mem0_http import Mem0HTTPClient
+
+        client = Mem0HTTPClient('http://localhost:8888', search_timeout=1.3)
+        response = {'results': []}
+        error = HTTPError('http://localhost:8888/search', 422, 'limit', {}, None)
+        with patch.object(client, '_request', side_effect=[error, response]) as remote:
+            self.assertEqual(client.search('nep', user_id='owner', limit=75), response)
+        first, fallback = remote.call_args_list
+        self.assertEqual(first.args, ('POST', '/search', {'query': 'nep', 'user_id': 'owner', 'limit': 75}))
+        self.assertEqual(fallback.args, ('POST', '/search', {'query': 'nep', 'user_id': 'owner', 'limit': 25}))
+        self.assertEqual(first.kwargs['timeout'], 1.3)
+        self.assertGreater(fallback.kwargs['timeout'], 0.)
+        self.assertLessEqual(fallback.kwargs['timeout'], 1.3)
 
     def test_stdio_negotiates_discovers_and_pings(self):
         messages = [request('initialize', {'protocolVersion': 'unknown', 'clientInfo': {'name': 'test', 'version': '1'}, 'capabilities': {}}),
