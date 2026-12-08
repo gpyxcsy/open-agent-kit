@@ -1108,7 +1108,7 @@ tbody td {
   font-size: 12px;
 }
 
-tbody tr { transition: background-color 0.14s ease; }
+tbody tr { transition: background-color 0.14s ease; cursor: pointer; }
 tbody tr:hover { background: var(--surface-tint); }
 tbody tr[data-selected="true"] { background: #e8f7f3; }
 tbody td.mono, tbody td.score { white-space: nowrap; }
@@ -1391,7 +1391,7 @@ dialog::backdrop {
             </div>
             <div class="segmented" role="group" aria-label="曲线视图">
               <button type="button" data-curve-mode="actual" aria-pressed="true">库内实况</button>
-              <button type="button" data-curve-mode="selected" aria-pressed="false" disabled>选中对比</button>
+              <button type="button" data-curve-mode="selected" aria-pressed="false" title="点击下方工作台任意一行（或左侧绿色 ID 标签）即可选中对比">选中对比</button>
               <button type="button" data-curve-mode="theory" aria-pressed="false">参数沙盒</button>
             </div>
           </div>
@@ -1916,6 +1916,10 @@ function renderTable() {
 function renderRow(item) {
   const row = node('tr');
   row.dataset.selected = String(selectedId === item.memory_id);
+  row.addEventListener('click', event => {
+    if (event.target.closest('button')) return;
+    selectItem(item.memory_id, true);
+  });
   const identity = node('td');
   const id = button(item.memory_id.slice(0, 10), () => selectItem(item.memory_id, true), 'record-id mono');
   id.title = item.memory_id;
@@ -2105,12 +2109,17 @@ function triggerCurveAnimation() {
 function buildCurves(animate = true) {
   if (!snapshot) return;
   const rows = currentRows();
-  const item = rows.find(row => row.memory_id === selectedId);
+  let item = rows.find(row => row.memory_id === selectedId);
+  if (curveMode === 'selected' && !item && rows.length) {
+    item = rows[0];
+    selectedId = item.memory_id;
+    renderTable();
+  }
   if (curveMode === 'selected' && !item) curveMode = 'actual';
   $('simulator').hidden = curveMode !== 'theory';
   for (const tab of curveTabs) {
     tab.setAttribute('aria-pressed', String(tab.dataset.curveMode === curveMode));
-    if (tab.dataset.curveMode === 'selected') tab.disabled = !item;
+    if (tab.dataset.curveMode === 'selected') tab.disabled = !rows.length;
   }
   chartSeries = [];
   if (curveMode === 'actual') {
@@ -2123,8 +2132,11 @@ function buildCurves(animate = true) {
     chartSeries.push(sampleSeries(`当前 · ${fixed(item.stability_days, 1)} d`, palette.green, [memoryModel(item)]));
     if (previousItem?.memory_id === item.memory_id) {
       chartSeries.push(sampleSeries(`强化前 · ${fixed(previousItem.stability_days, 1)} d`, palette.blue, [memoryModel(previousItem)]));
+    } else {
+      const models = rows.map(memoryModel);
+      if (models.length > 1) chartSeries.push(sampleSeries('库内平均对照', palette.blue, models));
     }
-    $('curve-caption').textContent = `${item.user_id} / ${item.zone} · ${item.memory_id}`;
+    $('curve-caption').textContent = `${item.user_id} / ${item.zone} · ${item.memory_id}（点击下方工作台任意行可切换对比样本）`;
   } else {
     for (const [source, [label, half, utility, color]] of Object.entries(sources)) {
       chartSeries.push(sampleSeries(`${label} ${half} d`, color, [{ half, age: 0, base: scoreBase(source, utility, 0), exempt: source === 'verified_case' }]));
