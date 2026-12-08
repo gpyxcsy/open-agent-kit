@@ -207,9 +207,11 @@ async function mcpCall(api, name, arguments_, identity, timeoutMs = 35_000, logS
       mcpLog(api, `${label}${detail}（identity=${String(identity).slice(0, 64)}）`);
     }
     return { ...payload, ok, message };
-  } catch {
-    // Transport exceptions may include the configured URL or headers.
-    return refusal('无法访问本地哲学 MCP，请检查服务配置。');
+  } catch (error) {
+    // Transport exceptions may include the configured URL or headers; log only safe error code/name.
+    const kind = error?.name === 'TimeoutError' ? 'timeout' : (error?.code || error?.name || 'error');
+    api.log?.warn(`[oak-mcp] ${name} 请求异常（${kind}, timeoutMs=${timeoutMs}）`);
+    return refusal(error?.name === 'TimeoutError' ? '本地哲学检索响应超时，请稍后再试或简短提问。' : '无法访问本地哲学 MCP，请检查服务配置。');
   }
 }
 
@@ -1083,7 +1085,7 @@ export default {
           execute(args) {
             const identity = searchIdentity();
             if (!live() || !identifier(identity) || !validText(args?.query)) return refusal('检索身份或参数无效。');
-            return mcpCall(api, 'smart_rag_query', { query: args.query, session_id: sessionKey, force: true }, identity);
+            return mcpCall(api, 'smart_rag_query', { query: args.query, session_id: sessionKey, force: true }, identity, 90_000);
           },
         }),
         memoryTool('memory_recall', '日常涉及主人偏好、工作项目、历史约定或重要结论时，优先查阅 OAK 长期记忆。主人私聊读个人记忆，群中仅主人单独发言时可读本群隔离记忆。', 'query'),
