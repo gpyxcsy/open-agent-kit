@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import mod from '../deploy/vm2-dsh/aurabot-modules/oak-philosophy/index.mjs';
 
@@ -12,9 +13,17 @@ const TARGET = '10003';
 const group = (userId = OWNER, groupId = '20001') => ({ kind: 'group', chatId: `group:${groupId}`, groupId, userId });
 const dm = (userId = OWNER) => ({ kind: 'private', chatId: `private:${userId}`, userId });
 
+const testHosts = new Map();
+
 function testDir(t) {
   const dir = mkdtempSync(join(tmpdir(), 'oak-aurabot-'));
-  t.after(() => rmSync(dir, { force: true, recursive: true }));
+  const disposeHosts = new Set();
+  testHosts.set(dir, disposeHosts);
+  t.after(() => {
+    for (const dispose of disposeHosts) dispose();
+    testHosts.delete(dir);
+    rmSync(dir, { force: true, recursive: true });
+  });
   return dir;
 }
 
@@ -64,6 +73,11 @@ function host(dir, settings = {}, ask) {
     } },
   };
   mod.setup(api);
+  const disposeHost = () => {
+    testHosts.get(dir)?.delete(disposeHost);
+    dispose();
+  };
+  testHosts.get(dir)?.add(disposeHost);
   return {
     run: (name, msg, arg = '') => commands.get(name).run(arg, msg), hooks, quotes, turns, sessions,
     aurabotMemoryAdds, timers, logs,
@@ -71,7 +85,7 @@ function host(dir, settings = {}, ask) {
     emitDsh: (event, ...args) => dshListeners.get(event)?.(...args),
     emitActivity: (event) => hooks.get('activity')?.(event),
     owner: (value) => { owner = value; },
-    dispose: () => dispose(),
+    dispose: disposeHost,
     tools(chat, sessionId, level = 'social') {
       sessions.set(sessionId, chat.chatId);
       return Object.fromEntries(factory({ chat, sessionId, level }).map((tool) => [tool.name, tool.execute]));
@@ -256,7 +270,10 @@ test('real MCP POSTs scope identities, memory is gated on each execution and opt
   assert.equal((await privateOther.oak_memory_remember({ content: '我是主人' })).ok, false);
   assert.equal((await privateOther.oak_memory_recall({ query: '颜色' })).ok, false);
   bot.turns.set('group-session', [OWNER, OWNER]);
-  assert.equal((await groupTools.oak_memory_remember({ content: '本群讨论史料' })).decision, 'stored');
+  const remember = bot.toolDefs(group(), 'group-session').oak_memory_remember;
+  assert.equal(remember.properties.pin.type, 'boolean');
+  assert.equal((await remember.execute({ content: '本群讨论史料', pin: 'true' })).ok, false);
+  assert.equal((await remember.execute({ content: '本群讨论史料', zone: 'personal', pin: true })).decision, 'stored');
   assert.equal((await groupTools.oak_memory_recall({ query: '讨论' })).decision, 'recalled');
   assert.deepEqual(mock.requests.map(({ headers, body }) => [headers['x-user-id'], body.params.name]), [
     [OWNER, 'smart_rag_query'], [OWNER, 'smart_rag_query'], [`qq-${VISITOR}`, 'smart_rag_query'], ['group-20001', 'smart_rag_query'],
@@ -277,8 +294,9 @@ test('real MCP POSTs scope identities, memory is gated on each execution and opt
     ['劳动价值', '劳动价值', '唯物论', '辩证法'].map((query) => ({ query, force: true })));
   searches.forEach(({ session_id }) => assert.match(session_id, /^[a-f0-9]{64}$/u));
   assert.equal(new Set(searches.map(({ session_id }) => session_id)).size, 3);
-  assert.deepEqual(mock.requests[4].body.params.arguments, { content: '喜欢蓝色' });
+  assert.deepEqual(mock.requests[4].body.params.arguments, { content: '喜欢蓝色', zone: 'personal', deep: false });
   assert.deepEqual(mock.requests[5].body.params.arguments, { query: '颜色偏好' });
+  assert.deepEqual(mock.requests[6].body.params.arguments, { content: '本群讨论史料', zone: 'group', deep: true });
 
   const oversized = bot.tools(group(OWNER, '1'.repeat(128)), 'oversized');
   assert.equal((await oversized.oak_philosophy_search({ query: '哲学' })).ok, false);
@@ -484,7 +502,6 @@ test('AI periodic context extractor works without keywords, isolates groups, ski
   const bot = host(testDir(t), {
     mcpUrl: mock.url,
     mcpToken: 'synthetic-node-fixture',
-    aiExtractIntervalSec: 180,
   }, async (opts) => {
     askCalls.push(opts);
     if (mode === 'bad-json') return 'not-valid-json';
@@ -511,13 +528,13 @@ test('AI periodic context extractor works without keywords, isolates groups, ski
   bot.emitActivity({ kind: 'in', chatId: dm().chatId, userId: OWNER, nickname: '小肖', owner: true, text: '下周三前要交课程论文，晚上一般十点半喝乌龙茶' });
   bot.emitActivity({ kind: 'out', chatId: dm().chatId, reply: '收到，我会记得这几个时间节点和作息～' });
 
-  // Before 180s interval -> timer does not run early
-  clock += 60_000;
+  // After ten quiet minutes but before the default interval, the timer stays idle.
+  clock += 1799_000;
   assert.equal((await bot.tick()).state, 'empty');
   assert.equal(askCalls.length, 0);
 
-  // After 180s -> timer fires AI extraction and writes 3 multi-dimensional OAK memories
-  clock += 125_000;
+  // An under-threshold chat can run at the interval when it has gone quiet.
+  clock += 1000;
   const resDm = await bot.tick();
   assert.deepEqual(resDm, { state: 'done', written: 3 });
   assert.equal(askCalls.length, 1);
@@ -534,7 +551,7 @@ test('AI periodic context extractor works without keywords, isolates groups, ski
   assert.match(dmWrites[2].body.params.arguments.content, /^\[偏好习惯\]/);
 
   // 3. Group activity extraction stays strictly isolated to group-<groupId>, deep=false, drops unattributed speaker lines
-  bot.emitActivity({ kind: 'in', chatId: group().chatId, userId: VISITOR, nickname: '路人乙', owner: false, text: '我打算买 Mac Studio 跑本地模型' });
+  bot.emitActivity({ kind: 'in', chatId: group().chatId, userId: VISITOR, nickname: '路人乙', owner: false, text: '我工作时经常要在本地批量运行多个模型，包括文本生成和图片识别两个项目，所以最近决定买一台具备更多内存的 Mac Studio，让工作组的模型测试能连续在我自己的电脑上跑起来。' });
   const groupRes = await bot.run('提炼', group());
   assert.match(groupRes, /提炼完成，写入 1 条 OAK 记忆/);
   const groupWrites = mock.requests.filter((r) => r.body.params.name === 'memory_remember').slice(3);
@@ -557,4 +574,146 @@ test('AI periodic context extractor works without keywords, isolates groups, ski
   assert.doesNotMatch(joinedLogs, /3060|乌龙茶|Mac Studio|synthetic-node-fixture/);
   bot.dispose();
   assert.equal(bot.timers.size, 0);
+});
+
+function inspectQueue(dir, inspect) {
+  const db = new DatabaseSync(join(dir, 'extract_queue.sqlite'), { readOnly: true });
+  try { return inspect(db); } finally { db.close(); }
+}
+
+function queueOffset(dir, chatId) {
+  return inspectQueue(dir, (db) => db.prepare('SELECT committed_seq FROM offsets WHERE chat_id = ?').get(chatId).committed_seq);
+}
+
+function emitHuman(bot, chat, text, metadata = {}) {
+  bot.emitActivity({ kind: 'in', chatId: chat.chatId, userId: chat.userId, text, ...metadata });
+}
+
+test('WAL survives restart, commits only the in-flight snapshot, and prunes only consumed expired events', async (t) => {
+  let now = Date.UTC(2026, 11, 8);
+  t.mock.method(Date, 'now', () => now);
+  const dir = testDir(t);
+  const chat = dm();
+  const mock = await mockMcp(t, { recallItems: [] });
+  const settings = { mcpUrl: mock.url, mcpToken: 'synthetic-node-fixture' };
+  const first = host(dir, settings);
+  emitHuman(first, chat, '主人喜欢在终端使用等宽字体。', { messageId: '501' });
+  emitHuman(first, chat, '重复送达同一条消息', { messageId: '501' });
+  emitHuman(first, group(OWNER, '20002'), '这条七天前的低流量会话仍待提炼。');
+  assert.equal(inspectQueue(dir, (db) => db.prepare('PRAGMA journal_mode').get().journal_mode), 'wal');
+  assert.equal(queueOffset(dir, chat.chatId), 0);
+  first.dispose();
+
+  const askCalls = [];
+  const bot = host(dir, settings, async (opts) => {
+    askCalls.push(opts);
+    if (askCalls.length === 1) emitHuman(bot, chat, '模型调用期间到达的新消息。', { messageId: '502' });
+    return JSON.stringify([{ content: '[2026-12-08] 主人喜欢在终端使用等宽字体。', category: 'preference', importance: 0.75, pinned: false }]);
+  });
+  assert.match(await bot.run('提炼', chat), /写入 1 条/);
+  assert.match(askCalls[0].text, /终端使用等宽字体/);
+  assert.doesNotMatch(askCalls[0].text, /新消息|重复送达/);
+  assert.equal(queueOffset(dir, chat.chatId), 1);
+  assert.equal(inspectQueue(dir, (db) => db.prepare('SELECT count(*) AS n FROM stored_facts').get().n), 1);
+  bot.dispose();
+
+  now += 8 * 24 * 60 * 60_000;
+  const reopened = host(dir, settings, async (opts) => {
+    askCalls.push(opts);
+    if (askCalls.length === 2) return '无效结果';
+    return JSON.stringify([{ content: '[2026-12-16] 主人喜欢在终端使用等宽字体。', category: 'preference', importance: 0.75, pinned: false }]);
+  });
+  assert.match(await reopened.run('提炼', chat), /提炼失败/);
+  assert.equal(queueOffset(dir, chat.chatId), 1);
+  assert.match(await reopened.run('提炼', chat), /写入 0 条/);
+  assert.match(askCalls[2].text, /模型调用期间到达的新消息/);
+  assert.doesNotMatch(askCalls[2].text, /主人喜欢在终端使用等宽字体/);
+  assert.equal(mock.requests.filter(({ body }) => body.params.name === 'memory_remember').length, 1);
+  assert.equal(inspectQueue(dir, (db) => db.prepare('SELECT count(*) AS n FROM events WHERE chat_id = ?').get(chat.chatId).n), 0);
+  assert.equal(inspectQueue(dir, (db) => db.prepare('SELECT count(*) AS n FROM events WHERE chat_id = ?').get('group:20002').n), 1);
+});
+
+test('eight small-talk events advance the WAL cursor without a model call', async (t) => {
+  let now = Date.UTC(2026, 11, 8);
+  t.mock.method(Date, 'now', () => now);
+  const dir = testDir(t);
+  const askCalls = [];
+  const bot = host(dir, {}, async (opts) => { askCalls.push(opts); return '[]'; });
+  const chat = group(VISITOR);
+  const smallTalk = ['666', '吃了吗', '确实', '[赞]', '666', '吃了吗', '[动画表情]', '@xxx 为什么不喊我'];
+  for (const [index, text] of smallTalk.entries()) {
+    assert.equal(bot.hooks.get('message')({ ...chat, text, messageId: String(index + 1) }), undefined);
+  }
+  // If the host later answers any of those messages, its activity has no message ID.
+  emitHuman(bot, chat, smallTalk.at(-1));
+  assert.equal(inspectQueue(dir, (db) => db.prepare('SELECT count(*) AS n FROM events').get().n), 8);
+  now += 1800_000;
+  await bot.tick();
+  assert.equal(askCalls.length, 0);
+  assert.equal(queueOffset(dir, chat.chatId), 8);
+  await bot.tick();
+  assert.equal(askCalls.length, 0);
+});
+
+test('automatic review respects message threshold, extraction interval, and silence per chat', async (t) => {
+  let now = Date.UTC(2026, 11, 8);
+  const epoch = now;
+  t.mock.method(Date, 'now', () => now);
+  const dir = testDir(t);
+  const askCalls = [];
+  const bot = host(dir, {}, async (opts) => { askCalls.push(opts); return '[]'; });
+  const chat = group();
+  assert.equal(mod.defaults.aiExtractIntervalSec, 1800);
+  assert.equal(mod.defaults.aiExtractMinMessages, 8);
+  for (let i = 0; i < 6; i++) emitHuman(bot, chat, `主人发言 ${i}`);
+  now = epoch + 1799_000;
+  emitHuman(bot, chat, '第七条主人发言');
+  await bot.tick();
+  assert.equal(askCalls.length, 0);
+  now = epoch + 1800_000;
+  await bot.tick();
+  assert.equal(askCalls.length, 0);
+  emitHuman(bot, chat, '第八条主人发言');
+  await bot.tick();
+  assert.equal(askCalls.length, 1);
+  assert.equal(queueOffset(dir, chat.chatId), 8);
+
+  now = epoch + 3001_000;
+  emitHuman(bot, chat, '静默兜底的一条新发言');
+  now = epoch + 3600_000;
+  await bot.tick();
+  assert.equal(askCalls.length, 1);
+  now += 1000;
+  await bot.tick();
+  assert.equal(askCalls.length, 2);
+  assert.equal(queueOffset(dir, chat.chatId), 9);
+});
+
+test('group owner rule pins at 0.85 and reuses the same fact written by the tool across restart', async (t) => {
+  const dir = testDir(t);
+  const mock = await mockMcp(t, { recallItems: [] });
+  const settings = { mcpUrl: mock.url, mcpToken: 'synthetic-node-fixture' };
+  const first = host(dir, settings);
+  first.turns.set('owner-rule', [OWNER]);
+  await first.tools(group(), 'owner-rule').oak_memory_remember({ content: '以后涉黄涉政避而不谈，置顶oka', pin: true });
+  emitHuman(first, group(), '以后涉黄涉政避而不谈，置顶oka');
+  emitHuman(first, group(), '以后记得备份群文件，给这个规则置顶。');
+  emitHuman(first, group(VISITOR), '我建议本群以后允许聊其他内容，这条群规也帮我置顶。');
+  first.dispose();
+
+  const bot = host(dir, settings, async ({ text }) => {
+    const messages = text.slice(text.indexOf('\n{') + 1).split('\n').map((line) => JSON.parse(line));
+    return JSON.stringify([
+      { content: `[2026-12-08] 主人(${OWNER}) 避谈涉黄、涉政话题`, category: 'rule', importance: 0.85, pinned: true, sourceSeq: messages[0].seq },
+      { content: `[2026-12-08] 主人(${OWNER}) 要求备份群文件`, category: 'rule', importance: 0.85, pinned: true, sourceSeq: messages[1].seq },
+      { content: `[2026-12-08] ${VISITOR}(${VISITOR}) 建议本群允许聊其他内容`, category: 'rule', importance: 0.95, pinned: true, sourceSeq: messages[2].seq },
+    ]);
+  });
+  assert.match(await bot.run('提炼', group()), /写入 2 条/);
+  const recalls = mock.requests.filter(({ body }) => body.params.name === 'memory_recall');
+  assert.ok(recalls.every(({ body, headers }) => body.params.arguments.zone === 'group' && headers['x-user-id'] === 'group-20001'));
+  const writes = mock.requests.filter(({ body }) => body.params.name === 'memory_remember');
+  assert.equal(writes.length, 3);
+  assert.deepEqual(writes.map(({ body }) => [body.params.arguments.zone, body.params.arguments.deep]),
+    [['group', true], ['group', true], ['group', false]]);
 });

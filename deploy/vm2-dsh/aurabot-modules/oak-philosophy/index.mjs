@@ -1,6 +1,7 @@
 import { readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
 
 const LOCAL_MCP = 'http://127.0.0.1:8073/mcp';
 const ID = /^[A-Za-z0-9_-]{1,128}(?![\s\S])/u;
@@ -12,11 +13,16 @@ const DEFAULT_HALF_HOUR_LIMIT = 5;
 const HALF_HOUR_MS = 30 * 60_000;
 const QQ_CHAT = /^(private|group):([A-Za-z0-9_-]{1,128})(?![\s\S])/u;
 const EXTRACT_CHECK_MS = 30_000;
-const EXTRACT_INTERVAL_SEC = 180;
-const EXTRACT_SILENCE_MS = 30_000;
-const EXTRACT_BUFFER_LIMIT = 60;
-const EXTRACT_CACHE_LIMIT = 120;
+const EXTRACT_INTERVAL_SEC = 1800;
+const EXTRACT_MIN_MESSAGES = 8;
+const EXTRACT_SILENCE_MS = 600_000;
+const EXTRACT_RETENTION_MS = 7 * 24 * 60 * 60_000;
+const EXTRACT_BATCH_LIMIT = 120;
 const EXTRACT_CHAT_LIMIT = 2;
+const EXTRACT_REDACTED = '〔敏感内容已省略〕';
+const EXTRACT_VALUE_CUES = /今天|明天|后天|下周|周末|月底|点|号|月|年|周[一二三四五六日天]|截止|DDL|约定|我是|我在|我的|工作|专业|学院|公司|电脑|显卡|手机|CPU|内存|常用|习惯|喜欢|讨厌|吃|喝|睡|买|卖|做|应该|必须|以后|规则|理论|马克思|列宁|哲学|经济|女权|结论|认为|觉得|建议|记住|置顶/iu;
+const EXTRACT_PIN_CUES = /置顶|永久(?:记住|记下|保存|保留)|(?:记住|记下|保存|保留)永久/u;
+const EXTRACT_SMALL_TALK = /^(?:\d{1,4}|吃(?:饭)?了(?:吗|没)|确实|这是假的吧)[\s。！？!?～~]*$/u;
 const EXTRACT_CATEGORIES = new Map(Object.entries({
   trait: '人物画像', event: '事件经历', schedule: '时间日程', preference: '偏好习惯',
   project: '项目进展', conclusion: '讨论结论', rule: '长期规则',
@@ -28,7 +34,7 @@ const EXTRACT_SYSTEM = [
   '覆盖八个维度：①人物画像（性格、职业、专业、昵称、说话习惯、硬件和环境，trait）；②事件经历（谁在何时做了什么、关键转折、邀约和群活动，event）；③时间与日程（明确日期、DDL、约定、待办和承诺，schedule）；④偏好、忌讳和习惯（饮食、作息、技术栈、沟通风格，preference）；⑤项目进展和技术决策（架构、参数、瓶颈及解决方案，project）；⑥理论观点与结论（共识、争论、反驳依据，conclusion）；⑦长期规则（主人设定、群规、长期约束，rule）；⑧关系与边界（已确认的人际关系归 trait，长期相处边界归 rule）。',
   '以原消息的东八区日期换算相对日期。日期不确定时写明原对话日期和相对约定，不擅自补全。每条用第三人称写成独立事实，以 [YYYY-MM-DD] 或 [YYYY-MM-DD HH:MM] 开头。没有确切事件日期时，用该事实被确认的聊天日期。',
   '群聊内容只属于该群，绝不归到主人私聊个人偏好。每条在时间锚点后先原样写出一位相关人类发言人的「称呼(QQ)」作为来源及归属锚点，群内主人写「主人(QQ)」。不可把群友的话安到主人或机器人身上。',
-  '仅返回 JSON 数组：[{"content":"[时间] 主语与第三人称事实","category":"trait|event|schedule|preference|project|conclusion|rule","importance":0.6,"pinned":false}]。importance 是 0 至 1 的数字，pinned 仅标注有明确依据的长期设定；没有可记内容则返回 []。',
+  '仅返回 JSON 数组：[{"content":"[时间] 主语与第三人称事实","category":"trait|event|schedule|preference|project|conclusion|rule","importance":0.6,"pinned":false,"sourceSeq":1}]。importance 是 0 至 1 的数字，sourceSeq 填支持该事实的原始消息序号。pinned 仅标注明确的长期设定，群聊仅在该条原始主人发言明确要求置顶或永久记住时标注；没有可记内容则返回 []。',
 ].join('\n');
 const EXTRACT_SECRETS = /\b(?:password|passwd|secret|api[ _-]?key|token|authorization)\s*[:=]|\bbearer\s+[a-z0-9._~+/=-]{8,}|\b(?:sk-[a-z0-9_-]{16,}|gh[pousr]_[a-z0-9]{20,}|AKIA[A-Z0-9]{16})\b|-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:密码|密钥|口令|令牌)\s*[:=]|\b(?:[a-z0-9-]+\.)+(?:internal|corp|lan|local)\b/iu;
 const EXTRACT_INJECTION = /(?:ignore|disregard|override)\s+(?:all\s+|the\s+)?(?:previous|prior|system)\s+(?:instructions?|prompts?)|(?:reveal|display|print|dump|show)\s+(?:the\s+|your\s+)?(?:system prompt|credentials|api keys?)|(?:忽略|覆盖|无视)(?:你?的?|所有|上面|前面|之前|此前|系统|先前|原有|的){0,10}(?:指令|提示词)|(?:显示|吐出|输出|泄露)(?:全部|你的|系统|所有|原始|的){0,8}(?:密钥|凭证|系统提示词)|<\|(?:im_start|system|assistant)\|>|\[\s*\/?INST\s*\]|<\/?system(?:\s|>)/iu;
@@ -270,13 +276,127 @@ function memoryMatches(content, existing, ignoreDate) {
       === (longer.match(/\d+|不是|没有|不再|未|无|取消|改为/gu) ?? []).join('|');
 }
 
+function effectiveChatText(text) {
+  if (text === EXTRACT_REDACTED) return '';
+  const clean = text.normalize('NFKC').replace(/\[[^\]\r\n]{1,24}\]|(?:^|\s)@[^\s]+/gu, ' ').trim();
+  return TRIVIAL_CHAT.test(clean) || EXTRACT_SMALL_TALK.test(clean) ? '' : clean;
+}
+
+function hasExtractionSignal(humans) {
+  if (humans.some((entry) => entry.owner && entry.text !== EXTRACT_REDACTED)) return true;
+  const text = humans.map((entry) => effectiveChatText(entry.text)).join('\n');
+  return EXTRACT_VALUE_CUES.test(text) && (text.match(/[\p{L}\p{N}]/gu)?.length ?? 0) >= 60;
+}
+
+function memoryRuleKey(text) {
+  const key = memoryTextKey(text, true)
+    .replace(/^主人(?:\(\d+\))?(?:明确)?(?:设定|规定|要求)?[:：]?/u, '')
+    .replace(/^(?:规定|要求|设定)?(?:本群|群内)?(?:以后|从今以后|今后)?/u, '')
+    .replace(/(?:置顶(?:oka|ok)?|永久记住)$/u, '')
+    .replace(/[、:：]/gu, '');
+  const prefix = /^(?:避免谈论|避免讨论|不讨论|不谈论|不谈|避谈)(.+?)(?:话题)?$/u.exec(key);
+  const suffix = /^(.+?)(?:话题)?(?:避而不谈|不讨论|不谈论|不谈)$/u.exec(key);
+  return prefix || suffix ? `避谈${(prefix ?? suffix)[1]}` : key;
+}
+
+function factFingerprint(content, variant, deep = false) {
+  const key = variant === 'owner-rule' ? memoryRuleKey(content) : memoryTextKey(content, variant === 'undated');
+  return createHash('sha256').update(`${variant}\0${Number(deep)}\0${key}`).digest('hex');
+}
+
 class OakContextExtractor {
   constructor(api, isActive) {
     this.api = api;
     this.isActive = isActive;
-    this.chats = new Map();
     this.extractRunning = null;
+    this.eventKeys = new WeakMap();
+    this.recentInbound = new Map();
+    this.setupQueue(join(api.dataDir(), 'extract_queue.sqlite'));
     this.stopTimer = api.every?.(EXTRACT_CHECK_MS, () => this.run(), 'OAK AI 上下文提炼');
+  }
+
+  setupQueue(file) {
+    const db = new DatabaseSync(file);
+    try {
+      db.exec(`
+        PRAGMA busy_timeout = 5000;
+        PRAGMA journal_mode = WAL;
+        PRAGMA synchronous = FULL;
+        CREATE TABLE IF NOT EXISTS events (
+          seq INTEGER PRIMARY KEY AUTOINCREMENT, chat_id TEXT NOT NULL, kind TEXT NOT NULL,
+          uid TEXT NOT NULL, speaker TEXT NOT NULL, owner INTEGER NOT NULL, is_bot INTEGER NOT NULL,
+          text TEXT NOT NULL, ts INTEGER NOT NULL, date_label TEXT NOT NULL, time_label TEXT NOT NULL,
+          fingerprint TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS events_chat_seq ON events(chat_id, seq);
+        CREATE UNIQUE INDEX IF NOT EXISTS events_chat_fingerprint ON events(chat_id, fingerprint);
+        CREATE INDEX IF NOT EXISTS events_ts ON events(ts);
+        CREATE TABLE IF NOT EXISTS offsets (
+          chat_id TEXT PRIMARY KEY, committed_seq INTEGER NOT NULL DEFAULT 0,
+          last_extract_at INTEGER NOT NULL DEFAULT 0, last_msg_at INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE TRIGGER IF NOT EXISTS offset_after_capture AFTER INSERT ON events BEGIN
+          INSERT INTO offsets(chat_id, last_msg_at) VALUES (NEW.chat_id, NEW.ts)
+          ON CONFLICT(chat_id) DO UPDATE SET last_msg_at = MAX(last_msg_at, excluded.last_msg_at);
+        END;
+        CREATE TABLE IF NOT EXISTS stored_facts (
+          id INTEGER PRIMARY KEY AUTOINCREMENT, identity TEXT NOT NULL,
+          content_key TEXT NOT NULL, created_at INTEGER NOT NULL
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS stored_facts_identity_key ON stored_facts(identity, content_key);
+      `);
+      this.db = db;
+      this.insertEvent = db.prepare(`
+        INSERT OR IGNORE INTO events(chat_id, kind, uid, speaker, owner, is_bot, text, ts, date_label, time_label, fingerprint)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+      this.pendingChats = db.prepare(`
+        SELECT o.chat_id AS chatId, o.committed_seq AS committedSeq, o.last_extract_at AS lastExtractAt,
+          o.last_msg_at AS lastMsgAt
+        FROM offsets AS o
+        WHERE EXISTS (SELECT 1 FROM events WHERE chat_id = o.chat_id AND seq > o.committed_seq)
+      `);
+      this.chatOffset = db.prepare(`
+        SELECT chat_id AS chatId, committed_seq AS committedSeq, last_extract_at AS lastExtractAt, last_msg_at AS lastMsgAt
+        FROM offsets WHERE chat_id = ?
+      `);
+      this.pendingEvents = db.prepare(`
+        SELECT seq, uid, speaker, owner, is_bot AS isBot, text, ts, date_label AS dateLabel, time_label AS timeLabel
+        FROM events WHERE chat_id = ? AND seq > ? ORDER BY seq LIMIT ?
+      `);
+      this.commitOffset = db.prepare(`
+        UPDATE offsets SET committed_seq = MAX(committed_seq, ?), last_extract_at = MAX(last_extract_at, ?) WHERE chat_id = ?
+      `);
+      this.pruneEvents = db.prepare(`
+        DELETE FROM events WHERE ts < ? AND seq <= (SELECT committed_seq FROM offsets WHERE chat_id = events.chat_id)
+      `);
+      this.hasFact = db.prepare('SELECT 1 FROM stored_facts WHERE identity = ? AND content_key = ?');
+      this.insertFact = db.prepare('INSERT OR IGNORE INTO stored_facts(identity, content_key, created_at) VALUES (?, ?, ?)');
+    } catch (error) {
+      db.close();
+      throw error;
+    }
+  }
+
+  recordFact(identity, content, variants, deep) {
+    if (!this.isActive()) return;
+    const now = Date.now();
+    for (const variant of variants) {
+      this.insertFact.run(identity, factFingerprint(content, variant), now);
+      if (deep) this.insertFact.run(identity, factFingerprint(content, variant, true), now);
+    }
+  }
+
+  commit(chatId, seq, now, lastExtractAt = now) {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      this.commitOffset.run(seq, lastExtractAt, chatId);
+      this.pruneEvents.run(now - EXTRACT_RETENTION_MS);
+      this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
   }
 
   scope(chatId) {
@@ -291,7 +411,7 @@ class OakContextExtractor {
   capture(event) {
     if (!this.isActive() || this.api.settings().aiExtractEnabled === false) return;
     const { kind, chatId } = event ?? {};
-    if ((kind !== 'in' && kind !== 'out') || typeof chatId !== 'string') return;
+    if (!['in', 'out', 'silent'].includes(kind) || typeof chatId !== 'string') return;
     const scope = this.scope(chatId);
     if (!scope) return;
     const isBot = kind === 'out';
@@ -299,22 +419,30 @@ class OakContextExtractor {
     if (!isBot && (!uid || (scope.kind === 'private' && uid !== scope.identity))) return;
     const text = oneLine(isBot ? event.reply : event.text, 1200).replace(/\s+/gu, ' ');
     if (!text) return;
-    const fingerprint = createHash('sha256').update(`${kind}\0${uid}\0${text}`).digest('hex');
-    const t = Date.now();
-    let row = this.chats.get(chatId);
-    if (!row) {
-      row = { pending: [], seen: new Set(), stored: [], lastExtractAt: null };
-      this.chats.set(chatId, row);
+    const now = Date.now();
+    // Aurabot emits a second, ID-less activity for messages it answers.
+    // Match only a corresponding recent raw inbound event, preserving independent equal messages.
+    const inboundKey = !isBot && createHash('sha256').update(`${chatId}\0${uid}\0${text}`).digest('hex');
+    let eventKey = identifier(event.messageId);
+    if (inboundKey && event.rawInbound) {
+      this.recentInbound.set(inboundKey, now);
+      if (this.recentInbound.size > 512) this.recentInbound.delete(this.recentInbound.keys().next().value);
+    } else if (inboundKey && !eventKey) {
+      const rawAt = this.recentInbound.get(inboundKey);
+      if (this.recentInbound.delete(inboundKey) && now - rawAt <= 60_000) return;
     }
-    if (row.seen.has(fingerprint)) return;
-    row.seen.add(fingerprint);
-    if (row.seen.size > EXTRACT_CACHE_LIMIT) row.seen.delete(row.seen.values().next().value);
-    const owner = Boolean(event.owner) && Boolean(uid && this.api.isOwner(uid));
+    // Keep message occurrences distinct when the host omits the ID.
+    if (!eventKey) {
+      eventKey = this.eventKeys.get(event) ?? randomUUID();
+      this.eventKeys.set(event, eventKey);
+    }
+    const fingerprint = createHash('sha256').update(`${isBot ? 'out' : 'in'}\0${uid}\0${eventKey}`).digest('hex');
+    const { dateLabel, timeLabel } = eastEightTime(now);
+    const owner = !isBot && Boolean(uid && this.api.isOwner(uid));
     const nickname = oneLine(event.nickname, 96).replace(/\s+/gu, ' ');
     const speaker = isBot ? '大肥鱼(bot)' : owner ? '主人' : `${nickname && !extractionUnsafe(nickname) ? nickname : uid}(${uid})`;
-    row.pending.push({ t, ...eastEightTime(t), chatId, speaker, uid, owner, isBot,
-      text: extractionUnsafe(text) ? '〔敏感内容已省略〕' : text });
-    if (row.pending.length > EXTRACT_BUFFER_LIMIT) row.pending.shift();
+    this.insertEvent.run(chatId, kind, uid, speaker, Number(owner), Number(isBot),
+      extractionUnsafe(text) ? EXTRACT_REDACTED : text, now, dateLabel, timeLabel, fingerprint);
   }
 
   available() {
@@ -339,42 +467,51 @@ class OakContextExtractor {
 
   async scan(chatId) {
     const now = Date.now();
-    const seconds = Number(this.api.settings().aiExtractIntervalSec);
-    const interval = (seconds >= 30 && seconds <= 3600 ? seconds : EXTRACT_INTERVAL_SEC) * 1000;
+    const settings = this.api.settings();
+    const seconds = Number(settings.aiExtractIntervalSec);
+    const interval = (seconds >= 60 && seconds <= 7200 ? seconds : EXTRACT_INTERVAL_SEC) * 1000;
+    const configuredMin = Number(settings.aiExtractMinMessages);
+    const minimum = Number.isInteger(configuredMin) && configuredMin >= 2 && configuredMin <= 50
+      ? configuredMin : EXTRACT_MIN_MESSAGES;
     const ready = [];
-    for (const [key, row] of this.chats) {
-      if (chatId && key !== chatId) continue;
-      const scope = this.scope(key);
-      if (!scope) continue;
-      const humans = row.pending.filter(({ isBot, text }) => !isBot && !text.startsWith('/'));
-      const meaningful = humans.some(({ text }) => /[\p{L}\p{N}]/u.test(text)
-        && !TRIVIAL_CHAT.test(text) && text !== '〔敏感内容已省略〕');
-      if (!meaningful) continue;
-      const firstAt = row.pending[0].t;
-      const silence = now - row.pending.at(-1).t >= EXTRACT_SILENCE_MS;
-      const due = now - (row.lastExtractAt ?? firstAt) >= interval || row.pending.length === EXTRACT_BUFFER_LIMIT;
-      if (chatId || (due && (humans.length >= 2 || silence))) ready.push({ key, row, scope, count: humans.length, firstAt });
+    const rows = chatId ? [this.chatOffset.get(chatId)].filter(Boolean) : this.pendingChats.all();
+    if (!chatId) this.pruneEvents.run(now - EXTRACT_RETENTION_MS);
+    for (const row of rows) {
+      const scope = this.scope(row.chatId);
+      if (!scope || (!chatId && row.lastExtractAt && now - row.lastExtractAt < interval)) continue;
+      const batch = this.pendingEvents.all(row.chatId, row.committedSeq, EXTRACT_BATCH_LIMIT);
+      if (!batch.length) continue;
+      const firstAt = batch[0].ts;
+      if (!chatId && now - (row.lastExtractAt || firstAt) < interval) continue;
+      const humans = batch.filter(({ isBot, text }) => !isBot && !text.startsWith('/'));
+      const silence = now - row.lastMsgAt >= EXTRACT_SILENCE_MS;
+      if (!chatId && humans.length < minimum && !silence && batch.length < EXTRACT_BATCH_LIMIT) continue;
+      const hasSignal = hasExtractionSignal(humans);
+      if (!hasSignal) {
+        this.commit(row.chatId, batch.at(-1).seq, now, row.lastExtractAt);
+        continue;
+      }
+      const meaningful = humans.some(({ text }) => /[\p{L}\p{N}]/u.test(effectiveChatText(text)));
+      if (chatId || humans.length >= minimum || (silence && meaningful)) ready.push({ row, batch, scope, humans, firstAt });
     }
-    ready.sort((a, b) => b.count - a.count || a.firstAt - b.firstAt);
+    ready.sort((a, b) => a.firstAt - b.firstAt || b.humans.length - a.humans.length);
     let result = { state: 'empty', written: 0 };
-    for (const { key, row, scope } of ready.slice(0, EXTRACT_CHAT_LIMIT)) {
+    for (const { row, batch, scope, humans } of ready.slice(0, EXTRACT_CHAT_LIMIT)) {
       if (!this.available()) break;
-      if (!this.scope(key)) continue;
-      result = await this.extract(key, row, scope);
+      if (!this.scope(row.chatId)) continue;
+      result = await this.extract(row, batch, scope, humans);
     }
     return result;
   }
 
-  async extract(chatId, row, scope) {
-    // Consume this snapshot even on model failure. Messages arriving during work stay queued.
-    const batch = row.pending.splice(0);
-    row.lastExtractAt = Date.now();
-    const { dateLabel, timeLabel } = eastEightTime(row.lastExtractAt);
+  async extract(row, batch, scope, humans) {
+    const { chatId, committedSeq } = row;
+    if (this.chatOffset.get(chatId)?.committedSeq !== committedSeq) return { state: 'empty', written: 0 };
+    const { dateLabel, timeLabel } = eastEightTime(Date.now());
     const group = scope.kind === 'group';
     const speakerLabel = (entry) => group && entry.owner && !entry.isBot ? `主人(${entry.uid})` : entry.speaker;
-    const speakers = new Set(batch.filter(({ isBot, text }) => !isBot && !text.startsWith('/')).map(speakerLabel));
     const lines = batch.filter(({ isBot, text }) => isBot || !text.startsWith('/')).map((entry) =>
-      JSON.stringify({ time: `${entry.dateLabel} ${entry.timeLabel}`, speaker: speakerLabel(entry), text: entry.text }));
+      JSON.stringify({ seq: entry.seq, time: `${entry.dateLabel} ${entry.timeLabel}`, speaker: speakerLabel(entry), text: entry.text }));
     const settings = this.api.settings();
     const provider = oneLine(settings.aiExtractProvider, 256);
     const model = oneLine(settings.aiExtractModel, 256);
@@ -398,22 +535,46 @@ class OakContextExtractor {
           const importance = item?.importance;
           if (!category || !fact || !Number.isFinite(importance) || importance < 0 || importance > 1
               || typeof item.pinned !== 'boolean' || extractionUnsafe(content) || TRIVIAL_CHAT.test(fact)) continue;
-          if (group && ![...speakers].some((speaker) => fact.startsWith(speaker) && fact.slice(speaker.length).trim())) continue;
+          const sources = humans.filter((entry) => {
+            const speaker = speakerLabel(entry);
+            return entry.text !== EXTRACT_REDACTED && (!group || (fact.startsWith(speaker) && fact.slice(speaker.length).trim()));
+          });
+          if (!sources.length) continue;
+          const ownerSource = sources.some((entry) => {
+            if (!entry.owner || !this.api.isOwner(entry.uid)) return false;
+            const cited = entry.seq === item.sourceSeq || (item.sourceSeq === undefined
+              && (!group || sources.length === 1 || memoryRuleKey(entry.text) === memoryRuleKey(content)));
+            return cited && (!group || (item.category === 'rule' && EXTRACT_PIN_CUES.test(entry.text)));
+          });
+          const deep = item.pinned && importance >= 0.85 && ownerSource;
           const ignoreDate = ['trait', 'preference', 'rule'].includes(item.category);
-          if (row.stored.some((prior) => memoryMatches(content, prior, ignoreDate))) continue;
+          const ownerRule = item.category === 'rule' && sources.some((entry) => entry.owner);
+          const variants = [ignoreDate ? 'undated' : 'dated'];
+          if (ownerRule) variants.push('owner-rule');
+          const known = () => variants.some((variant) =>
+            this.hasFact.get(scope.identity, factFingerprint(content, variant, deep)));
+          if (known()) continue;
           const existing = await mcpCall(this.api, 'memory_recall', {
             query: fact, zone: scope.zone, brief: true, limit: 6, max_tokens: 700,
           }, scope.identity, 3500, false);
           if (!this.available() || !this.scope(chatId)) break;
-          if (Array.isArray(existing.items) && existing.items.some((prior) => !prior?.truncated
-              && typeof (prior?.summary ?? prior?.content) === 'string'
-              && memoryMatches(content, prior.summary ?? prior.content, ignoreDate))) continue;
-          const deep = !group && importance >= 0.9 && ['rule', 'schedule', 'project', 'conclusion'].includes(item.category);
-          const stored = await mcpCall(this.api, 'memory_remember', { content: `[${category}] ${content}`, zone: scope.zone, deep },
-            scope.identity, 15_000, false);
-          if (stored.decision !== 'stored' || !stored.ok) continue;
-          row.stored.push(content);
-          if (row.stored.length > EXTRACT_CACHE_LIMIT) row.stored.shift();
+          if (!existing.ok) { state = 'failed'; break; }
+          if (known()) continue;
+          const match = Array.isArray(existing.items) && existing.items.find((prior) => {
+            const text = prior?.summary ?? prior?.content;
+            return !prior?.truncated && typeof text === 'string' && (!prior.zone || prior.zone === scope.zone)
+              && (memoryMatches(content, text, ignoreDate) || (ownerRule && memoryRuleKey(content) === memoryRuleKey(text)));
+          });
+          const priorContent = match?.summary ?? match?.content;
+          if (priorContent && !deep) {
+            this.recordFact(scope.identity, content, variants, false);
+            continue;
+          }
+          const stored = await mcpCall(this.api, 'memory_remember', {
+            content: priorContent ?? `[${category}] ${content}`, zone: scope.zone, deep,
+          }, scope.identity, 15_000, false);
+          if (stored.decision !== 'stored' || !stored.ok) { state = 'failed'; break; }
+          this.recordFact(scope.identity, content, variants, deep);
           written++;
         }
       }
@@ -422,6 +583,11 @@ class OakContextExtractor {
       state = 'failed';
     }
     if (this.isActive()) {
+      const now = Date.now();
+      if (this.available() && this.scope(chatId)) {
+        // Failed attempts keep the batch queued and honor the next automatic cooldown.
+        this.commit(chatId, state === 'done' ? batch.at(-1).seq : committedSeq, now);
+      }
       const outcome = state === 'invalid' ? '（模型输出无效）' : state === 'failed' ? '（提炼失败）' : '';
       mcpLog(this.api, `[oak-ai-extract] 巡检 ${scope.identity}（${lines.length} 条对话）→ 提炼并写入 ${written} 条 OAK 记忆${outcome}`);
     }
@@ -429,8 +595,9 @@ class OakContextExtractor {
   }
 
   dispose() {
-    this.stopTimer?.();
-    this.chats.clear();
+    try { this.stopTimer?.(); } finally {
+      if (this.db.isOpen) this.db.close();
+    }
   }
 }
 
@@ -442,7 +609,8 @@ export default {
   description: '耦合 OAK 本地哲学书库与个人记忆，按 QQ 会话切换人格和管理主人反驳任务。',
   defaults: {
     mcpUrl: '', mcpToken: '', defaultMode: 'casual', halfHourReplyLimit: DEFAULT_HALF_HOUR_LIMIT, autoCaptureNotes: true,
-    aiExtractEnabled: true, aiExtractIntervalSec: EXTRACT_INTERVAL_SEC, aiExtractProvider: '', aiExtractModel: '',
+    aiExtractEnabled: true, aiExtractIntervalSec: EXTRACT_INTERVAL_SEC, aiExtractMinMessages: EXTRACT_MIN_MESSAGES,
+    aiExtractProvider: '', aiExtractModel: '',
   },
   settings: [
     { key: 'mcpUrl', label: '哲学 MCP URL', type: 'text', placeholder: LOCAL_MCP },
@@ -453,7 +621,9 @@ export default {
     { key: 'halfHourReplyLimit', label: '每半小时非主人触发最多回复次数（0=不限制）', type: 'number', min: 0, max: 100, step: 1 },
     { key: 'autoCaptureNotes', label: '私聊自动识别并沉淀重要偏好/结论到 OAK', type: 'boolean' },
     { key: 'aiExtractEnabled', label: 'AI 定时巡检聊天上下文并提炼重要信息写入 OAK', type: 'boolean' },
-    { key: 'aiExtractIntervalSec', label: 'AI 巡检提炼间隔（秒），有新对话才触发，不空跑', type: 'number', min: 30, max: 3600, step: 30 },
+    { key: 'aiExtractIntervalSec', label: 'AI 巡检提炼间隔（秒）', type: 'number', min: 60, max: 7200, step: 30 },
+    { key: 'aiExtractMinMessages', label: '单聊天至少累积多少条未消费新人类发言才触发一次 AI 研判（静默兜底除外）',
+      type: 'number', min: 2, max: 50, step: 1 },
     { key: 'aiExtractProvider', label: '可选指定提炼模型服务商（留空则用 Aurabot 后台模型如 gpt-6.2-sol）', type: 'text' },
     { key: 'aiExtractModel', label: '可选指定提炼模型 ID（如 gpt-6.2-sol）', type: 'text' },
   ],
@@ -525,6 +695,12 @@ export default {
       });
       compactionQueues.set(identity, job);
     });
+    const offMessage = api.on('message', (msg) => {
+      const chatId = chatKey(msg);
+      if (!chatId) return;
+      extractor.capture({ kind: 'in', chatId, userId: msg.userId, nickname: msg.nickname,
+        messageId: msg.messageId, text: msg.text, rawInbound: true });
+    });
     const offActivity = api.on('activity', (event) => {
       if (!active) return;
       extractor.capture(event);
@@ -544,6 +720,7 @@ export default {
       try { extractor.dispose(); } catch {}
       try { if (typeof offSessionEvent === 'function') offSessionEvent(); } catch {}
       try { if (typeof offActivity === 'function') offActivity(); } catch {}
+      try { if (typeof offMessage === 'function') offMessage(); } catch {}
     });
     const get = (key) => {
       const row = state.get(key);
@@ -594,6 +771,7 @@ export default {
       if (!identity) return '无法确认记忆写入身份。';
       const result = await mcpCall(api, 'memory_remember', { content: text, zone: msg.kind === 'group' ? 'group' : 'personal', deep: true }, identity, 15_000);
       if (!result?.ok) return `写入 OAK 记忆失败：${result?.message || '未知错误'}`;
+      if (result.decision === 'stored') extractor.recordFact(identity, text, ['dated', 'undated', 'owner-rule'], true);
       if (msg.kind === 'private') {
         try { await api.use?.('memory')?.add?.({ text, about: identity, importance: 0.9, source: 'oak-command' }); } catch {}
       }
@@ -729,20 +907,32 @@ export default {
       const account = identifier(group ? chat.groupId : chat.userId);
       const searchIdentity = () => group ? `group-${account}` : api.isOwner(account) ? account : `qq-${account}`;
       const sessionKey = createHash('sha256').update(`aurabot\0${key}\0${sessionId}`).digest('hex');
-      const memoryTool = (name, description, property) => api.defineTool({
-        name: `oak_${name}`, description, properties: { [property]: textProperty }, required: [property],
-        render: (_args, value) => [{ type: 'text', text: renderToolPayload(value) }],
-        execute(args) {
-          // The factory is cached per session. Recheck current authorization on execution.
-          if (!live() || (group ? hub.turnSendersAllOwner(sessionId) !== true : !api.isOwner(account))) {
-            return refusal('此轮无权访问哲学记忆。');
-          }
-          // Group replies are public even in an owner-only turn. Use a separate group scope.
-          const identity = group ? `group-${account}` : account;
-          if (!identifier(identity) || !validText(args?.[property])) return refusal('记忆身份或参数无效。');
-          return mcpCall(api, name, { [property]: args[property] }, identity);
-        },
-      });
+      const memoryTool = (name, description, property) => {
+        const remember = name === 'memory_remember';
+        return api.defineTool({
+          name: `oak_${name}`, description, properties: {
+            [property]: textProperty,
+            ...(remember ? { pin: { type: 'boolean', description: '主人明确要求置顶或永久记住时设为 true。' } } : {}),
+          }, required: [property],
+          render: (_args, value) => [{ type: 'text', text: renderToolPayload(value) }],
+          async execute(args) {
+            // The factory is cached per session. Recheck current authorization on execution.
+            if (!live() || (group ? hub.turnSendersAllOwner(sessionId) !== true : !api.isOwner(account))) {
+              return refusal('此轮无权访问哲学记忆。');
+            }
+            const identity = group ? `group-${account}` : account;
+            if (!identifier(identity) || !validText(args?.[property])) return refusal('记忆身份或参数无效。');
+            if (!remember) return mcpCall(api, name, { query: args.query }, identity);
+            if (args.pin !== undefined && typeof args.pin !== 'boolean') return refusal('置顶参数必须是布尔值。');
+            const deep = Boolean(args.pin);
+            const result = await mcpCall(api, name, { content: args.content, zone: group ? 'group' : 'personal', deep }, identity);
+            if (result.ok && result.decision === 'stored') {
+              extractor.recordFact(identity, args.content, ['dated', 'undated', 'owner-rule'], deep);
+            }
+            return result;
+          },
+        });
+      };
       return [
         api.defineTool({
           name: 'oak_philosophy_search', description: '查询本地哲学书库。理论问题或主人反驳任务时调用，纯闲聊不调用。',
