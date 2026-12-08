@@ -1102,44 +1102,50 @@ thead th {
 }
 
 tbody td {
-  padding: 11px 12px;
+  padding: 7px 10px;
   vertical-align: middle;
   border-bottom: 1px solid rgba(19, 42, 37, 0.07);
-  font-size: 12.5px;
+  font-size: 12px;
 }
 
 tbody tr { transition: background-color 0.14s ease; }
 tbody tr:hover { background: var(--surface-tint); }
 tbody tr[data-selected="true"] { background: #e8f7f3; }
 tbody td.mono, tbody td.score { white-space: nowrap; }
-tbody td:first-child { white-space: normal; min-width: 140px; }
-tbody tr { transition: background-color 0.14s ease; }
-tbody tr:hover { background: var(--surface-tint); }
-tbody tr[data-selected="true"] { background: #e8f7f3; }
+tbody td:first-child { white-space: normal; min-width: 126px; }
 
 .record-id {
-  padding: 3px 8px;
-  font-size: 11.5px;
+  padding: 2px 7px;
+  font-size: 11px;
   color: var(--primary-deep);
   background: var(--soft);
   border-color: rgba(11, 135, 120, 0.25);
-  margin-bottom: 4px;
+  margin-bottom: 2px;
 }
 
-td.content { min-width: 240px; max-width: 380px; }
-.preview { line-height: 1.5; color: var(--text); word-break: break-word; }
-td progress { display: block; width: 68px; margin-top: 5px; }
+td.content { min-width: 240px; max-width: 360px; }
+.preview {
+  line-height: 1.42;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  word-break: break-word;
+}
+td progress { display: block; width: 62px; margin-top: 3px; }
 
 .badge {
   display: inline-block;
-  padding: 2px 8px;
+  padding: 1px 7px;
   border-radius: 999px;
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: 10.5px;
   color: var(--text);
   background: var(--bg);
   border: 1px solid var(--line);
-  margin-bottom: 4px;
+  margin-bottom: 2px;
 }
 
 td small { display: block; font-size: 11px; color: var(--muted); }
@@ -1657,7 +1663,7 @@ const sources = {
 const bucketNames = ['≥0.80', '0.50–0.80', '0.25–0.50', '0.12–0.25', '<0.12'];
 const bucketColors = [palette.green, palette.blue, palette.violet, palette.amber, palette.red];
 const editForm = $('edit-form');
-const pageSize = 25;
+const pageSize = 10;
 let credential = '';
 let snapshot;
 let selectedId;
@@ -1911,13 +1917,14 @@ function renderRow(item) {
   const row = node('tr');
   row.dataset.selected = String(selectedId === item.memory_id);
   const identity = node('td');
-  const id = button(item.memory_id.slice(0, 12), () => selectItem(item.memory_id, true), 'record-id mono');
+  const id = button(item.memory_id.slice(0, 10), () => selectItem(item.memory_id, true), 'record-id mono');
   id.title = item.memory_id;
   id.setAttribute('aria-label', `观测记忆 ${item.memory_id}`);
-  identity.append(id, node('div', item.user_id, 'mono'), node('small', item.zone));
+  identity.append(id, node('small', `${item.user_id} · ${item.zone}`, 'mono'));
 
   const content = node('td', undefined, 'content');
-  content.append(node('div', item.content.length > 105 ? item.content.slice(0, 105) + '…' : item.content, 'preview'));
+  content.append(node('div', item.content.length > 64 ? item.content.slice(0, 64) + '…' : item.content, 'preview'));
+  content.title = item.content;
 
   const source = node('td');
   source.append(node('span', item.source_type, 'badge'));

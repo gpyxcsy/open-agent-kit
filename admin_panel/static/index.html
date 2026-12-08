@@ -1041,61 +1041,93 @@ button:disabled { opacity: .62; cursor: wait; }
 .owner-badge .owner-count { padding: 1px 6px; background: var(--soft); border-radius: 6px; }
 .owner-badge .owner-pin, .record-pinned { background: #e9e6fa; color: #504399; }
 
-.records { list-style: none; padding: 0; margin: 12px 0 0; }
+.records { list-style: none; padding: 0; margin: 10px 0 0; }
 .records li {
   min-width: 0;
-  padding: 13px 14px;
+  padding: 10px 12px;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: 10px;
   background: var(--surface-tint, #fbfefd);
   overflow-wrap: anywhere;
   transition: border-color .18s ease, background-color .18s ease;
 }
 .records li:hover { border-color: var(--line-strong); background: #ffffff; }
-.records .actions { margin-top: 8px; }
-.record-body { margin-top: 4px; white-space: pre-wrap; color: var(--muted); font-size: .86rem; }
-.record-state { margin-left: 7px; }
+.records .actions { margin-top: 6px; gap: 6px; }
+.records .actions button { padding: 4px 10px; font-size: .76rem; border-radius: 7px; }
+.record-body { margin-top: 3px; white-space: pre-wrap; color: var(--muted); font-size: .82rem; line-height: 1.48; }
+.record-state { margin-left: 6px; font-size: .68rem; padding: 2px 7px; }
 #memory .record-state { overflow-wrap: anywhere; }
 .empty { color: var(--muted); grid-column: 1 / -1; }
 
-#profiles, .vault-lists { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
-.vault-lists { margin-top: 20px; }
+#profiles, .vault-lists { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, .95fr); gap: 14px; }
+.vault-lists { margin-top: 16px; }
 .vault-lists.all-memories { grid-template-columns: minmax(0, 1fr); }
+.vault-list-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.vault-list-head button { padding: 4px 10px; font-size: .76rem; border-radius: 7px; }
 
-.memory-metadata {
+.record-top {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 6px 8px;
-  margin: 8px 0 0;
-  font-size: .78rem;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
 }
+.record-top-left { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.record-top-left strong { font-size: .85rem; }
 
-.memory-metadata div {
+.memory-compact-meta {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  column-gap: 5px;
-  padding: 3px 8px;
-  background: var(--soft);
+  gap: 5px 10px;
+  margin-top: 6px;
+  font: 600 .73rem/1.4 var(--mono);
+  color: var(--muted);
+}
+.memory-compact-meta .retention-pill {
+  padding: 1px 7px;
   border-radius: 6px;
+  background: #d4efe7;
+  color: var(--action);
+  font-weight: 700;
 }
-
-.memory-metadata dt { color: var(--muted); }
-.memory-metadata dd { margin: 0; }
-.memory-metadata .retention-score { background: #d4efe7; color: var(--action); font-weight: 700; }
-.memory-metadata progress {
+.memory-compact-meta progress {
   appearance: none;
-  width: 54px;
+  width: 44px;
   height: 4px;
   border: 0;
-  border-radius: 5px;
+  border-radius: 4px;
   overflow: hidden;
   background: #bddbd2;
+  vertical-align: middle;
 }
-.memory-metadata progress::-webkit-progress-bar { background: #bddbd2; }
-.memory-metadata progress::-webkit-progress-value { background: var(--primary); }
-.memory-metadata progress::-moz-progress-bar { background: var(--primary); }
+.memory-compact-meta progress::-webkit-progress-bar { background: #bddbd2; }
+.memory-compact-meta progress::-webkit-progress-value { background: var(--primary); }
+.memory-compact-meta progress::-moz-progress-bar { background: var(--primary); }
+.memory-compact-expand {
+  margin-top: 6px;
+  font-size: .75rem;
+  color: var(--muted);
+}
+.memory-compact-expand summary {
+  cursor: pointer;
+  user-select: none;
+  color: var(--action);
+  font-weight: 600;
+  font-size: .74rem;
+}
+.memory-compact-expand p { margin: 5px 0 0; white-space: pre-wrap; color: var(--text); font-size: .8rem; }
+.memory-compact-expand small { display: block; margin-top: 4px; font-family: var(--mono); font-size: .71rem; color: var(--muted); }
+#archive li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 11px;
+}
+#archive li .actions { margin-top: 0; flex: none; }
+#archive li strong { font-size: .78rem; font-family: var(--mono); }
+.archive-scroll { max-height: 290px; overflow-y: auto; padding-right: 2px; }
 
 /* Runtime Configuration Board */
 #config-board { --span: 12; }
@@ -1567,7 +1599,10 @@ button:disabled { opacity: .62; cursor: wait; }
 
       <div class="vault-lists" id="vault-results" hidden>
         <div>
-          <h3 id="memory-title">记忆</h3>
+          <div class="vault-list-head">
+            <h3 id="memory-title">记忆</h3>
+            <button type="button" class="secondary" id="vault-collapse">收起列表</button>
+          </div>
           <ul id="memory" class="records"></ul>
           <div class="actions vault-pagination" id="memory-pagination" hidden>
             <button type="button" class="secondary" id="memory-previous">上一页</button>
@@ -1576,8 +1611,8 @@ button:disabled { opacity: .62; cursor: wait; }
           </div>
         </div>
         <div id="archive-results">
-          <h3>冷归档</h3>
-          <ul id="archive" class="records"></ul>
+          <h3 id="archive-title">冷归档</h3>
+          <ul id="archive" class="records archive-scroll"></ul>
         </div>
       </div>
       </div>
@@ -1736,7 +1771,7 @@ let statusTimer;
 let vaultRequest = 0;
 let summaryRequest = 0;
 let memoryOffset = 0;
-const memoryPageSize = 100;
+const memoryPageSize = 5;
 let viewRevision = 0;
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 const sectionNames = new Map([
@@ -2473,62 +2508,120 @@ async function loadMemorySummary() {
 
 function renderMemory(items, refresh) {
   render('memory', items, (row, item) => {
-    record(row, `${item.user_id} · ${item.zone}`, item.content,
-      item.is_pinned ? `置顶 · ${item.source_type}` : item.source_type);
-    if (item.is_pinned) row.querySelector('.record-state')?.classList.add('record-pinned');
-    const metadata = document.createElement('dl');
-    metadata.className = 'memory-metadata';
-    for (const [label, value] of [
-      ['半衰期', Number.isFinite(item.stability_days) ? `${item.stability_days.toLocaleString('zh-CN')} 天` : '—'],
-      ['访问次数', item.access_count ?? '—'],
-      ['保留分', Number.isFinite(item.retention_score) ? item.retention_score.toPrecision(4) : '—'],
-      ['创建时间', item.created_at],
-      ['最后访问', item.last_accessed_at],
+    const top = document.createElement('div');
+    top.className = 'record-top';
+    const left = document.createElement('div');
+    left.className = 'record-top-left';
+    const title = document.createElement('strong');
+    title.textContent = `${item.user_id} · ${item.zone}`;
+    const state = document.createElement('span');
+    state.className = 'tag record-state';
+    state.textContent = item.is_pinned ? `置顶 · ${item.source_type}` : item.source_type;
+    if (item.is_pinned) state.classList.add('record-pinned');
+    left.append(title, state);
+
+    const actions = document.createElement('div');
+    actions.className = 'actions';
+    for (const [label, callback, style = 'secondary'] of [
+      ['归档', async () => {
+        const revision = viewRevision;
+        const request = vaultRequest;
+        const result = await api('/api/memory/archive-now', 'POST', {
+          user_id: item.user_id, zone: item.zone, memory_id: item.memory_id,
+        });
+        if (revision !== viewRevision) return;
+        await Promise.all([loadMemorySummary(), loadConfig(), request === vaultRequest && refresh()]);
+        report(result.already_archived ? '该记忆已在冷归档中（内容未变）' : '已主动晋升写入 Markdown 冷归档');
+      }],
+      ['删除', async () => {
+        if (!confirm('删除这条记忆？')) return;
+        const revision = viewRevision;
+        const request = vaultRequest;
+        await api(`/api/memory/${encodeURIComponent(item.memory_id)}${query(item.user_id)}`, 'DELETE');
+        if (revision !== viewRevision) return;
+        await Promise.all([loadMemorySummary(), loadConfig(), request === vaultRequest && refresh()]);
+      }, 'danger'],
     ]) {
-      const pair = document.createElement('div');
-      const name = document.createElement('dt');
-      const detail = document.createElement('dd');
-      name.textContent = label;
-      detail.textContent = value ?? '—';
-      pair.append(name, detail);
-      if (label === '保留分') pair.classList.add('retention-score');
-      if (label === '半衰期' && Number.isFinite(item.stability_days)) {
-        const meter = document.createElement('progress');
-        meter.max = fsrsMaxStabilityDays;
-        meter.value = item.stability_days;
-        meter.setAttribute('aria-label', `FSRS 半衰期 ${item.stability_days} 天，上限 ${meter.max} 天`);
-        pair.append(meter);
-      }
-      metadata.append(pair);
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = style;
+      btn.textContent = label;
+      btn.onclick = run(callback);
+      actions.append(btn);
     }
-    row.append(metadata);
-    recordActions(row, ['归档', async () => {
-      const revision = viewRevision;
-      const request = vaultRequest;
-      const result = await api('/api/memory/archive-now', 'POST', {
-        user_id: item.user_id, zone: item.zone, memory_id: item.memory_id,
-      });
-      if (revision !== viewRevision) return;
-      await Promise.all([loadMemorySummary(), loadConfig(), request === vaultRequest && refresh()]);
-      report(result.already_archived ? '该记忆已在冷归档中（内容未变）' : '已主动晋升写入 Markdown 冷归档');
-    }], ['删除', async () => {
-      if (!confirm('删除这条记忆？')) return;
-      const revision = viewRevision;
-      const request = vaultRequest;
-      await api(`/api/memory/${encodeURIComponent(item.memory_id)}${query(item.user_id)}`, 'DELETE');
-      if (revision !== viewRevision) return;
-      await Promise.all([loadMemorySummary(), loadConfig(), request === vaultRequest && refresh()]);
-    }, 'danger']);
+    top.append(left, actions);
+    row.append(top);
+
+    const text = item.content || '';
+    const snippet = document.createElement('p');
+    snippet.className = 'record-body';
+    snippet.textContent = text.length > 84 ? `${text.slice(0, 84)}…` : text;
+    row.append(snippet);
+
+    const meta = document.createElement('div');
+    meta.className = 'memory-compact-meta';
+    const retention = document.createElement('span');
+    retention.className = 'retention-pill';
+    retention.textContent = `保留 ${Number.isFinite(item.retention_score) ? item.retention_score.toFixed(3) : '—'}`;
+    const half = document.createElement('span');
+    half.textContent = `半衰 ${Number.isFinite(item.stability_days) ? `${item.stability_days.toLocaleString('zh-CN')}d` : '—'} `;
+    if (Number.isFinite(item.stability_days)) {
+      const meter = document.createElement('progress');
+      meter.max = fsrsMaxStabilityDays;
+      meter.value = item.stability_days;
+      meter.setAttribute('aria-label', `FSRS 半衰期 ${item.stability_days} 天，上限 ${meter.max} 天`);
+      half.append(meter);
+    }
+    const visits = document.createElement('span');
+    visits.textContent = `访问 ${item.access_count ?? 0}`;
+    const updated = document.createElement('span');
+    updated.textContent = `最近 ${(item.last_accessed_at || '').slice(0, 10) || '—'}`;
+    meta.append(retention, half, visits, updated);
+    row.append(meta);
+
+    if (text.length > 84 || item.created_at) {
+      const details = document.createElement('details');
+      details.className = 'memory-compact-expand';
+      const summary = document.createElement('summary');
+      summary.textContent = text.length > 84 ? '展开原文与时间戳' : '查看时间戳';
+      details.append(summary);
+      if (text.length > 84) {
+        const full = document.createElement('p');
+        full.textContent = text;
+        details.append(full);
+      }
+      const stamp = document.createElement('small');
+      stamp.textContent = `创建 ${item.created_at || '—'} · 访问 ${item.last_accessed_at || '—'}`;
+      details.append(stamp);
+      row.append(details);
+    }
   });
+}
+
+let vaultLookupItems = [];
+let vaultLookupOffset = 0;
+
+function renderLookupPage(userId) {
+  const total = vaultLookupItems.length;
+  const pageItems = vaultLookupItems.slice(vaultLookupOffset, vaultLookupOffset + memoryPageSize);
+  renderMemory(pageItems, () => lookup(userId));
+  byId('memory-title').textContent = `${userId} 的记忆（共 ${total} 条）`;
+  const hasPager = total > memoryPageSize;
+  byId('memory-pagination').hidden = !hasPager;
+  if (hasPager) {
+    byId('memory-previous').hidden = vaultLookupOffset === 0;
+    byId('memory-next').hidden = vaultLookupOffset + memoryPageSize >= total;
+    byId('memory-page-status').textContent = `第 ${vaultLookupOffset + 1}–${vaultLookupOffset + pageItems.length} / ${total} 条`;
+  }
 }
 
 function showVaultResults(userId) {
   const all = userId === undefined;
   const results = byId('vault-results');
   results.classList.toggle('all-memories', all);
-  byId('memory-title').textContent = all ? '全部记忆' : `${userId} 的记忆`;
+  if (all) byId('memory-title').textContent = '全部记忆（每页 5 条）';
   byId('archive-results').hidden = all;
-  byId('memory-pagination').hidden = !all;
+  if (all) byId('memory-pagination').hidden = false;
   results.hidden = false;
 }
 
@@ -2539,6 +2632,7 @@ async function loadAllMemory(offset = 0) {
   if (revision !== viewRevision || request !== vaultRequest) return;
   if (!page.length && offset) return loadAllMemory(offset - memoryPageSize);
   memoryOffset = offset;
+  vaultLookupItems = [];
   const items = page.slice(0, memoryPageSize);
   renderMemory(items, () => loadAllMemory(offset));
   byId('memory-previous').hidden = offset === 0;
@@ -2553,9 +2647,22 @@ async function lookup(userId = currentScope().user_id) {
   const filter = query(userId);
   const [memory, archive] = await Promise.all([api('/api/memory' + filter), api('/api/archive' + filter)]);
   if (revision !== viewRevision || request !== vaultRequest || byId('lookup').elements.user_id.value !== userId) return;
-  renderMemory(memory, () => lookup(userId));
+  vaultLookupItems = memory;
+  vaultLookupOffset = 0;
+  showVaultResults(userId);
+  renderLookupPage(userId);
+  const archiveTitle = byId('archive-title');
+  if (archiveTitle) archiveTitle.textContent = `冷归档（共 ${archive.length} 份）`;
   render('archive', archive, (row, item) => {
-    record(row, item.path, '', item.synchronized ? '已同步' : '待同步');
+    const left = document.createElement('div');
+    left.className = 'record-top-left';
+    const heading = document.createElement('strong');
+    heading.textContent = item.path;
+    const tag = document.createElement('span');
+    tag.className = 'tag record-state';
+    tag.textContent = item.synchronized ? '已同步' : '待同步';
+    left.append(heading, tag);
+    row.append(left);
     const path = item.path.replace(/\.md$/, '').split('/').map(encodeURIComponent).join('/');
     recordActions(row, ['删除', async () => {
       if (!confirm('删除这份归档？')) return;
@@ -2566,7 +2673,6 @@ async function lookup(userId = currentScope().user_id) {
       await Promise.all([loadConfig(), request === vaultRequest && lookup(userId)]);
     }, 'danger']);
   });
-  showVaultResults(userId);
 }
 
 async function loadDrafts() {
@@ -2788,8 +2894,29 @@ byId('drafts-reload').onclick = run(loadDrafts);
 byId('lookup').onsubmit = run(lookup);
 byId('memory-all').onclick = run(() => loadAllMemory());
 byId('memory-refresh').onclick = run(loadMemorySummary);
-byId('memory-previous').onclick = run(() => loadAllMemory(memoryOffset - memoryPageSize));
-byId('memory-next').onclick = run(() => loadAllMemory(memoryOffset + memoryPageSize));
+byId('memory-previous').onclick = run(() => {
+  if (vaultLookupItems.length) {
+    vaultLookupOffset = Math.max(0, vaultLookupOffset - memoryPageSize);
+    renderLookupPage(byId('lookup').elements.user_id.value);
+    return;
+  }
+  return loadAllMemory(memoryOffset - memoryPageSize);
+});
+byId('memory-next').onclick = run(() => {
+  if (vaultLookupItems.length) {
+    if (vaultLookupOffset + memoryPageSize < vaultLookupItems.length) {
+      vaultLookupOffset += memoryPageSize;
+      renderLookupPage(byId('lookup').elements.user_id.value);
+    }
+    return;
+  }
+  return loadAllMemory(memoryOffset + memoryPageSize);
+});
+byId('vault-collapse').onclick = () => {
+  vaultRequest++;
+  vaultLookupItems = [];
+  byId('vault-results').hidden = true;
+};
 byId('lookup-admin').onclick = run(async () => {
   byId('lookup').elements.user_id.value = 'admin';
   await lookup('admin');
