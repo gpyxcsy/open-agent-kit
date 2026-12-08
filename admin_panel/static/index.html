@@ -763,10 +763,35 @@ h3 { font-size: .96rem; font-weight: 680; }
 
 .vault-controls-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
-  gap: 22px;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+  gap: 24px;
   align-items: start;
 }
+
+.vault-lookup-pane {
+  display: grid;
+  gap: 14px;
+}
+
+.vault-stats-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1px;
+  background: var(--line);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+.vault-stats-strip div {
+  padding: 10px 12px;
+  background: #fbfefd;
+  display: grid;
+  gap: 2px;
+}
+
+.vault-stats-strip small { font-size: .71rem; color: var(--muted); font-weight: 600; }
+.vault-stats-strip strong { font: 700 1.05rem/1.2 var(--mono); color: var(--action); }
 
 .archive-drawer {
   padding: 16px 18px;
@@ -1560,6 +1585,7 @@ button:disabled { opacity: .62; cursor: wait; }
       </div>
 
       <div class="vault-controls-grid">
+      <div class="vault-lookup-pane">
       <form id="lookup" class="stack">
         <div class="fields">
           <label>用户 ID<input required name="user_id" value="oak_operator" placeholder="如 oak_operator、admin 或成员 user_id" pattern="[A-Za-z0-9_\-]{1,128}"></label>
@@ -1567,11 +1593,17 @@ button:disabled { opacity: .62; cursor: wait; }
         </div>
         <div class="actions">
           <button type="submit">检索记录</button>
-          <button class="secondary" id="lookup-admin" type="button">查 admin</button>
+          <button class="secondary" id="lookup-admin" type="button" hidden>查 admin</button>
           <button class="secondary" id="prune" type="button">淘汰低频记忆</button>
           <button class="secondary" id="rebuild" type="button">重建归档索引</button>
         </div>
       </form>
+      <div class="vault-stats-strip" aria-label="记忆库实时概况">
+        <div><small>活跃身份</small><strong id="vault-owner-count">—</strong></div>
+        <div><small>总记忆数</small><strong id="vault-total-count">—</strong></div>
+        <div><small>置顶永固</small><strong id="vault-pinned-count">—</strong></div>
+      </div>
+      </div>
 
       <div class="archive-drawer" aria-label="按指定 ID 主动归档测试工具">
         <div class="archive-drawer-head">
@@ -1592,7 +1624,7 @@ button:disabled { opacity: .62; cursor: wait; }
           </label>
         </div>
         <div class="actions">
-          <button class="secondary" id="archive-now" type="button">📦 主动归档当前 ID</button>
+          <button class="secondary" id="archive-now" type="button">主动归档当前 ID</button>
         </div>
       </div>
       </div>
@@ -1628,7 +1660,7 @@ button:disabled { opacity: .62; cursor: wait; }
       <form id="config" class="stack">
         <div class="fields">
           <label>性格<select name="active_persona"><option value="se_partner">软件工程搭档</option><option value="sister">姐姐</option><option value="strict_ops">严格运维</option><option value="orthodox_marxist">正统马克思主义学者</option></select></label>
-          <label>模型<select name="chat_model" required></select></label>
+          <label hidden>模型<select name="chat_model" required></select></label>
           <label>检索模式<select name="rag_mode"><option value="auto">自动</option><option value="strict">严格</option><option value="off">关闭</option></select></label>
         </div>
         <label>自定义性格提示词<textarea rows="3" name="custom_persona_prompt" maxlength="8000" placeholder="可选：附加额外指令或输出约束"></textarea></label>
@@ -2468,7 +2500,12 @@ async function loadMemorySummary() {
   const request = ++summaryRequest;
   const { owners, total, collection } = await api('/api/memory/summary');
   if (revision !== viewRevision || request !== summaryRequest) return;
-  byId('memory-summary').textContent = `${collection} · ${new Set(owners.map(owner => owner.user_id)).size} 个身份 · ${total} 条记忆`;
+  const ownerIds = new Set(owners.map(owner => owner.user_id));
+  const pinnedTotal = owners.reduce((sum, owner) => sum + (owner.pinned || 0), 0);
+  byId('memory-summary').textContent = `${collection} · ${ownerIds.size} 个身份 · ${total} 条记忆`;
+  if (byId('vault-owner-count')) byId('vault-owner-count').textContent = `${ownerIds.size}`;
+  if (byId('vault-total-count')) byId('vault-total-count').textContent = `${total}`;
+  if (byId('vault-pinned-count')) byId('vault-pinned-count').textContent = `${pinnedTotal}`;
   const ownerSelect = byId('archive-owner-select');
   if (ownerSelect) {
     const prev = ownerSelect.value;
@@ -2745,7 +2782,8 @@ function clearView() {
   for (const id of ['config', 'profile', 'lookup', 'grant-form']) byId(id).reset();
   for (const id of ['profiles', 'grants', 'memory', 'archive', 'drafts', 'memory-owners']) byId(id).replaceChildren();
   for (const id of ['login-user', 'login-role', 'access-note', 'runtime-capabilities', 'memory-summary', 'memory-page-status', 'memory-title']) byId(id).textContent = '';
-  for (const id of ['access-status', 'access-channels', 'runtime-epoch', 'runtime-rag', 'runtime-model', 'runtime-memory']) byId(id).textContent = '—';
+  for (const id of ['access-status', 'access-channels', 'runtime-epoch', 'runtime-rag', 'runtime-model', 'runtime-memory', 'vault-owner-count', 'vault-total-count', 'vault-pinned-count']) byId(id).textContent = '—';
+  if (byId('archive-title')) byId('archive-title').textContent = '冷归档';
   byId('access-note-row').hidden = true;
 }
 

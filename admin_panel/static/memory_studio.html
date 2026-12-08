@@ -1362,7 +1362,7 @@ dialog::backdrop {
           </article>
           <article class="guide-card">
             <h3>04 · 观测与主动归档</h3>
-            <p><strong>召回探针</strong>为只读诊断；工作台支持单条 <strong>⚡ 强化</strong>、<strong>📦 主动归档</strong>（方便测试与即时冷备）与全作用域淘汰扫描。</p>
+            <p><strong>召回探针</strong>为只读诊断；工作台支持单条 <strong>强化</strong>、<strong>主动归档</strong>（方便测试与即时冷备）与全作用域淘汰扫描。</p>
           </article>
         </div>
       </details>
@@ -1503,9 +1503,9 @@ dialog::backdrop {
           <h2 class="editorial-title">记忆生命周期工作台</h2>
         </div>
         <div class="topbar-actions">
-          <button id="archive-scope" type="button">📦 立即归档当前范围</button>
-          <button id="open-prune" type="button" class="danger">🧹 淘汰扫描</button>
-          <button id="new-item" type="button" class="primary">＋ 新增记忆</button>
+          <button id="archive-scope" type="button">立即归档当前范围</button>
+          <button id="open-prune" type="button" class="danger">淘汰扫描</button>
+          <button id="new-item" type="button" class="primary">新增记忆</button>
         </div>
       </div>
 
@@ -1928,7 +1928,7 @@ function renderRow(item) {
 
   const source = node('td');
   source.append(node('span', item.source_type, 'badge'));
-  const state = node('small', item.is_pinned ? '📌 已置顶' : health[item.health_state][0]);
+  const state = node('small', item.is_pinned ? '已置顶' : health[item.health_state][0]);
   state.dataset.health = item.health_state;
   source.append(state);
 
@@ -1941,11 +1941,11 @@ function renderRow(item) {
   const actions = node('td');
   const controls = node('div', undefined, 'actions');
   controls.append(
-    button(`⚡ 强化 ×${snapshot.formula.default_boost}`, run(() => boost(item))),
-    button('📦 归档', run(() => archiveSingle(item))),
-    button(item.is_pinned ? '取消置顶' : '📌 置顶', run(() => togglePin(item))),
-    button('✎ 编辑', () => openEditor(item)),
-    button('🗑 删除', run(() => removeItem(item)), 'danger')
+    button(`强化 ×${snapshot.formula.default_boost}`, run(() => boost(item))),
+    button('归档', run(() => archiveSingle(item))),
+    button(item.is_pinned ? '取消置顶' : '置顶', run(() => togglePin(item))),
+    button('编辑', () => openEditor(item)),
+    button('删除', run(() => removeItem(item)), 'danger')
   );
   actions.append(controls);
 
