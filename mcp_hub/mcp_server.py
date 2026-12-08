@@ -30,12 +30,12 @@ TOOLS = {
     'smart_rag_query': ('Find evidence and return a grounding decision.', _schema(
         {'session_id': ID, 'query': TEXT}, force={'type': 'boolean'},
         max_evidence_tokens={'type': 'integer', 'minimum': 1, 'maximum': 4000, 'default': 2000}, **OWNER)),
-    'memory_recall': ('Recall related memories. Browse recent handoffs with brief=true or expand by memory_id.', _schema(
+    'memory_recall': ('Recall related memories, optionally with pinned memories first. Browse resident memories with query="*" and brief=true, recent handoffs with brief=true, or expand by memory_id.', _schema(
         query=TEXT, limit={'type': 'integer', 'minimum': 1, 'maximum': 25},
         max_tokens={'type': 'integer', 'minimum': 1, 'maximum': 4000,
                     'description': 'Defaults to 1200, or 500 in brief mode.'}, zone=ID,
         brief={'type': 'boolean', 'default': False}, memory_id=ID,
-        deep={'type': 'boolean', 'default': False}, **OWNER)),
+        deep={'type': 'boolean', 'default': False}, include_pinned={'type': 'boolean', 'default': False}, **OWNER)),
     'memory_remember': ('Store a verified personal preference or fact.', _schema(
         {'content': TEXT}, zone=ID, deep={'type': 'boolean', 'default': False}, **OWNER)),
     'distill_and_promote': ('Redact and archive a reproducible case.', _schema({'content': TEXT}, zone=ID, **OWNER)),

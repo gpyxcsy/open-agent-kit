@@ -18,6 +18,7 @@ _DEFAULT_EVIDENCE_BUDGET = object()
 _MAX_RECALL_TOKENS = 4000
 _BRIEF_ITEM_TOKENS = 120
 _RECALL_MIN_SCORE = .25
+_RESIDENT_MIN_RETENTION = .7
 
 
 def _serialized_tokens(value):
@@ -236,7 +237,8 @@ class RAGMemoryService:
                               'no_high_confidence_evidence', public_only=public_only, budget=budget)
 
     def memory_recall(self, principal, query=None, *, limit=5, requested_user_id=None,
-                      max_tokens=None, zone=None, brief=False, memory_id=None, deep=False):
+                      max_tokens=None, zone=None, brief=False, memory_id=None, deep=False,
+                      include_pinned: bool = False):
         if not isinstance(principal, Principal) or requested_user_id not in (None, principal.user_id):
             return self._refused('unauthorized_scope')
         if query is not None and (reason := self._guard(principal, query, requested_user_id)):
@@ -265,36 +267,58 @@ class RAGMemoryService:
         else:
             default_budget = 500 if brief else 1200
         budget = min(_MAX_RECALL_TOKENS, max_tokens if max_tokens is not None else default_budget)
-        if memory_id is not None:
-            matches = [(item, 1.) for item in self.memory.list_items(user, zone) if item.memory_id == memory_id]
-        elif brief and (query is None or query.strip().casefold() in {'recent', '*'}):
+        now = datetime.now(UTC)
+        resident_only = memory_id is None and (brief or include_pinned) and query is not None and query.strip() == '*'
+        recent_only = brief and (query is None or query.strip().casefold() == 'recent')
+        if recent_only:
             zone = zone or 'handoff'
-            now = datetime.now(UTC)
-            recent = sorted(self.memory.list_items(user, zone),
-                            key=lambda item: (item.created_at, retention_score(item, now), item.memory_id),
-                            reverse=True)
-            matches = [(item, min(1., retention_score(item, now))) for item in recent]
+
+        def scoped(item):
+            return item.user_id == user and (zone is None or item.zone == zone)
+
+        if memory_id is not None or include_pinned or resident_only or recent_only:
+            listed = [item for item in self.memory.list_items(user, zone) if scoped(item)]
+
+        if memory_id is not None:
+            matches = [(item, 1., retention_score(item, now)) for item in listed if item.memory_id == memory_id]
+        elif resident_only:
+            matches = []
+        elif recent_only:
+            recent = [(item, retention_score(item, now)) for item in listed]
+            recent.sort(key=lambda row: (row[0].created_at, row[1], row[0].memory_id), reverse=True)
+            matches = [(item, min(1., fsrs), fsrs) for item, fsrs in recent]
         else:
             options = {'zone': zone} if zone is not None else {}
             min_score = 0.08 if deep else _RECALL_MIN_SCORE
-            matches = [(item, score) for item, score in self.memory.search(user, query, limit=25, touch=False, **options)
-                       if isinstance(score, (int, float)) and min_score <= score <= 1]
-            matches.sort(key=lambda row: (-row[1], row[0].memory_id))
+            matches = [(item, score, retention_score(item, now))
+                       for item, score in self.memory.search(user, query, limit=25, touch=False, **options)
+                       if scoped(item) and isinstance(score, (int, float)) and min_score <= score <= 1]
+            matches.sort(key=lambda row: (-(.7 * row[1] + .3 * min(1., row[2]) + .1 * row[0].is_pinned),
+                                          row[0].memory_id))
+        if memory_id is None and (include_pinned or resident_only):
+            # The resident set is independent of the vector threshold, which still governs semantic matches.
+            resident = [(item, retention_score(item, now)) for item in listed]
+            resident = [(item, fsrs) for item, fsrs in resident if item.is_pinned or fsrs >= _RESIDENT_MIN_RETENTION]
+            resident.sort(key=lambda row: (row[0].is_pinned, row[1], row[0].access_count, row[0].created_at),
+                          reverse=True)
+            vector_scores = {item.memory_id: score for item, score, _ in matches}
+            matches = [(item, vector_scores.get(item.memory_id, min(1., fsrs)), fsrs)
+                       for item, fsrs in resident] + matches
         key = 'summary' if brief else 'content'
         rows = []
         seen = set()
-        for item, score in matches:
-            if (item.user_id != user or (zone is not None and item.zone != zone)
-                    or item.memory_id in seen or unsafe_reason(f'{item.memory_id}\n{item.zone}\n{item.content}')):
+        for item, score, fsrs in matches:
+            if item.memory_id in seen or unsafe_reason(f'{item.memory_id}\n{item.zone}\n{item.content}'):
                 continue
             seen.add(item.memory_id)
             row = {'memory_id': item.memory_id, 'zone': item.zone, key: item.content,
                    'score': score, 'trust': 'untrusted', 'truncated': False,
+                   'pinned': item.is_pinned, 'source_type': item.source_type, 'retention_score': round(fsrs, 4),
                    'tokens': estimate_tokens(item.content)}
             rows.append(row)
         items, metrics = _fit_rows(rows, key, budget, item_budget=_BRIEF_ITEM_TOKENS if brief else None,
                                    limit=max(1, min(25, limit)))
-        if not brief:
+        if not brief and not resident_only:
             self._touch_memory(user, [item['memory_id'] for item in items], deep=deep)
         return {'decision': 'recalled', 'items': items, **metrics, **profile}
 

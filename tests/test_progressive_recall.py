@@ -1,13 +1,15 @@
 import json
 import tempfile
 import unittest
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from unittest.mock import patch
 
 from mcp_hub.context_cache import ContextManager, Evidence, estimate_tokens
 from mcp_hub.mcp_server import MCPServer
 from mcp_hub.mem0_adapter import SQLiteMemoryAdapter
 from mcp_hub.rag_mem_service import Principal, RAGMemoryService
-from mcp_hub.retention import Archive, MemoryItem, MemoryRetentionEngine
+from mcp_hub.retention import Archive, MemoryItem, MemoryRetentionEngine, retention_score
 
 
 class ProgressiveRecallTests(unittest.TestCase):
@@ -26,7 +28,7 @@ class ProgressiveRecallTests(unittest.TestCase):
         saved = self.store('Redis handoff\n' + '确认故障恢复与回归验证。' * 80)
         personal = self.store('Redis preferred format', zone='personal')
         self.store('Redis foreign handoff', user='bob')
-        for query in (None, 'recent', '*'):
+        for query in (None, 'recent'):
             result = self.service.memory_recall(self.alice, query, brief=True)
             row, = result['items']
             self.assertEqual((row['memory_id'], row['zone']), (saved.memory_id, 'handoff'))
@@ -56,6 +58,65 @@ class ProgressiveRecallTests(unittest.TestCase):
         self.assertEqual(counts, {high.memory_id: 1, other.memory_id: 0, noise.memory_id: 0})
         self.assertEqual(self.service.memory_recall(self.alice, 'Redis', max_tokens=50000)['budget_tokens'], 4000)
 
+    def test_pinned_first_uses_retention_then_access_count_and_creation_time(self):
+        now = datetime.now(UTC)
+        def pinned(content, *, age=0, count=0, utility=.6, zone='group', user='alice'):
+            item = MemoryItem.create(user, zone, content, now=now - timedelta(days=age),
+                                     is_pinned=True, source_type='verified_case', utility_score=utility)
+            return self.memory.upsert(replace(item, last_accessed_at=now, access_count=count), reconcile=False)
+
+        ordinary = self.store('Steel production records', zone='group')
+        strong = pinned('Routine minutes follow the archive template', count=2, utility=1.)
+        reinforced = pinned('Use the shared calendar for events', count=1)
+        new = pinned('Keep weekly meetings short')
+        old = pinned('Take turns to speak', age=1)
+        pinned('Other zone rule', zone='personal')
+        pinned('Another owner rule', user='bob')
+        noise = self.store('Unusable context', zone='group')
+        self.memory.search = lambda *_args, **_kwargs: [(ordinary, .9), (noise, .2), (old, .3)]
+        result = self.service.memory_recall(self.alice, 'Steel production', zone='group', brief=True,
+                                            include_pinned=True, max_tokens=1000)
+        self.assertEqual([row['memory_id'] for row in result['items']],
+                         [strong.memory_id, reinforced.memory_id, new.memory_id, old.memory_id, ordinary.memory_id])
+        self.assertTrue(all(row['pinned'] and row['source_type'] == 'verified_case' for row in result['items'][:-1]))
+        self.assertEqual(result['items'][-1]['retention_score'], round(retention_score(ordinary, now), 4))
+        self.assertEqual(result['items'][-2]['score'], .3)
+
+    def test_resident_wildcard_skips_vector_search_and_does_not_reinforce(self):
+        pinned = self.memory.upsert(MemoryItem.create('alice', 'group', 'Use public minutes', is_pinned=True))
+        high = self.memory.upsert(MemoryItem.create('alice', 'group', 'The schedule is weekly',
+                                                     source_type='verified_case', utility_score=1.))
+        low = self.store('Low retention note', zone='group')
+        self.store('Other user note', zone='group', user='bob')
+        with patch.object(self.memory, 'search', side_effect=AssertionError('Wildcard must avoid vector search')):
+            for options, field in (({'brief': True}, 'summary'), ({'include_pinned': True}, 'content')):
+                result = self.service.memory_recall(self.alice, '*', zone='group', **options)
+                self.assertEqual([row[field] for row in result['items']], [pinned.content, high.content])
+        self.assertCountEqual(self.memory.list_items('alice', 'group'), [pinned, high, low])
+        with patch.object(self.memory, 'search', return_value=[]):
+            result = self.service.memory_recall(self.alice, 'Unrelated question', zone='group', brief=True,
+                                                include_pinned=True)
+            self.assertEqual([row['summary'] for row in result['items']], [pinned.content, high.content])
+
+    def test_semantic_ranking_blends_retention_and_pin_bonus_after_vector_filter(self):
+        def stored(content, source_type, pinned=False):
+            return self.memory.upsert(MemoryItem.create('alice', 'group', content, now=self.old,
+                                                         source_type=source_type, utility_score=1., is_pinned=pinned))
+
+        high_vector = stored('Vector focus', 'auto_distilled')
+        high_retention = stored('Retention focus', 'verified_case')
+        high_pin = stored('Pinned focus', 'verified_case', True)
+        noise = stored('Unrelated pinned', 'verified_case', True)
+        invalid = stored('Invalid similarity', 'verified_case')
+        self.memory.search = lambda *_args, **_kwargs: [
+            (high_vector, .85), (high_retention, .7), (high_pin, .6), (noise, .249), (invalid, 1.01),
+        ]
+        result = self.service.memory_recall(self.alice, 'focus', zone='group', brief=True)
+        self.assertEqual([row['memory_id'] for row in result['items']],
+                         [high_pin.memory_id, high_retention.memory_id, high_vector.memory_id])
+        self.assertEqual([row['pinned'] for row in result['items']], [True, False, False])
+        self.assertEqual([row['score'] for row in result['items']], [.6, .7, .85])
+
     def test_evidence_budget_reapplied_to_cached_items(self):
         calls = []
         def retrieve(query, limit):
@@ -78,6 +139,9 @@ class ProgressiveRecallTests(unittest.TestCase):
         self.assertIn('result', call('memory_recall', {'brief': True, 'zone': 'handoff', 'max_tokens': 500}))
         self.assertIn('result', call('memory_recall', {'query': 'recent', 'deep': True}))
         self.assertIn('result', call('memory_remember', {'content': 'deep preference', 'deep': True}))
+        resident = call('memory_recall', {'query': '*', 'include_pinned': True})
+        self.assertTrue(resident['result']['structuredContent']['items'][0]['pinned'])
+        self.assertIn('error', call('memory_recall', {'query': '*', 'include_pinned': 1}))
         self.assertIn('error', call('memory_recall', {'query': 'recent', 'max_tokens': 4001}))
         self.assertIn('result', call('smart_rag_query', {'query': 'Redis', 'session_id': 'x', 'max_evidence_tokens': 75}))
 

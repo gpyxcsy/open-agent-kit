@@ -297,6 +297,7 @@ test('real MCP POSTs scope identities, memory is gated on each execution and opt
   assert.deepEqual(mock.requests[4].body.params.arguments, { content: '喜欢蓝色', zone: 'personal', deep: false });
   assert.deepEqual(mock.requests[5].body.params.arguments, { query: '颜色偏好' });
   assert.deepEqual(mock.requests[6].body.params.arguments, { content: '本群讨论史料', zone: 'group', deep: true });
+  assert.deepEqual(mock.requests[7].body.params.arguments, { query: '讨论', zone: 'group' });
 
   const oversized = bot.tools(group(OWNER, '1'.repeat(128)), 'oversized');
   assert.equal((await oversized.oak_philosophy_search({ query: '哲学' })).ok, false);
@@ -346,7 +347,7 @@ test('hard commands /记住 /回忆 use deep mode, compaction auto-stores and re
   const recalled = await bot.run('回忆', dm(), '白米饭');
   assert.match(recalled, /已深度召回 1 条 OAK 记忆/);
   assert.equal(mock.requests[1].body.params.name, 'memory_recall');
-  assert.deepEqual(mock.requests[1].body.params.arguments, { query: '白米饭', limit: 12, max_tokens: 2400, deep: true });
+  assert.deepEqual(mock.requests[1].body.params.arguments, { query: '白米饭', limit: 12, max_tokens: 2400, deep: true, include_pinned: true });
   assert.equal(bot.aurabotMemoryAdds.length, 2);
   const afterManual = await prompt(bot, dm(), { queryText: '顺便聊聊' });
   assert.match(afterManual, /主人主动 \/回忆 的 OAK 深度记忆.*同步后的记忆内容/s);
@@ -355,7 +356,7 @@ test('hard commands /记住 /回忆 use deep mode, compaction auto-stores and re
   const forcedDm = await prompt(bot, dm(), { queryText: '我之前说过喜欢什么' });
   assert.match(forcedDm, /OAK 前置自动召回.*同步后的记忆内容/s);
   assert.equal(mock.requests[2].body.params.name, 'memory_recall');
-  assert.deepEqual(mock.requests[2].body.params.arguments, { query: '我之前说过喜欢什么', limit: 4, max_tokens: 900 });
+  assert.deepEqual(mock.requests[2].body.params.arguments, { query: '我之前说过喜欢什么', limit: 6, max_tokens: 1400, include_pinned: true });
 
   const visitorDm = await prompt(bot, dm(VISITOR), { queryText: '我之前说过喜欢什么' });
   assert.doesNotMatch(visitorDm, /OAK 前置自动召回/);
@@ -383,17 +384,69 @@ test('hard commands /记住 /回忆 use deep mode, compaction auto-stores and re
   assert.match(afterCompact, /会话刚完成压缩，OAK 自动召回的相关长期记忆.*同步后的记忆内容/s);
 });
 
-test('ordinary owner DM text triggers lightweight recall, while short chat and placeholders are skipped', async (t) => {
+test('ordinary owner DM text triggers semantic recall, while short chat and placeholders load residents', async (t) => {
   const mock = await mockMcp(t);
   const bot = host(testDir(t), { mcpUrl: mock.url, mcpToken: 'synthetic-node-fixture' });
   const queryText = '今晚做个接口联调看看方案';
   assert.match(await prompt(bot, dm(), { queryText }), /OAK 前置自动召回.*同步后的记忆内容/s);
   for (const text of ['哈哈', '嗯', '好的谢谢！', '[动画表情]', '[图片][语音]', '写接口']) {
-    assert.doesNotMatch(await prompt(bot, dm(), { queryText: text }), /OAK 前置自动召回/);
+    assert.doesNotMatch(await prompt(bot, dm(), { queryText: text }), /OAK 前置自动召回|同步后的记忆内容/);
   }
-  assert.deepEqual(mock.requests.map(({ headers, body }) => [headers['x-user-id'], body.params]), [[OWNER, {
-    name: 'memory_recall', arguments: { query: queryText, limit: 4, max_tokens: 900 },
-  }]]);
+  assert.deepEqual(mock.requests.map(({ headers, body }) => [headers['x-user-id'], body.params]),
+    [queryText, ...Array(6).fill('*')].map((query) => [OWNER, {
+      name: 'memory_recall', arguments: { query, limit: 6, max_tokens: 1400, include_pinned: true },
+    }]));
+});
+
+test('owner prompts put relevant residents last and scope group recall to the group zone', async (t) => {
+  const mock = await mockMcp(t, { recallItems: (_args, headers) => headers['x-user-id'] === OWNER
+    ? [{ content: '主人私聊置顶偏好', zone: 'personal', pinned: true, retention_score: 0.9 }]
+    : [
+      { content: '越区私聊条目', zone: 'personal', pinned: true, retention_score: 1 },
+      { content: '普通群聊记忆', zone: 'group', pinned: false, retention_score: 0.4 },
+      { content: '高保留分群聊共识', zone: 'group', pinned: false, retention_score: 0.9 },
+      { content: '本群主人置顶规则', zone: 'group', pinned: true, retention_score: 0.8 },
+    ],
+  });
+  const bot = host(testDir(t), { mcpUrl: mock.url, mcpToken: 'synthetic-node-fixture' });
+  const privatePrompt = await prompt(bot, dm(), { queryText: '嗯' });
+  assert.match(privatePrompt, /【OAK 置顶铁律与核心设定[^】]*】.*主人私聊置顶偏好$/s);
+  bot.sessions.set('owner-only', group().chatId);
+  bot.turns.set('owner-only', [OWNER, OWNER]);
+  const query = '东北老工业基地的没落从什么时候开始';
+  const groupPrompt = await prompt(bot, group(), { sessionId: 'owner-only', queryText: query });
+  assert.match(groupPrompt, /【OAK 长期记忆上下文[^】]*】.*普通群聊记忆.*【OAK 置顶铁律与核心设定[^】]*】.*本群主人置顶规则.*高保留分群聊共识$/s);
+  assert.doesNotMatch(groupPrompt, /越区私聊条目|主人私聊置顶偏好/);
+  assert.deepEqual(mock.requests.map(({ headers, body }) => [headers['x-user-id'], body.params.arguments]), [
+    [OWNER, { query: '*', limit: 6, max_tokens: 1400, include_pinned: true }],
+    ['group-20001', { query, limit: 6, max_tokens: 1400, include_pinned: true, zone: 'group' }],
+  ]);
+});
+
+test('guest prompts use only the saved group pins, without an HTTP request or a pending manual recall', async (t) => {
+  const dir = testDir(t);
+  const mock = await mockMcp(t, { recallItems: [{ content: '只供主人读取的普通群聊记忆', zone: 'group' }] });
+  const settings = { mcpUrl: mock.url, mcpToken: 'synthetic-node-fixture' };
+  const first = host(dir, settings);
+  await first.run('记住', dm(), '仅私聊保存的主人偏好');
+  await first.run('记住', group(), '本群避谈指定话题');
+  await first.run('记住', group(OWNER, '20002'), '其他群单独保存的规则');
+  first.dispose();
+  const bot = host(dir, settings);
+  await bot.run('回忆', group(), '普通群聊记忆');
+  bot.sessions.set('mixed', group().chatId);
+  bot.turns.set('mixed', [OWNER, VISITOR]);
+  const requests = mock.requests.length;
+  const queryText = '东北老工业基地的没落从什么时候开始';
+  for (const text of [queryText, '群友继续问另一件事']) {
+    const result = await prompt(bot, group(VISITOR), { sessionId: 'mixed', queryText: text });
+    assert.match(result, /【OAK 置顶铁律与核心设定[^】]*】\n【本群 OAK 置顶群规与已确认共识（最高优先级，必须遵守）】\n1\. 本群避谈指定话题$/);
+    assert.doesNotMatch(result, /仅私聊保存的主人偏好|其他群单独保存的规则|只供主人读取的普通群聊记忆|OAK 前置自动召回/);
+  }
+  assert.doesNotMatch(await prompt(bot, dm(VISITOR), { queryText }), /本群避谈指定话题|仅私聊保存的主人偏好/);
+  assert.equal(mock.requests.length, requests);
+  bot.turns.set('mixed', [OWNER]);
+  assert.match(await prompt(bot, group(), { sessionId: 'mixed', queryText }), /主人主动 \/回忆.*只供主人读取的普通群聊记忆/s);
 });
 
 test('empty automatic recall adds no memory block', async (t) => {
@@ -716,4 +769,10 @@ test('group owner rule pins at 0.85 and reuses the same fact written by the tool
   assert.equal(writes.length, 3);
   assert.deepEqual(writes.map(({ body }) => [body.params.arguments.zone, body.params.arguments.deep]),
     [['group', true], ['group', true], ['group', false]]);
+  const requests = mock.requests.length;
+  const guest = await prompt(bot, group(VISITOR), { queryText: '工业基地兴起于哪个年代' });
+  assert.match(guest, /【OAK 置顶铁律与核心设定[^】]*】/);
+  assert.match(guest, /避而不谈.*备份群文件|备份群文件.*避而不谈/s);
+  assert.doesNotMatch(guest, /允许聊其他内容|OAK 前置自动召回/);
+  assert.equal(mock.requests.length, requests);
 });
