@@ -24,6 +24,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from mcp_hub.mcp_server import build_service
 from mcp_hub.mem0_adapter import Mem0Adapter
 from mcp_hub.milvus_backend import PHILOSOPHY_COLLECTION
+from mcp_hub.parent_store import PARENT_STORE_FILENAME, ParentStore
 from mcp_hub.rag_mem_service import MEMORY_COLLECTION, Principal
 from mcp_hub.retention import (
     DEFAULT_BOOST, DEFAULT_COOLDOWN_HOURS, DEFAULT_PRUNE_MIN_SCORE, DEEP_BOOST,
@@ -51,6 +52,16 @@ class Scope(BaseModel):
     model_config = ConfigDict(extra='forbid', strict=True)
     user_id: str
     zone: str = 'personal'
+
+
+class MemoryArchiveRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid', strict=True)
+    user_id: str
+    zone: str = Field('personal', min_length=1, max_length=96)
+    memory_id: str | None = None
+    promote_all: bool = False
+    min_score: float = Field(DEFAULT_PRUNE_MIN_SCORE, ge=0, le=1)
+    max_items: int = Field(500, ge=0, le=10000)
 
 
 class MemoryFields(BaseModel):
@@ -314,6 +325,89 @@ def create_app(store=None, service=None, *, admin_token=None, gateway_token=None
     @api.post('/api/retention/prune', dependencies=admin)
     def prune(scope: Scope):
         return service.run_retention_prune(Principal(scope.user_id, scope.user_id), zone=scope.zone)
+
+    @api.post('/api/memory/archive-now', dependencies=admin)
+    def archive_now(body: MemoryArchiveRequest):
+        user_id = safe_identifier(body.user_id)
+        zone = safe_identifier(body.zone)
+        retention = getattr(service, 'retention', None)
+        if retention is None:
+            raise HTTPException(503, 'Retention archive unavailable')
+        if body.memory_id is not None:
+            memory_id = safe_identifier(body.memory_id)
+            target = next((item for item in service.memory.list_items(user_id, zone) if item.memory_id == memory_id), None)
+            if target is None:
+                raise HTTPException(404, 'Memory not found')
+            changed = retention.archive.save(target, retention.sync_archive)
+            if changed:
+                store.increment_epoch()
+            return JSONResponse({'promoted': [memory_id] if changed else [], 'already_archived': not changed,
+                                 'deleted': [], 'protected': int(target.is_pinned or target.source_type == 'verified_case'),
+                                 'archive_count': retention.archive.count_items(user_id),
+                                 'kb_epoch': store.get_config()['kb_epoch']}, headers=_NO_STORE)
+        if body.promote_all:
+            promoted, skipped = [], 0
+            for item in service.memory.list_items(user_id, zone):
+                if retention.archive.save(item, retention.sync_archive):
+                    promoted.append(item.memory_id)
+                else:
+                    skipped += 1
+            if promoted:
+                store.increment_epoch()
+            return JSONResponse({'promoted': promoted, 'already_archived': skipped, 'deleted': [], 'protected': 0,
+                                 'archive_count': retention.archive.count_items(user_id),
+                                 'kb_epoch': store.get_config()['kb_epoch']}, headers=_NO_STORE)
+        result = retention.prune_and_archive(user_id, zone, max_items=body.max_items, min_score=body.min_score)
+        return JSONResponse({**result, 'archive_count': retention.archive.count_items(user_id),
+                             'kb_epoch': store.get_config()['kb_epoch']}, headers=_NO_STORE)
+
+    @api.get('/api/corpus/stats', dependencies=admin)
+    def corpus_stats():
+        data_root = Path(os.getenv('OAK_DATA_DIR', str(Path(store.path).parent))).resolve()
+        collection = os.getenv('OAK_DOCS_COLLECTION') or getattr(service, 'document_namespace', PHILOSOPHY_COLLECTION)
+        parent_stats = {'parents': 0, 'chunks': 0, 'works': 0}
+        backend = getattr(service, 'document_backend', None)
+        parent_store = getattr(backend, 'parent_store', None)
+        if parent_store is None:
+            parent_path = getattr(backend, 'parent_store_path', None) or (data_root / PARENT_STORE_FILENAME)
+            if Path(parent_path).is_file():
+                parent_store = ParentStore(parent_path, read_only=True)
+        if parent_store is not None:
+            try:
+                parent_stats = parent_store.stats()
+            except Exception:
+                pass
+        manifest_path = data_root / 'philosophy_manifest.json'
+        manifest_works, manifest_chunks = 0, 0
+        if manifest_path.is_file():
+            try:
+                manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+                files = manifest.get('files', {})
+                if isinstance(files, dict):
+                    manifest_works = len(files)
+                    manifest_chunks = sum(len(entry.get('chunk_ids', ())) for entry in files.values() if isinstance(entry, dict))
+            except Exception:
+                pass
+        milvus_rows = None
+        client = getattr(backend, 'client', None)
+        if client is not None and hasattr(client, 'get_collection_stats'):
+            try:
+                raw_stats = client.get_collection_stats(collection_name=collection)
+                if isinstance(raw_stats, dict) and 'row_count' in raw_stats:
+                    milvus_rows = int(raw_stats['row_count'])
+            except Exception:
+                pass
+        child_count = milvus_rows if milvus_rows is not None else max(parent_stats['chunks'], manifest_chunks)
+        work_count = max(parent_stats['works'], manifest_works)
+        return JSONResponse({
+            'collection': collection,
+            'child_chunks': child_count,
+            'parent_count': parent_stats['parents'],
+            'work_count': work_count,
+            'milvus_rows': milvus_rows,
+            'manifest_chunks': manifest_chunks,
+            'kb_epoch': store.get_config().get('kb_epoch', 0),
+        }, headers=_NO_STORE)
 
     @api.get('/api/my/access')
     def get_my_access(identity: Identity = Depends(require_roles('member'))):

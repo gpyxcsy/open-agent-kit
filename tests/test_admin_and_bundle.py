@@ -473,6 +473,41 @@ class AdminTests(unittest.TestCase):
         self.assertEqual(self.service.retention.archive.list_items('alice'), [])
         self.assertFalse((self.service.retention.archive.root / 'personal' / f'{memory_id}.md').exists())
 
+    def test_manual_archive_now_and_live_corpus_stats(self):
+        created = self.client.post('/api/memory', headers=self.auth, json={
+            'user_id': 'group-658523573', 'zone': 'group', 'content': '测试群组主动归档条目',
+            'source_type': 'user_explicit', 'utility_score': .8, 'stability_days': 30,
+        })
+        self.assertEqual(created.status_code, 201)
+        mid = created.json()['memory_id']
+        res = self.client.post('/api/memory/archive-now', headers=self.auth, json={
+            'user_id': 'group-658523573', 'zone': 'group', 'promote_all': True,
+        })
+        self.assertEqual(res.status_code, 200)
+        body = res.json()
+        self.assertEqual(body['promoted'], [mid])
+        self.assertEqual(body['archive_count'], 1)
+        # Second call sees it already archived
+        res2 = self.client.post('/api/memory/archive-now', headers=self.auth, json={
+            'user_id': 'group-658523573', 'zone': 'group', 'memory_id': mid,
+        })
+        self.assertEqual(res2.status_code, 200)
+        self.assertTrue(res2.json()['already_archived'])
+
+        from mcp_hub.parent_store import ParentStore
+        pstore = ParentStore(self.root / 'parent_store.sqlite')
+        pstore.upsert_mappings([
+            {'chunk_id': 'c1', 'parent_id': 'p1', 'parent_text': '父文本一号', 'work_id': 'w1', 'source_path': 'a.md', 'block_order': 1},
+            {'chunk_id': 'c2', 'parent_id': 'p1', 'parent_text': '父文本一号', 'work_id': 'w1', 'source_path': 'a.md', 'block_order': 2},
+            {'chunk_id': 'c3', 'parent_id': 'p2', 'parent_text': '父文本二号', 'work_id': 'w2', 'source_path': 'b.md', 'block_order': 1},
+        ])
+        stats = self.client.get('/api/corpus/stats', headers=self.auth)
+        self.assertEqual(stats.status_code, 200)
+        sdata = stats.json()
+        self.assertEqual(sdata['parent_count'], 2)
+        self.assertEqual(sdata['child_chunks'], 3)
+        self.assertEqual(sdata['work_count'], 2)
+
     def test_profiles_archive_memory_and_drafts(self):
         profile = {'user_id': 'alice', 'display_name': 'Alice', 'style_note': 'Short answers'}
         self.assertEqual(self.client.put('/api/profiles', headers=self.auth, json=profile).status_code, 200)

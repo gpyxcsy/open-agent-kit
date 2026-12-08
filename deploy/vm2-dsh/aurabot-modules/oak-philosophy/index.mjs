@@ -627,12 +627,14 @@ class OakContextExtractor {
       const silence = now - row.lastMsgAt >= EXTRACT_SILENCE_MS;
       if (!chatId && humans.length < minimum && !silence && batch.length < EXTRACT_BATCH_LIMIT) continue;
       const hasSignal = hasExtractionSignal(humans);
-      if (!hasSignal) {
+      if (!chatId && !hasSignal) {
         this.commit(row.chatId, batch.at(-1).seq, now, row.lastExtractAt);
         continue;
       }
       const meaningful = humans.some(({ text }) => /[\p{L}\p{N}]/u.test(effectiveChatText(text)));
-      if (chatId || humans.length >= minimum || (silence && meaningful)) ready.push({ row, batch, scope, humans, firstAt });
+      if ((chatId && meaningful) || (hasSignal && (humans.length >= minimum || (silence && meaningful)))) {
+        ready.push({ row, batch, scope, humans, firstAt });
+      }
     }
     ready.sort((a, b) => a.firstAt - b.firstAt || b.humans.length - a.humans.length);
     let result = { state: 'empty', written: 0 };
@@ -995,12 +997,24 @@ export default {
       return `已深度召回 ${items.length} 条 OAK 记忆（已强化半衰期，并带入下轮上下文）：\n${lines.slice(0, 1200)}`;
     }, true);
 
-    command('提炼', ['extract', '总结记忆'], '立即提炼当前聊天新增对话并写入 OAK', async (_arg, _msg, key) => {
-      const { state, written } = await extractor.run(key);
+    command('提炼', ['extract', '总结记忆'], '立即提炼当前聊天或指定会话的新增对话并写入 OAK（可附群号/QQ/private:QQ/group:群号）', async (arg, _msg, key) => {
+      const target = oneLine(arg, 160);
+      let targetKey = key;
+      if (target) {
+        if (QQ_CHAT.test(target)) {
+          targetKey = target;
+        } else if (QQ.test(target)) {
+          targetKey = api.isOwner(target) ? `private:${target}` : `group:${target}`;
+        } else {
+          return '目标格式无效：请直接发 `/提炼` 提炼当前聊天，或写 `/提炼 group:群号` / `/提炼 群号` / `/提炼 private:QQ号`。';
+        }
+        if (!extractor.scope(targetKey)) return `无法确认或无权操作目标会话：${targetKey}。`;
+      }
+      const { state, written } = await extractor.run(targetKey);
       if (state === 'disabled') return 'AI 上下文提炼未启用或后台模型不可用。';
-      if (state === 'empty') return '当前聊天没有待提炼的实质发言，写入 0 条 OAK 记忆。';
-      if (state === 'invalid' || state === 'failed') return '本次后台模型提炼失败，写入 0 条 OAK 记忆。';
-      return `提炼完成，写入 ${written} 条 OAK 记忆。`;
+      if (state === 'empty') return `目标会话（${targetKey}）当前没有待提炼的实质发言，写入 0 条 OAK 记忆。`;
+      if (state === 'invalid' || state === 'failed') return `目标会话（${targetKey}）本次后台模型提炼失败，写入 0 条 OAK 记忆。`;
+      return `已对 ${targetKey} 完成提炼并写入 ${written} 条 OAK 记忆。`;
     }, true);
 
     const addCommon = (text) => `${text ?? ''}\n\n${COMMON}`;

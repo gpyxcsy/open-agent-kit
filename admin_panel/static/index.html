@@ -54,13 +54,13 @@ body {
   min-height: 100svh;
   font-variant-numeric: tabular-nums;
   -webkit-font-smoothing: antialiased;
-  background:
-    radial-gradient(ellipse 68rem 34rem at 82% -4rem, rgba(167, 243, 216, .48), transparent 65%),
-    radial-gradient(ellipse 46rem 28rem at 12% 18rem, rgba(209, 245, 234, .44), transparent 70%),
-    linear-gradient(rgba(11, 135, 120, .042) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(11, 135, 120, .042) 1px, transparent 1px),
-    var(--bg);
-  background-size: auto, auto, 32px 32px, 32px 32px, auto;
+  background-color: var(--bg);
+  background-image:
+    radial-gradient(ellipse 68rem 34rem at 82% -4rem, rgba(167, 243, 216, .34), transparent 65%),
+    radial-gradient(ellipse 46rem 28rem at 12% 18rem, rgba(209, 245, 234, .32), transparent 70%),
+    repeating-linear-gradient(90deg, rgba(11, 135, 120, .055) 0 4px, transparent 4px 10px),
+    repeating-linear-gradient(0deg, rgba(11, 135, 120, .038) 0 1px, transparent 1px 16px);
+  background-size: auto, auto, 100% 100%, 100% 100%;
 }
 
 code {
@@ -346,12 +346,12 @@ h3 { font-size: .96rem; font-weight: 680; }
   justify-items: center;
   align-items: center;
   width: 100%;
-  min-height: 240px;
+  min-height: 280px;
   overflow: hidden;
   border-radius: 18px;
-  border: 1px solid rgba(11, 135, 120, .25);
-  background: radial-gradient(ellipse at 50% 52%, #e4fffb 0%, #cceee8 56%, #bee2da 100%);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .8);
+  border: 1px solid rgba(11, 135, 120, .2);
+  background: radial-gradient(ellipse at 50% 52%, rgba(228, 255, 251, .92) 0%, rgba(212, 244, 238, .82) 56%, rgba(196, 235, 226, .74) 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .85);
 }
 
 .hero-stage::before {
@@ -360,7 +360,7 @@ h3 { font-size: .96rem; font-weight: 680; }
   z-index: -1;
   inset: 0;
   pointer-events: none;
-  background: repeating-radial-gradient(ellipse at 50% 54%, transparent 0 26px, rgba(11, 135, 120, .1) 27px 28px, transparent 29px 48px);
+  background: radial-gradient(circle at 50% 52%, rgba(35, 173, 152, .16), transparent 64%);
 }
 
 .hero-stage::after {
@@ -369,11 +369,10 @@ h3 { font-size: .96rem; font-weight: 680; }
   z-index: -1;
   inset: 0;
   pointer-events: none;
-  opacity: .42;
+  opacity: .38;
   background:
-    linear-gradient(rgba(11, 135, 120, .12) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(11, 135, 120, .12) 1px, transparent 1px);
-  background-size: 26px 26px;
+    repeating-linear-gradient(90deg, rgba(11, 135, 120, .14) 0 4px, transparent 4px 10px),
+    repeating-linear-gradient(0deg, rgba(11, 135, 120, .12) 0 4px, transparent 4px 10px);
 }
 
 .stage-art {
@@ -552,9 +551,11 @@ h3 { font-size: .96rem; font-weight: 680; }
 
 @keyframes blink { 50% { opacity: .18; } }
 
-/* Interlude Signal Strip */
-.interlude { grid-column: 1 / -1; width: 100%; display: grid; align-items: center; grid-template-columns: minmax(0, 1fr) auto; gap: 14px; min-height: 48px; padding: 4px 14px; border: 1px dashed rgba(11, 135, 120, .35); border-radius: 14px; background: repeating-linear-gradient(90deg, rgba(11, 135, 120, .06) 0 1px, transparent 1px 12px), #edf9f4; }
-.interlude canvas { width: 100%; height: 40px; }
+/* Interlude Signal Strip & Live Corridor */
+.interlude { grid-column: 1 / -1; width: 100%; display: grid; align-items: center; grid-template-columns: minmax(0, 1fr) auto; gap: 14px; min-height: 54px; padding: 6px 14px; border: 1px dashed rgba(11, 135, 120, .32); border-radius: 16px; background: repeating-linear-gradient(90deg, rgba(11, 135, 120, .06) 0 4px, transparent 4px 10px), rgba(244, 251, 248, .92); }
+.interlude canvas { width: 100%; height: 46px; }
+.corridor-strip { margin-top: 16px; grid-column: 1 / -1; width: 100%; display: grid; align-items: center; grid-template-columns: minmax(0, 1fr) auto; gap: 14px; min-height: 52px; padding: 6px 14px; border: 1px dashed rgba(11, 135, 120, .28); border-radius: 14px; background: rgba(244, 251, 248, .88); }
+.corridor-strip canvas { width: 100%; height: 42px; display: block; }
 
 .pixel-link {
   display: inline-flex;
@@ -624,6 +625,13 @@ h3 { font-size: .96rem; font-weight: 680; }
   border: 1px solid var(--line);
   border-radius: 10px;
   background: var(--surface);
+  transition: transform .18s ease, border-color .18s ease, box-shadow .18s ease;
+}
+
+.arch-node:hover {
+  transform: translateY(-2px);
+  border-color: rgba(11, 135, 120, .35);
+  box-shadow: 0 8px 18px -12px rgba(6, 107, 96, .45);
 }
 
 .arch-node-k {
@@ -645,6 +653,46 @@ h3 { font-size: .96rem; font-weight: 680; }
   font-size: .77rem;
   color: var(--muted);
   line-height: 1.45;
+}
+
+.live-telemetry {
+  margin-top: 10px;
+  padding-top: 9px;
+  border-top: 1px dashed rgba(11, 135, 120, .2);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  font: 600 .73rem/1.4 var(--mono);
+  color: var(--muted);
+}
+
+.live-telemetry strong { color: var(--action); }
+
+.archive-drawer {
+  margin-top: 12px;
+  padding: 13px 14px;
+  border: 1px solid rgba(11, 135, 120, .24);
+  border-radius: 12px;
+  background: linear-gradient(120deg, rgba(232, 243, 239, .58), rgba(255, 255, 255, .94));
+  display: grid;
+  gap: 10px;
+}
+
+.archive-drawer-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.archive-drawer-head strong { font-size: .86rem; color: var(--text); }
+.archive-drawer-head small { color: var(--muted); font-size: .77rem; }
+
+.pixel-matrix-canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
 }
 
 /* Forms, Controls & Buttons */
@@ -1230,17 +1278,17 @@ button:disabled { opacity: .62; cursor: wait; }
       <div class="arch-strip" aria-label="全库检索架构一览">
         <div class="arch-head">
           <span class="arch-title"><span class="arch-badge">RAG ENGINE</span>全库检索架构一览 · Parent-Child 父子检索</span>
-          <span class="tag">Milvus HNSW + BM25 + RRF + BGE Rerank</span>
+          <span class="tag" id="corpus-live-tag">Milvus HNSW + BM25 + RRF + BGE Rerank</span>
         </div>
         <div class="arch-nodes">
           <div class="arch-node">
             <span class="arch-node-k">01 · CHILD INDEX</span>
-            <strong>35 万 BGE 子卡</strong>
+            <strong id="corpus-child-count">— BGE 子卡</strong>
             <p>400-token 精细切分进 Milvus 向量库，保障语义高精度命中。</p>
           </div>
           <div class="arch-node">
             <span class="arch-node-k">02 · PARENT STORE</span>
-            <strong>6.1 万完整父文</strong>
+            <strong id="corpus-parent-count">— 完整父文</strong>
             <p>2000 字上下文完整父文落盘 SSD，命中子卡后自动回溯原文语境。</p>
           </div>
           <div class="arch-node">
@@ -1253,6 +1301,12 @@ button:disabled { opacity: .62; cursor: wait; }
             <strong>BGE 精排与过滤</strong>
             <p>交叉编码器重排序后注入提示词，确保哲学原典引用忠实可溯。</p>
           </div>
+        </div>
+        <div class="live-telemetry" id="corpus-live-telemetry">
+          <span>集合：<strong id="corpus-collection-name">—</strong></span>
+          <span>已索引典籍：<strong id="corpus-work-count">—</strong> 部</span>
+          <span>实时子卡：<strong id="corpus-child-exact">—</strong></span>
+          <span>实时父文：<strong id="corpus-parent-exact">—</strong></span>
         </div>
       </div>
 
@@ -1354,10 +1408,36 @@ button:disabled { opacity: .62; cursor: wait; }
         <div class="actions">
           <button type="submit">检索记录</button>
           <button class="secondary" id="lookup-admin" type="button">查 admin</button>
+          <button class="secondary" id="archive-now" type="button">主动归档当前 ID</button>
           <button class="secondary" id="prune" type="button">淘汰低频记忆</button>
           <button class="secondary" id="rebuild" type="button">重建归档索引</button>
         </div>
       </form>
+
+      <div class="archive-drawer" aria-label="按指定 ID 主动归档测试工具">
+        <div class="archive-drawer-head">
+          <strong>按身份与分区主动归档（测试 / 运维工具）</strong>
+          <small>无需等待定时周期，直接针对任意用户或群 ID（如 <code>group-658523573</code>）将当前活跃记忆晋升写入 Markdown 冷归档并同步远端。</small>
+        </div>
+        <div class="fields">
+          <label>归档模式
+            <select id="archive-mode">
+              <option value="promote_all">全量晋升写入冷归档（保留活跃库，方便测试）</option>
+              <option value="prune_and_archive">按 FSRS 阈值执行一次晋升 + 淘汰</option>
+            </select>
+          </label>
+          <label>快速选择已有身份
+            <select id="archive-owner-select">
+              <option value="">— 从上方所有者索引选择 —</option>
+            </select>
+          </label>
+        </div>
+      </div>
+
+      <div class="corridor-strip" aria-hidden="true">
+        <canvas width="720" height="44" data-corridor="vault"></canvas>
+        <a class="pixel-link" href="/memory-studio">NEXT 记忆观测台 ↗</a>
+      </div>
 
       <div class="vault-lists" id="vault-results" hidden>
         <div>
@@ -1390,10 +1470,10 @@ button:disabled { opacity: .62; cursor: wait; }
         </div>
         <label>自定义性格提示词<textarea rows="3" name="custom_persona_prompt" maxlength="8000" placeholder="可选：附加额外指令或输出约束"></textarea></label>
         <div class="checks">
-          <label class="switch"><input type="checkbox" name="read_comments">读取评论</label>
+          <label class="switch" hidden><input type="checkbox" name="read_comments">读取评论</label>
           <label class="switch"><input type="checkbox" name="use_memory">使用记忆</label>
           <label class="switch"><input type="checkbox" name="allow_base_model">允许通用推理</label>
-          <label class="switch"><input type="checkbox" name="auto_reply_tieba">自动回复贴吧</label>
+          <label class="switch" hidden><input type="checkbox" name="auto_reply_tieba">自动回复贴吧</label>
         </div>
         <div class="actions">
           <button type="submit">保存配置</button>
@@ -1632,9 +1712,36 @@ function stageScenes() {
     const x = still ? 0 : stage.x;
     const y = still ? 0 : stage.y;
     const float = hero && !still ? Math.sin(time / 920) * 4 : 0;
+    if (hero) {
+      drawHeroBackdrop(ctx, width, height, x, y, time, still);
+    }
     drawMascot(ctx, width / 2 + x * 10, height / 2 + 5 + y * 5 + float - bounce,
       width - 36, height - (hero ? 58 : 44), x * .048);
     if (hero && !still) drawSparkles(ctx, width, height, stage, time);
+  }
+
+  function drawHeroBackdrop(ctx, width, height, px, py, time, still) {
+    // Pixel-matrix aurora grid echoing the VibeAI / dot-matrix craft aesthetic
+    const step = 10;
+    const cols = Math.floor(width / step);
+    const rows = Math.floor(height / step);
+    const cx = width * 0.5 + px * 18;
+    const cy = height * 0.5 + py * 14;
+    const maxR = Math.hypot(width * 0.52, height * 0.52);
+    for (let r = 0; r < rows; r++) {
+      const y = r * step + 4;
+      for (let c = 0; c < cols; c++) {
+        const x = c * step + 4;
+        const dist = Math.hypot(x - cx, y - cy);
+        const norm = Math.min(1, dist / maxR);
+        const wave = still ? 0.5 : (Math.sin(dist * 0.045 - time * 0.0022) + 1) * 0.5;
+        const alpha = Math.max(0.03, (1 - norm * 0.85) * (0.08 + wave * 0.14));
+        ctx.fillStyle = (c + r) % 3 === 0
+          ? `rgba(11, 135, 120, ${alpha.toFixed(3)})`
+          : `rgba(35, 173, 152, ${(alpha * 0.72).toFixed(3)})`;
+        ctx.fillRect(x, y, 4, 4);
+      }
+    }
   }
 
   function tick(time) {
@@ -1719,6 +1826,79 @@ function stageScenes() {
   }
   mascot.addEventListener('load', refresh, { once: true });
   mascot.src = MASCOT_URI;
+}
+
+function corridorScenes() {
+  const canvases = [...document.querySelectorAll('canvas[data-corridor]')];
+  if (!canvases.length) return;
+  const mascot = new Image();
+  let frame = 0;
+
+  function drawCorridor(canvas, time, still) {
+    const width = canvas.clientWidth || 720;
+    const height = canvas.clientHeight || 44;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const pw = Math.round(width * dpr);
+    const ph = Math.round(height * dpr);
+    if (canvas.width !== pw) canvas.width = pw;
+    if (canvas.height !== ph) canvas.height = ph;
+    const ctx = canvas.getContext('2d');
+    ctx.setTransform(pw / width, 0, 0, ph / height, 0, 0);
+    ctx.clearRect(0, 0, width, height);
+
+    const trackY = height - 9;
+    ctx.strokeStyle = 'rgba(11, 135, 120, .35)';
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([4, 5]);
+    ctx.beginPath();
+    ctx.moveTo(8, trackY);
+    ctx.lineTo(width - 8, trackY);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Data nodes along the corridor track (reminiscent of VibeAI pixel journey milestones)
+    const nodes = [0.08, 0.34, 0.62, 0.88];
+    const t = still ? 0.5 : (1 - Math.cos(time / 2400)) / 2;
+    const walkerX = 28 + (width - 56) * t;
+    for (const [idx, ratio] of nodes.entries()) {
+      const nx = width * ratio;
+      const active = Math.abs(walkerX - nx) < 36;
+      ctx.fillStyle = active ? '#0b8778' : 'rgba(11, 135, 120, .28)';
+      ctx.fillRect(nx - 4, trackY - 4, 8, 8);
+      if (active) {
+        ctx.fillStyle = '#6ee7c8';
+        ctx.fillRect(nx - 2, trackY - 2, 4, 4);
+      }
+      // Subtle floating pixel block over nodes
+      const bob = still ? 0 : Math.sin(time / 420 + idx * 1.4) * 2.5;
+      ctx.fillStyle = idx % 2 ? 'rgba(233, 201, 138, .85)' : 'rgba(35, 173, 152, .75)';
+      ctx.fillRect(nx - 3, trackY - 19 + bob, 6, 6);
+    }
+
+    if (mascot.naturalWidth) {
+      const size = Math.min(28, height - 12);
+      const hop = still ? 0 : Math.abs(Math.sin(time / 160)) * 4;
+      const scale = Math.min(size / mascot.naturalWidth, size / mascot.naturalHeight);
+      const mw = mascot.naturalWidth * scale;
+      const mh = mascot.naturalHeight * scale;
+      ctx.drawImage(mascot, walkerX - mw / 2, trackY - mh - 2 - hop, mw, mh);
+    }
+  }
+
+  function tick(time) {
+    frame = 0;
+    if (document.hidden) return;
+    const still = reducedMotion.matches;
+    for (const canvas of canvases) {
+      if (canvas.offsetParent !== null) drawCorridor(canvas, time, still);
+    }
+    if (!still) frame = requestAnimationFrame(tick);
+  }
+  const start = () => { if (!frame) frame = requestAnimationFrame(tick); };
+  mascot.addEventListener('load', start, { once: true });
+  mascot.src = MASCOT_URI;
+  window.addEventListener('resize', start);
+  document.addEventListener('visibilitychange', start);
 }
 
 function stageMessage() {
@@ -2038,12 +2218,44 @@ async function loadProfiles() {
   });
 }
 
+function formatCompactZh(value) {
+  if (!Number.isFinite(value)) return '—';
+  if (value >= 10000) return `${(value / 10000).toFixed(value >= 100000 ? 1 : 2)} 万`;
+  return value.toLocaleString('zh-CN');
+}
+
+async function loadCorpusStats() {
+  const revision = viewRevision;
+  try {
+    const stats = await api('/api/corpus/stats');
+    if (revision !== viewRevision) return;
+    byId('corpus-child-count').textContent = `${formatCompactZh(stats.child_chunks)} BGE 子卡`;
+    byId('corpus-parent-count').textContent = `${formatCompactZh(stats.parent_count)} 完整父文`;
+    byId('corpus-collection-name').textContent = stats.collection || '—';
+    byId('corpus-work-count').textContent = Number(stats.work_count || 0).toLocaleString('zh-CN');
+    byId('corpus-child-exact').textContent = Number(stats.child_chunks || 0).toLocaleString('zh-CN');
+    byId('corpus-parent-exact').textContent = Number(stats.parent_count || 0).toLocaleString('zh-CN');
+  } catch {
+    byId('corpus-child-count').textContent = '实时检索就绪';
+    byId('corpus-parent-count').textContent = '父子映射就绪';
+  }
+}
+
 async function loadMemorySummary() {
   const revision = viewRevision;
   const request = ++summaryRequest;
   const { owners, total, collection } = await api('/api/memory/summary');
   if (revision !== viewRevision || request !== summaryRequest) return;
   byId('memory-summary').textContent = `${collection} · ${new Set(owners.map(owner => owner.user_id)).size} 个身份 · ${total} 条记忆`;
+  const ownerSelect = byId('archive-owner-select');
+  if (ownerSelect) {
+    const prev = ownerSelect.value;
+    ownerSelect.replaceChildren(new Option('— 从上方所有者索引选择 —', ''));
+    for (const owner of owners) {
+      ownerSelect.append(new Option(`${owner.user_id} / ${owner.zone} (${owner.count} 条)`, `${owner.user_id}\0${owner.zone}`));
+    }
+    if (prev) ownerSelect.value = prev;
+  }
   const tags = document.createDocumentFragment();
   for (const owner of owners) {
     const button = document.createElement('button');
@@ -2103,7 +2315,16 @@ function renderMemory(items, refresh) {
       metadata.append(pair);
     }
     row.append(metadata);
-    recordActions(row, ['删除', async () => {
+    recordActions(row, ['归档', async () => {
+      const revision = viewRevision;
+      const request = vaultRequest;
+      const result = await api('/api/memory/archive-now', 'POST', {
+        user_id: item.user_id, zone: item.zone, memory_id: item.memory_id,
+      });
+      if (revision !== viewRevision) return;
+      await Promise.all([loadMemorySummary(), loadConfig(), request === vaultRequest && refresh()]);
+      report(result.already_archived ? '该记忆已在冷归档中（内容未变）' : '已主动晋升写入 Markdown 冷归档');
+    }], ['删除', async () => {
       if (!confirm('删除这条记忆？')) return;
       const revision = viewRevision;
       const request = vaultRequest;
@@ -2222,6 +2443,11 @@ function clearView() {
   }
   byId('runtime-access').textContent = '—';
   byId('runtime-json').textContent = '等待配置…';
+  byId('corpus-child-count').textContent = '— BGE 子卡';
+  byId('corpus-parent-count').textContent = '— 完整父文';
+  for (const id of ['corpus-collection-name', 'corpus-work-count', 'corpus-child-exact', 'corpus-parent-exact']) {
+    byId(id).textContent = '—';
+  }
   updateScroll();
   for (const id of ['config', 'profile', 'lookup', 'grant-form']) byId(id).reset();
   for (const id of ['profiles', 'grants', 'memory', 'archive', 'drafts', 'memory-owners']) byId(id).replaceChildren();
@@ -2282,7 +2508,7 @@ async function connect() {
   byId('runtime-access').textContent = `账号  ${user}\n角色  ${me.role}\n允许  ${permissionLabels.join('、') || '无'}\nDSH   ${dshReady ? '可用' : '不可用'}`;
   const pages = [
     ['runtime', admin && capabilities.config],
-    ['philosophy', admin && me.philosophy_upload_available],
+    ['philosophy', admin && me.philosophy_upload_available, loadCorpusStats],
     ['vault', admin && capabilities.memory_all, loadMemorySummary],
     ['config', admin && capabilities.config, loadConfig],
     ['guide', admin && capabilities.config],
@@ -2390,6 +2616,28 @@ byId('prune').onclick = run(async () => {
   await Promise.all([loadMemorySummary(), loadConfig(), request === vaultRequest && lookup(scope.user_id)]);
   report(`已淘汰 ${result.deleted.length} 条，归档 ${result.promoted.length} 条`);
 });
+byId('archive-owner-select').onchange = event => {
+  const val = event.target.value;
+  if (!val) return;
+  const [uid, zn] = val.split('\0');
+  const fields = byId('lookup').elements;
+  fields.user_id.value = uid;
+  fields.zone.value = zn;
+};
+byId('archive-now').onclick = run(async () => {
+  const scope = currentScope();
+  const mode = byId('archive-mode').value;
+  const revision = viewRevision;
+  const request = vaultRequest;
+  const result = await api('/api/memory/archive-now', 'POST', {
+    user_id: scope.user_id,
+    zone: scope.zone,
+    promote_all: mode === 'promote_all',
+  });
+  if (revision !== viewRevision) return;
+  await Promise.all([loadMemorySummary(), loadConfig(), request === vaultRequest && lookup(scope.user_id)]);
+  report(`主动归档完成（${scope.user_id}/${scope.zone}）：新晋升 ${result.promoted.length} 条，淘汰 ${result.deleted.length} 条，当前归档总计 ${result.archive_count} 份`);
+});
 byId('rebuild').onclick = run(async () => {
   const scope = currentScope();
   const revision = viewRevision;
@@ -2485,9 +2733,10 @@ byId('philosophy-upload').onsubmit = run(async () => {
     submission.disabled = false;
     dropZone.removeAttribute('aria-busy');
   }
-  await loadConfig();
+  await Promise.all([loadConfig(), loadCorpusStats()]);
 });
 stageScenes();
+corridorScenes();
 stageBubbles();
 terminalTabs();
 watchSections();

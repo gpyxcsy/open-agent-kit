@@ -135,3 +135,20 @@ class ParentStore:
                 ''', ids)
                 parents.update((chunk_id, (parent_id, text, work_id)) for chunk_id, parent_id, text, work_id in rows)
         return parents
+
+    def stats(self):
+        """Return aggregate counts of stored parents, child mappings, and distinct works."""
+        if not self.path.is_file():
+            return {'parents': 0, 'chunks': 0, 'works': 0}
+        with closing(self._connect()) as db:
+            if not self._has_table(db, 'parents'):
+                return {'parents': 0, 'chunks': 0, 'works': 0}
+            parents_count = db.execute('SELECT COUNT(*) FROM parents').fetchone()[0]
+            works_count = db.execute(
+                "SELECT COUNT(DISTINCT COALESCE(NULLIF(work_id, ''), source_path)) FROM parents"
+            ).fetchone()[0]
+            chunk_table = 'chunks' if self._has_table(db, 'chunks') else (
+                'chunk_parents' if self._has_table(db, 'chunk_parents') else None
+            )
+            chunks_count = db.execute(f'SELECT COUNT(*) FROM {chunk_table}').fetchone()[0] if chunk_table else 0
+            return {'parents': int(parents_count), 'chunks': int(chunks_count), 'works': int(works_count)}

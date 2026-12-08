@@ -51,10 +51,9 @@ body::before {
   inset: 0;
   pointer-events: none;
   background-image:
-    linear-gradient(rgba(148, 179, 206, 0.025) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(148, 179, 206, 0.025) 1px, transparent 1px);
-  background-size: 36px 36px;
-  mask-image: linear-gradient(180deg, rgba(0, 0, 0, 0.65), transparent 85%);
+    repeating-linear-gradient(90deg, rgba(45, 212, 191, 0.045) 0 4px, transparent 4px 10px),
+    repeating-linear-gradient(0deg, rgba(56, 189, 248, 0.032) 0 1px, transparent 1px 16px);
+  mask-image: linear-gradient(180deg, rgba(0, 0, 0, 0.72), transparent 88%);
   z-index: 0;
 }
 
@@ -475,7 +474,7 @@ progress.combined::-moz-progress-bar { background: linear-gradient(90deg, var(--
 /* KPI Strip */
 .metrics-grid {
   display: grid;
-  grid-template-columns: repeat(7, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 12px;
 }
 
@@ -488,6 +487,41 @@ progress.combined::-moz-progress-bar { background: linear-gradient(90deg, var(--
   display: grid;
   gap: 4px;
   overflow: hidden;
+  transition: transform 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.metric:hover {
+  transform: translateY(-2px);
+  border-color: var(--line-strong);
+  box-shadow: 0 10px 24px -12px rgba(45, 212, 191, 0.45);
+}
+
+.telemetry-strip {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 14px;
+  border-radius: var(--radius);
+  border: 1px dashed rgba(45, 212, 191, 0.28);
+  background: rgba(8, 16, 25, 0.76);
+}
+
+#telemetry-strip-canvas {
+  display: block;
+  width: 100%;
+  height: 36px;
+}
+
+.telemetry-strip-badge {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--teal);
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(45, 212, 191, 0.28);
+  background: rgba(45, 212, 191, 0.08);
+  white-space: nowrap;
 }
 
 .metric::after {
@@ -1162,6 +1196,11 @@ dialog::backdrop {
 
     <section id="metrics" class="metrics-grid" aria-label="核心观测指标"></section>
 
+    <div class="telemetry-strip" aria-hidden="true">
+      <canvas id="telemetry-strip-canvas"></canvas>
+      <span class="telemetry-strip-badge" id="telemetry-strip-badge">LIVE TELEMETRY · FSRS + MEM0</span>
+    </div>
+
     <section id="analysis" class="observatory-grid">
       <article class="panel">
         <div class="section-head">
@@ -1282,6 +1321,7 @@ dialog::backdrop {
           <p class="section-sub">点击记忆 ID 可在上方曲线中追踪独立半衰期轨迹；支持即时强化、置顶豁免、调参与冷归档。</p>
         </div>
         <div class="topbar-actions">
+          <button id="archive-scope" type="button">📦 立即归档当前范围</button>
           <button id="open-prune" type="button" class="danger">🧹 淘汰扫描</button>
           <button id="new-item" type="button" class="primary">＋ 新增记忆</button>
         </div>
@@ -1618,7 +1658,8 @@ function renderMetrics(rows, scoped) {
   const summary = scoped?.summary || snapshot.summary;
   const total = rows.length;
   const metrics = [
-    ['总记忆数', num(total), `${num(summary.archive_count)} 份冷归档`],
+    ['总记忆数', num(total), '当前范围活跃条目'],
+    ['冷归档快照', num(summary.archive_count), 'Markdown 持久化'],
     ['置顶永固', num(summary.pinned), '人工置顶豁免'],
     ['活跃健康率', `${fixed(total ? 100 * summary.healthy_count / total : 0, 1)}%`, '健康与淘汰豁免'],
     ['低保留分记忆', num(summary.decaying_count), '低于 0.25 风险区'],
@@ -1690,6 +1731,7 @@ function renderRow(item) {
   const controls = node('div', undefined, 'actions');
   controls.append(
     button(`⚡ 强化 ×${snapshot.formula.default_boost}`, run(() => boost(item))),
+    button('📦 归档', run(() => archiveSingle(item))),
     button(item.is_pinned ? '取消置顶' : '📌 置顶', run(() => togglePin(item))),
     button('✎ 编辑', () => openEditor(item)),
     button('🗑 删除', run(() => removeItem(item)), 'danger')
@@ -2136,6 +2178,7 @@ async function refresh() {
   snapshot = data;
   $('login').hidden = true;
   $('dashboard').hidden = false;
+  triggerTelemetryStrip();
   renderModelData();
   renderOwners();
   await renderScope(false);
@@ -2217,6 +2260,36 @@ async function togglePin(item) {
   if (selectedId === item.memory_id) previousItem = undefined;
   await refresh();
   status(changed.is_pinned ? '已置顶，记忆获淘汰豁免。' : '已取消人工置顶。');
+}
+
+async function archiveSingle(item) {
+  const result = await api('/api/memory/archive-now', 'POST', {
+    user_id: item.user_id, zone: item.zone, memory_id: item.memory_id,
+  });
+  await refresh();
+  status(result.already_archived
+    ? `该记忆已存在冷归档中 · 当前归档 ${result.archive_count} 份`
+    : `已主动晋升写入 Markdown 冷归档 · 当前归档 ${result.archive_count} 份`);
+}
+
+async function archiveScopeNow() {
+  const rows = currentRows();
+  if (!rows.length) {
+    status('当前筛选范围内暂无记忆可归档。', true);
+    return;
+  }
+  const scopes = [...new Map(rows.map(item => [`${item.user_id}\0${item.zone}`, [item.user_id, item.zone]])).values()];
+  let promoted = 0;
+  let lastCount = 0;
+  for (const [userId, zone] of scopes) {
+    const result = await api('/api/memory/archive-now', 'POST', {
+      user_id: userId, zone, promote_all: true,
+    });
+    promoted += result.promoted.length;
+    lastCount = result.archive_count;
+  }
+  await refresh();
+  status(`主动归档完成：覆盖 ${scopes.length} 个作用域，新晋升 ${promoted} 条（累计冷归档 ${lastCount} 份）`);
 }
 
 async function removeItem(item) {
@@ -2354,6 +2427,7 @@ $('open-prune').addEventListener('click', () => {
   $('prune-error').textContent = '';
   $('prune-dialog').showModal();
 });
+$('archive-scope').addEventListener('click', run(archiveScopeNow));
 $('prune-form').elements.user_id.addEventListener('input', pruneZones);
 $('close-prune').addEventListener('click', () => $('prune-dialog').close());
 $('prune-form').addEventListener('submit', run(prune, 'prune-error'));
@@ -2366,6 +2440,59 @@ const resizeCharts = new ResizeObserver(entries => {
 });
 resizeCharts.observe($('trajectory'));
 resizeCharts.observe($('histogram'));
+
+let triggerTelemetryStrip = () => {};
+function startTelemetryStrip() {
+  const canvas = $('telemetry-strip-canvas');
+  if (!canvas) return;
+  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
+  let rafId = 0;
+  function paint(time) {
+    rafId = 0;
+    if (document.hidden || $('dashboard').hidden) return;
+    const width = canvas.clientWidth;
+    const height = canvas.clientHeight;
+    if (!width || !height) {
+      if (!reduced.matches) rafId = requestAnimationFrame(paint);
+      return;
+    }
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const pw = Math.round(width * dpr);
+    const ph = Math.round(height * dpr);
+    if (canvas.width !== pw || canvas.height !== ph) {
+      canvas.width = pw;
+      canvas.height = ph;
+    }
+    const ctx = canvas.getContext('2d');
+    ctx.setTransform(pw / width, 0, 0, ph / height, 0, 0);
+    ctx.clearRect(0, 0, width, height);
+    const trackY = height - 8;
+    ctx.strokeStyle = 'rgba(45, 212, 191, 0.28)';
+    ctx.setLineDash([4, 6]);
+    ctx.beginPath();
+    ctx.moveTo(8, trackY);
+    ctx.lineTo(width - 8, trackY);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    const step = 12;
+    const count = Math.floor((width - 24) / step);
+    const pulseX = reduced.matches ? width * 0.5 : 16 + ((time * 0.09) % Math.max(40, width - 32));
+    for (let i = 0; i < count; i++) {
+      const x = 12 + i * step;
+      const dist = Math.abs(x - pulseX);
+      const energy = Math.max(0, 1 - dist / 90);
+      const barH = 4 + Math.round((Math.sin(i * 0.65 + time * 0.0025) * 0.5 + 0.5) * 6 + energy * 14);
+      ctx.fillStyle = energy > 0.45 ? '#2dd4bf' : energy > 0.12 ? 'rgba(56, 189, 248, 0.72)' : 'rgba(148, 179, 206, 0.24)';
+      ctx.fillRect(x, trackY - barH - 2, 5, barH);
+    }
+    if (!reduced.matches) rafId = requestAnimationFrame(paint);
+  }
+  triggerTelemetryStrip = () => { if (!rafId) rafId = requestAnimationFrame(paint); };
+  window.addEventListener('resize', triggerTelemetryStrip);
+  document.addEventListener('visibilitychange', triggerTelemetryStrip);
+  triggerTelemetryStrip();
+}
 
 let checkingConnection = false;
 async function checkConnection() {
@@ -2384,6 +2511,7 @@ window.addEventListener('offline', () => { if (!$('dashboard').hidden) setConnec
 window.addEventListener('online', checkConnection);
 document.addEventListener('visibilitychange', checkConnection);
 setInterval(checkConnection, 30000);
+startTelemetryStrip();
 run(refresh)();
 </script>
 </body>

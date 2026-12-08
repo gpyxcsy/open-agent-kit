@@ -735,12 +735,20 @@ test('AI periodic context extractor works without keywords, isolates groups, ski
   // 3. Group activity extraction stays strictly isolated to group-<groupId>, deep=false, drops unattributed speaker lines
   bot.emitActivity({ kind: 'in', chatId: group().chatId, userId: VISITOR, nickname: '路人乙', owner: false, text: '我工作时经常要在本地批量运行多个模型，包括文本生成和图片识别两个项目，所以最近决定买一台具备更多内存的 Mac Studio，让工作组的模型测试能连续在我自己的电脑上跑起来。' });
   const groupRes = await bot.run('提炼', group());
-  assert.match(groupRes, /提炼完成，写入 1 条 OAK 记忆/);
+  assert.match(groupRes, /完成提炼并写入 1 条 OAK 记忆/);
+  // Owner can also trigger extraction for another group from DM by passing groupId (even if under automatic 60-char guest threshold)
+  bot.emitActivity({ kind: 'in', chatId: group(VISITOR, '20009').chatId, userId: VISITOR, nickname: '路人乙', owner: false, text: '我平时主要用 Rust 和 Go 写分布式存储引擎，也负责性能压测和内存调度优化，周末经常去爬紫金山或者整理技术笔记。' });
+  const crossRes = await bot.run('提炼', dm(), 'group:20009');
+  assert.match(crossRes, /已对 group:20009 完成提炼并写入 1 条 OAK 记忆/);
+  const invalidCrossRes = await bot.run('提炼', dm(), 'invalid-target');
+  assert.match(invalidCrossRes, /目标格式无效/);
   const groupWrites = mock.requests.filter((r) => r.body.params.name === 'memory_remember').slice(3);
-  assert.equal(groupWrites.length, 1);
+  assert.equal(groupWrites.length, 2);
   assert.equal(groupWrites[0].headers['x-user-id'], 'group-20001');
   assert.equal(groupWrites[0].body.params.arguments.zone, 'group');
   assert.equal(groupWrites[0].body.params.arguments.deep, false);
+  assert.equal(groupWrites[1].headers['x-user-id'], 'group-20009');
+  assert.equal(groupWrites[1].body.params.arguments.zone, 'group');
   const requests = mock.requests.length;
   assert.match(await prompt(bot, group(VISITOR), { queryText: '好玩' }), /【本群人物画像[^】]*】.*路人乙.*Mac Studio/s);
   assert.doesNotMatch(await prompt(bot, group(TARGET), { queryText: '好玩' }), /人物画像|Mac Studio/);
