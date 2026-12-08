@@ -543,6 +543,86 @@ test('group half-hour 5-reply cap blocks excess guest triggers and resets when o
   assert.equal(decide(group(VISITOR)).reply, true);
 });
 
+test('group digest reserves one ordinary reply per interval and refreshes it on delivery', async (t) => {
+  let now = Date.UTC(2026, 11, 8);
+  t.mock.method(Date, 'now', () => now);
+  const interval = 30 * 60_000;
+  const bot = host(testDir(t), { groupDigestMode: true });
+  const decide = (mode, msg = group(VISITOR), reply = true) => bot.hooks.get('group/decide')({ reply, mode }, { msg });
+  const outgoing = () => bot.emitActivity({ kind: 'out', chatId: group().chatId, reply: '已发出' });
+  const blocked = { reply: false, mode: 'none', reason: 'oak-group-digest-cooldown' };
+
+  assert.equal(decide('interject', group(VISITOR), false), undefined);
+  assert.equal(decide('interject'), undefined);
+  assert.deepEqual(decide('engaged'), blocked);
+  now += 60_000;
+  outgoing();
+  now += interval - 1;
+  assert.deepEqual(decide('interject'), blocked);
+  assert.deepEqual(decide('engaged'), blocked);
+  assert.equal(decide('interject', group(VISITOR, '20002')), undefined);
+  assert.equal(decide('must'), undefined);
+  outgoing();
+  assert.equal(decide('interject', group()), undefined);
+  outgoing();
+  assert.match(await bot.run('反驳', group(), '反驳唯心论'), /已记录/);
+  assert.deepEqual(decide('interject', { ...group(VISITOR), text: '唯心论' }),
+    { reply: true, mode: 'must', reason: 'oak-owner-directive' });
+  outgoing();
+  assert.deepEqual(decide('engaged'), blocked);
+  now++;
+  assert.equal(decide('engaged'), undefined);
+  outgoing();
+  assert.deepEqual(decide('interject'), blocked);
+  now += interval;
+  assert.equal(decide('interject'), undefined);
+  assert.deepEqual(decide('engaged'), blocked); // No delivery, for example because the model stayed silent.
+  now += interval;
+  assert.equal(decide('engaged'), undefined);
+});
+
+test('group digest keeps the latest messages, original reference numbers and surrounding prompt content', async (t) => {
+  const bot = host(testDir(t), { groupDigestMode: true });
+  const header = '【群聊 测试群】之前在聊：';
+  const freshHeader = '【群聊 测试群】刚才新说的（4 条）（没人叫你）';
+  const notice = '（已按群省卡模式仅保留最近 6 条群消息）';
+  const lines = Array.from({ length: 15 }, (_, i) => `[14:${String(i + 40)}] 群友(10002)：群消息 ${i + 1}`);
+  lines[12] += '\n这条消息的续行';
+  const fresh = lines.slice(-4).map((text, i) => `[${i + 1}] ${text}`);
+  const image = { type: 'image', data: 'synthetic' };
+  const text = ['前置说明', header, ...lines.slice(0, -4), '', freshHeader, ...fresh, '', '保留 <reply:4> 说明'].join('\n');
+  const raw = [{ type: 'text', text }, image];
+  const apply = (chat, extra, content = raw) => bot.hooks.get('prompt')(content, { chat, ...extra });
+  const enriched = await apply(group(VISITOR));
+  assert.equal(enriched[0].text,
+    ['前置说明', header, notice, ...lines.slice(-6, -4), '', freshHeader, ...fresh, '', '保留 <reply:4> 说明'].join('\n'));
+  assert.equal(enriched[1], image);
+  assert.equal(raw[0].text, text);
+
+  const historyOnly = [{ type: 'text', text: [header, ...lines].join('\r\n') }];
+  assert.equal((await apply(group(VISITOR), {}, historyOnly))[0].text, [header, notice, ...lines.slice(-6)].join('\r\n'));
+  const freshOnly = [{ type: 'text', text: [freshHeader, ...fresh].join('\n') }];
+  assert.equal((await apply(group(VISITOR), {}, freshOnly))[0], freshOnly[0]);
+  const busyChat = [{ type: 'text', text: [header, ...lines.slice(0, 7), '', freshHeader, ...lines.slice(7), '', '保留说明'].join('\n') }];
+  assert.equal((await apply(group(VISITOR), {}, busyChat))[0].text,
+    [header, '', freshHeader, notice, ...lines.slice(-6), '', '保留说明'].join('\n'));
+  assert.equal((await apply(dm(VISITOR)))[0], raw[0]);
+  bot.sessions.set('owner-only-digest', group().chatId);
+  assert.equal((await apply(group(), { sessionId: 'owner-only-digest', senderId: OWNER }))[0], raw[0]);
+  bot.turns.set('owner-only-digest', [OWNER]);
+  assert.equal((await apply(group(), { sessionId: 'owner-only-digest' }))[0], raw[0]);
+  assert.equal((await apply(group(VISITOR), { sessionId: 'owner-only-digest', senderId: VISITOR }))[0].text, enriched[0].text);
+});
+
+test('group mode command reports digest status and configured interval and tail length', (t) => {
+  const defaultBot = host(testDir(t));
+  assert.equal(mod.defaults.groupDigestMode, false);
+  assert.match(defaultBot.run('模式', group()), /群省卡模式：关。$/);
+  const bot = host(testDir(t), { groupDigestMode: true, groupDigestCooldownMin: 45, groupDigestTailLines: 8 });
+  assert.match(bot.run('模式', group()), /群省卡模式：开（每 45 分抽看最近 8 条）。$/);
+  assert.doesNotMatch(bot.run('模式', dm()), /群省卡模式/);
+});
+
 test('AI periodic context extractor works without keywords, isolates groups, skips idle, and redacts logs', async (t) => {
   const realNow = Date.now;
   let clock = Date.UTC(2026, 11, 8, 3, 0, 0); // 11:00 Asia/Shanghai
