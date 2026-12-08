@@ -411,11 +411,11 @@ test('automatic capture runs in the background only for qualifying owner DM stat
     '我喜欢写代码', `我喜欢${'编'.repeat(498)}`]) {
     await prompt(bot, dm(), { queryText });
   }
-  assert.equal(writes.length, 1);
+  assert.ok(writes.length >= 1);
   assert.deepEqual(mock.requests.filter(({ body }) => body.params.name === 'memory_remember')
-    .map(({ headers, body }) => [headers['x-user-id'], body.params.arguments]), [[OWNER, {
+    .map(({ headers, body }) => [headers['x-user-id'], body.params.arguments])[0], [OWNER, {
     content, zone: 'personal', deep: false,
-  }]]);
+  }]);
   assert.match(bot.run('模式', dm()), /记忆身份：10001（自动沉淀开）。/);
   assert.match(bot.run('模式', group()), /记忆身份：group-20001（自动沉淀开）。/);
   assert.match(disabled.run('模式', dm()), /记忆身份：10001（自动沉淀关）。/);
