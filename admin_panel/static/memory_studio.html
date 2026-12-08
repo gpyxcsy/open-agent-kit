@@ -357,7 +357,7 @@ progress.combined::-webkit-progress-value { background: linear-gradient(90deg, v
 progress.combined::-moz-progress-bar { background: linear-gradient(90deg, var(--primary), var(--bright)); }
 
 /* Editorial Section Headings (No box wrapper around titles) */
-.dashboard { display: grid; gap: 30px; }
+.dashboard { display: grid; gap: 34px; }
 
 .editorial-head {
   display: flex;
@@ -365,7 +365,9 @@ progress.combined::-moz-progress-bar { background: linear-gradient(90deg, var(--
   align-items: flex-end;
   justify-content: space-between;
   gap: 14px 28px;
-  margin-bottom: 14px;
+  padding-top: 22px;
+  border-top: 1px solid var(--line);
+  margin-bottom: 16px;
 }
 
 .section-kicker {
@@ -446,10 +448,10 @@ progress.combined::-moz-progress-bar { background: linear-gradient(90deg, var(--
 .login-form { display: grid; gap: 13px; }
 .login-form label { display: grid; gap: 6px; font-size: 12.5px; font-weight: 600; color: var(--text); }
 
-/* Overview Hero Strip */
+/* Hero Band — Open Editorial Intro on Mint Canvas (Zero Outer Box Nesting) */
 .hero-band {
   display: grid;
-  gap: 16px;
+  gap: 18px;
 }
 
 .hero-headline {
@@ -480,9 +482,9 @@ progress.combined::-moz-progress-bar { background: linear-gradient(90deg, var(--
   gap: 1px;
   background: var(--line);
   border: 1px solid var(--line);
-  border-radius: var(--radius-xl);
+  border-radius: 16px;
   overflow: hidden;
-  box-shadow: var(--shadow);
+  box-shadow: var(--shadow-sm);
 }
 
 .metric {
@@ -787,13 +789,26 @@ progress.combined::-moz-progress-bar { background: linear-gradient(90deg, var(--
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px;
   font-size: 12px;
   font-weight: 600;
   color: var(--text);
 }
 
 .day-scrubber-label input { flex: 1; }
+.play-btn {
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-family: var(--mono);
+  background: var(--soft);
+  border: 1px solid rgba(11, 135, 120, 0.25);
+  color: var(--primary-deep);
+}
+.play-btn[aria-pressed="true"] {
+  background: var(--primary-deep);
+  color: #ffffff;
+}
 
 .readout {
   display: flex;
@@ -900,7 +915,7 @@ progress.combined::-moz-progress-bar { background: linear-gradient(90deg, var(--
   border-radius: 3px;
 }
 
-.ring-key strong { font-family: var(--mono); font-size: 12px; color: var(--text); }
+.ring-key strong { font-family: var(--mono); font-size: 12px; color: var(--text); white-space: nowrap; }
 
 .source-footnote {
   font-size: 12px;
@@ -931,7 +946,7 @@ progress.combined::-moz-progress-bar { background: linear-gradient(90deg, var(--
 
 .probe-form {
   display: grid;
-  grid-template-columns: 210px minmax(0, 1fr) auto;
+  grid-template-columns: 260px minmax(0, 1fr) auto;
   gap: 12px;
   align-items: end;
 }
@@ -1096,6 +1111,11 @@ tbody td {
 tbody tr { transition: background-color 0.14s ease; }
 tbody tr:hover { background: var(--surface-tint); }
 tbody tr[data-selected="true"] { background: #e8f7f3; }
+tbody td.mono, tbody td.score { white-space: nowrap; }
+tbody td:first-child { white-space: normal; min-width: 140px; }
+tbody tr { transition: background-color 0.14s ease; }
+tbody tr:hover { background: var(--surface-tint); }
+tbody tr[data-selected="true"] { background: #e8f7f3; }
 
 .record-id {
   padding: 3px 8px;
@@ -1106,8 +1126,9 @@ tbody tr[data-selected="true"] { background: #e8f7f3; }
   margin-bottom: 4px;
 }
 
-td.content { max-width: 340px; }
+td.content { min-width: 240px; max-width: 380px; }
 .preview { line-height: 1.5; color: var(--text); word-break: break-word; }
+td progress { display: block; width: 68px; margin-top: 5px; }
 
 .badge {
   display: inline-block;
@@ -1133,11 +1154,11 @@ td small[data-health="at_risk"], .score[data-health="at_risk"] { color: var(--re
   display: flex;
   flex-wrap: nowrap;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
 }
 
 .actions button {
-  padding: 5px 8px;
+  padding: 4px 7px;
   font-size: 11.5px;
   border-radius: 7px;
 }
@@ -1243,9 +1264,14 @@ dialog::backdrop {
   #ring { margin: 0 auto; }
 }
 
+/* Section Reveal Animation */
+.reveal { opacity: 0; transform: translateY(14px); transition: opacity 0.45s ease, transform 0.45s cubic-bezier(0.18, 0.77, 0.3, 1); }
+.reveal.is-visible { opacity: 1; transform: translateY(0); }
+
 @media (prefers-reduced-motion: reduce) {
   :root { scroll-behavior: auto; }
   *, *::before, *::after { animation: none !important; transition: none !important; }
+  .reveal { opacity: 1; transform: none; }
 }
 </style>
 </head>
@@ -1377,6 +1403,7 @@ dialog::backdrop {
             <label class="day-scrubber-label">
               <span>观测时间游标（0–120 天）</span>
               <input id="curve-control" type="range" min="0" max="120" step="1" value="0">
+              <button id="curve-play" type="button" class="play-btn" aria-pressed="false">▶ 推演 120d</button>
             </label>
             <div id="curve-readout" class="readout"></div>
           </div>
@@ -2607,7 +2634,40 @@ $('simulator').addEventListener('input', event => {
   if (event.target.id === 'sim-half') $('sim-slider').value = event.target.value;
   buildCurves(false);
 });
-$('curve-control').addEventListener('input', () => { hoverDay = null; drawTrajectory(); });
+$('curve-control').addEventListener('input', () => { stopCurvePlay(); hoverDay = null; drawTrajectory(); });
+let playRaf = 0;
+let playingCurve = false;
+function stopCurvePlay() {
+  playingCurve = false;
+  cancelAnimationFrame(playRaf);
+  const btn = $('curve-play');
+  if (btn) {
+    btn.setAttribute('aria-pressed', 'false');
+    btn.textContent = '▶ 推演 120d';
+  }
+}
+$('curve-play').addEventListener('click', () => {
+  if (playingCurve) { stopCurvePlay(); return; }
+  if (reducedMotion.matches) return;
+  playingCurve = true;
+  const btn = $('curve-play');
+  btn.setAttribute('aria-pressed', 'true');
+  btn.textContent = '⏸ 暂停推演';
+  let startDay = Number($('curve-control').value);
+  if (startDay >= horizon) startDay = 0;
+  const startTime = performance.now();
+  const step = now => {
+    if (!playingCurve) return;
+    const elapsed = (now - startTime) / 36;
+    const day = Math.min(horizon, Math.round(startDay + elapsed));
+    $('curve-control').value = day;
+    hoverDay = null;
+    drawTrajectory();
+    if (day < horizon) playRaf = requestAnimationFrame(step);
+    else stopCurvePlay();
+  };
+  playRaf = requestAnimationFrame(step);
+});
 $('trajectory').addEventListener('pointermove', event => {
   const box = $('trajectory').getBoundingClientRect();
   const day = Math.round(horizon * Math.max(0, Math.min(1, (event.clientX - box.left - 42) / (box.width - 60))));
@@ -2705,6 +2765,33 @@ function startTelemetryStrip() {
   triggerTelemetryStrip();
 }
 
+function initStudioMotion() {
+  const heroBand = document.querySelector('.hero-band');
+  if (heroBand) {
+    heroBand.addEventListener('pointermove', event => {
+      if (reducedMotion.matches || event.pointerType === 'touch') return;
+      const r = heroBand.getBoundingClientRect();
+      heroBand.style.setProperty('--hx', `${((event.clientX - r.left) / r.width * 100).toFixed(1)}%`);
+      heroBand.style.setProperty('--hy', `${((event.clientY - r.top) / r.height * 100).toFixed(1)}%`);
+    }, { passive: true });
+  }
+  const sections = document.querySelectorAll('#analysis, #probe, #workbench');
+  if ('IntersectionObserver' in window) {
+    const obs = new IntersectionObserver(entries => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        entry.target.classList.add('is-visible');
+        obs.unobserve(entry.target);
+      }
+    }, { threshold: 0.04 });
+    for (const s of sections) {
+      s.classList.add('reveal');
+      if (s.getBoundingClientRect().top < window.innerHeight * 0.92) s.classList.add('is-visible');
+      obs.observe(s);
+    }
+  }
+}
+
 function updateScrollBar() {
   const root = document.documentElement;
   const span = root.scrollHeight - root.clientHeight;
@@ -2731,6 +2818,7 @@ window.addEventListener('online', checkConnection);
 document.addEventListener('visibilitychange', checkConnection);
 setInterval(checkConnection, 30000);
 startTelemetryStrip();
+initStudioMotion();
 run(refresh)();
 </script>
 </body>

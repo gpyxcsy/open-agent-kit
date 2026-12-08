@@ -247,23 +247,34 @@ h3 { font-size: .96rem; font-weight: 680; }
 
 .lede { color: var(--muted); margin-top: 7px; font-size: .92rem; }
 
-/* Grid & Board Surfaces — Clean Editorial Sheets (Zero Box-in-Box Clutter) */
+/* Grid & Board Surfaces — Editorial Section Rhythm (Zero Box-in-Box Clutter) */
 .board-grid {
   display: grid;
   grid-template-columns: repeat(12, minmax(0, 1fr));
-  gap: 26px;
+  gap: 34px;
 }
 
 .board {
   grid-column: span var(--span, 6);
   min-width: 0;
-  padding: clamp(22px, 2.6vw, 32px);
+  padding: clamp(24px, 2.8vw, 34px);
   border: 1px solid var(--line);
   border-radius: var(--radius-xl);
-  background: rgba(255, 255, 255, .94);
+  background: rgba(255, 255, 255, .96);
   backdrop-filter: blur(12px);
-  box-shadow: var(--shadow), inset 0 1px 0 rgba(255, 255, 255, .96);
+  box-shadow: var(--shadow), inset 0 1px 0 rgba(255, 255, 255, .98);
   transition: border-color .24s ease, box-shadow .24s ease, transform .24s ease;
+}
+
+.board.editorial-section {
+  padding: 6px 2px 10px;
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+  backdrop-filter: none;
+  box-shadow: none;
+  padding-top: 26px;
 }
 
 .full { --span: 12; }
@@ -271,13 +282,13 @@ h3 { font-size: .96rem; font-weight: 680; }
 .section-heading {
   display: flex;
   justify-content: space-between;
-  align-items: flex-start;
+  align-items: flex-end;
   gap: 16px;
   flex-wrap: wrap;
 }
 
 @media (hover: hover) and (pointer: fine) {
-  #console .board:hover {
+  #console .board:not(.editorial-section):hover {
     border-color: rgba(35, 173, 152, .32);
     transform: translateY(-2px);
   }
@@ -345,6 +356,30 @@ h3 { font-size: .96rem; font-weight: 680; }
 .hero-actions { gap: 8px; margin-bottom: 18px; }
 .hero-actions .cta { padding: 9px 14px; border-radius: 10px; font-size: .84rem; }
 
+/* Live Pipeline Strip inside Hero (VibeAI-inspired breathing indicator + motion) */
+.hero-motion-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  margin-bottom: 14px;
+  font: 600 .73rem/1.4 var(--mono);
+  color: var(--muted);
+}
+.hero-motion-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.hero-motion-pulse {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--bright);
+  box-shadow: 0 0 0 0 rgba(35, 173, 152, .45);
+  animation: pulse-ring 2.4s ease-out infinite;
+}
+
 /* Pixel Stage */
 .pixel-stage { position: relative; min-width: 0; isolation: isolate; }
 
@@ -353,32 +388,30 @@ h3 { font-size: .96rem; font-weight: 680; }
   justify-items: center;
   align-items: center;
   width: 100%;
-  min-height: 280px;
+  min-height: 290px;
   overflow: hidden;
-  border-radius: 20px;
-  border: 1px solid rgba(11, 135, 120, .14);
-  background: radial-gradient(ellipse at 50% 52%, rgba(235, 255, 251, .95) 0%, rgba(215, 246, 239, .78) 62%, rgba(202, 239, 230, .58) 100%);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .92);
+  border-radius: 18px;
+  border: 0;
+  background: radial-gradient(ellipse at 50% 52%, rgba(235, 255, 251, .92) 0%, rgba(215, 246, 239, .52) 58%, transparent 100%);
 }
 
 .hero-stage::before {
   content: '';
   position: absolute;
   z-index: -1;
-  inset: 0;
+  inset: 5% -2%;
   pointer-events: none;
-  background: radial-gradient(circle at 50% 52%, rgba(35, 173, 152, .16), transparent 64%);
+  background: radial-gradient(ellipse, rgba(233, 255, 241, .95) 8%, transparent 70%);
 }
 
 .hero-stage::after {
   content: '';
   position: absolute;
   z-index: -1;
-  inset: 0;
+  inset: 1% 0;
   pointer-events: none;
-  opacity: .22;
-  background: radial-gradient(rgba(11, 135, 120, .35) 1px, transparent 1px);
-  background-size: 12px 12px;
+  background: radial-gradient(circle, rgba(11, 135, 120, .28) 1px, transparent 1.6px) 0 0 / 13px 13px;
+  mask-image: radial-gradient(ellipse at 52% 50%, #000 18%, transparent 70%);
 }
 
 .stage-art {
@@ -558,9 +591,35 @@ h3 { font-size: .96rem; font-weight: 680; }
 @keyframes blink { 50% { opacity: .18; } }
 
 /* Interlude Signal Strip & Live Corridor */
-.interlude { grid-column: 1 / -1; width: 100%; display: grid; align-items: center; grid-template-columns: minmax(0, 1fr) auto; gap: 14px; min-height: 54px; padding: 6px 14px; border: 1px dashed rgba(11, 135, 120, .32); border-radius: 16px; background: repeating-linear-gradient(90deg, rgba(11, 135, 120, .06) 0 4px, transparent 4px 10px), rgba(244, 251, 248, .92); }
-.interlude canvas { width: 100%; height: 46px; }
-.corridor-strip { margin-top: 16px; grid-column: 1 / -1; width: 100%; display: grid; align-items: center; grid-template-columns: minmax(0, 1fr) auto; gap: 14px; min-height: 52px; padding: 6px 14px; border: 1px dashed rgba(11, 135, 120, .28); border-radius: 14px; background: rgba(244, 251, 248, .88); }
+.interlude {
+  grid-column: 1 / -1;
+  width: 100%;
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 14px;
+  min-height: 58px;
+  padding: 4px 16px;
+  border: 1px dashed rgba(11, 135, 120, .35);
+  border-radius: 16px;
+  background: repeating-linear-gradient(90deg, rgba(11, 135, 120, .05) 0 1px, transparent 1px 14px), rgba(255, 255, 255, .86);
+  box-shadow: var(--shadow-sm);
+}
+.interlude canvas { width: 100%; height: 48px; }
+.corridor-strip {
+  margin-top: 18px;
+  grid-column: 1 / -1;
+  width: 100%;
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 14px;
+  min-height: 54px;
+  padding: 5px 16px;
+  border: 1px dashed rgba(11, 135, 120, .28);
+  border-radius: 14px;
+  background: rgba(244, 251, 248, .82);
+}
 .corridor-strip canvas { width: 100%; height: 42px; display: block; }
 
 .pixel-link {
@@ -583,12 +642,14 @@ h3 { font-size: .96rem; font-weight: 680; }
   transform: translateY(-2px);
 }
 
-/* Architecture Info Strips (Clean Hairline Grid, Open Top/Bottom Editorial Rhythm) */
+/* Architecture Info Strips — Pure White Hairline Sheet on Mint Canvas */
 .arch-strip {
   margin-bottom: 22px;
-  border-top: 1px solid var(--line);
-  border-bottom: 1px solid var(--line);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xl);
   background: var(--surface);
+  overflow: hidden;
+  box-shadow: var(--shadow-sm);
 }
 
 .arch-head {
@@ -597,8 +658,8 @@ h3 { font-size: .96rem; font-weight: 680; }
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
-  padding: 11px 2px;
-  background: transparent;
+  padding: 13px 20px;
+  background: #fafdfb;
   border-bottom: 1px solid var(--line);
 }
 
@@ -628,7 +689,7 @@ h3 { font-size: .96rem; font-weight: 680; }
 }
 
 .arch-node {
-  padding: 15px 16px;
+  padding: 17px 20px;
   background: var(--surface);
   transition: background-color .18s ease;
 }
@@ -647,38 +708,75 @@ h3 { font-size: .96rem; font-weight: 680; }
 
 .arch-node strong {
   display: block;
-  font-size: .9rem;
+  font-size: .92rem;
   color: var(--text);
 }
 
 .arch-node p {
-  margin-top: 4px;
-  font-size: .77rem;
+  margin-top: 5px;
+  font-size: .78rem;
   color: var(--muted);
-  line-height: 1.48;
+  line-height: 1.5;
+}
+
+.arch-node {
+  position: relative;
+}
+
+.arch-node::after {
+  content: '';
+  position: absolute;
+  inset: 0 auto auto 0;
+  width: 100%;
+  height: 2px;
+  background: linear-gradient(90deg, var(--bright), transparent);
+  opacity: 0;
+  transition: opacity .22s ease;
+}
+
+.arch-node:hover::after {
+  opacity: 1;
 }
 
 .live-telemetry {
-  padding: 10px 4px;
+  padding: 11px 20px;
   border-top: 1px solid var(--line);
-  background: transparent;
+  background: #fafdfb;
   display: flex;
   flex-wrap: wrap;
-  gap: 8px 20px;
+  align-items: center;
+  gap: 8px 22px;
   font: 600 .73rem/1.4 var(--mono);
   color: var(--muted);
 }
 
 .live-telemetry strong { color: var(--action); }
 
-.archive-drawer {
-  margin-top: 16px;
-  padding: 14px 0 4px;
-  border-top: 1px solid var(--line);
-  background: transparent;
-  display: grid;
-  gap: 10px;
+/* Unified White Surface Sheet inside Editorial Sections */
+.section-sheet {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xl);
+  background: var(--surface);
+  padding: clamp(20px, 2.4vw, 28px);
+  box-shadow: var(--shadow);
 }
+
+.vault-controls-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  gap: 22px;
+  align-items: start;
+}
+
+.archive-drawer {
+  padding: 16px 18px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: #f8fcfb;
+  display: grid;
+  gap: 11px;
+}
+.archive-drawer .fields { grid-template-columns: minmax(0, 1fr); gap: 10px; }
 
 .archive-drawer-head {
   display: flex;
@@ -1006,7 +1104,7 @@ button:disabled { opacity: .62; cursor: wait; }
 #config input, #config select { min-height: 40px; }
 #config .switch input { min-height: 0; }
 
-/* Quick Start Guide */
+/* Quick Start Guide — Clean White Hairline Matrix */
 .guide-steps {
   list-style: none;
   margin: 0;
@@ -1016,15 +1114,16 @@ button:disabled { opacity: .62; cursor: wait; }
   gap: 1px;
   background: var(--line);
   border: 1px solid var(--line);
-  border-radius: 16px;
+  border-radius: var(--radius-xl);
   overflow: hidden;
+  box-shadow: var(--shadow);
 }
 
 .guide-steps li {
   display: grid;
   align-content: start;
-  gap: 7px;
-  padding: 18px 20px;
+  gap: 8px;
+  padding: 22px 24px;
   background: var(--surface);
   transition: background-color .18s ease;
 }
@@ -1155,7 +1254,7 @@ button:disabled { opacity: .62; cursor: wait; }
   .hero-stage { min-height: 0; max-height: 230px; }
   .hero-stage canvas { max-height: 220px; }
   .board { --span: 12; padding: 18px; }
-  .ingest-grid, #config, .guide-steps { grid-template-columns: minmax(0, 1fr); }
+  .ingest-grid, .vault-controls-grid, #config, .guide-steps { grid-template-columns: minmax(0, 1fr); }
   .pipeline { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
@@ -1231,6 +1330,11 @@ button:disabled { opacity: .62; cursor: wait; }
           <p class="hero-pill" id="view-kicker"></p>
           <h1 id="view-title"></h1>
           <p class="lede" id="view-lede"></p>
+          <div class="hero-motion-bar" aria-hidden="true">
+            <span class="hero-motion-item"><span class="hero-motion-pulse"></span>双 VM 实时在线</span>
+            <span>Milvus HNSW + BM25 + RRF</span>
+            <span>FSRS 半衰期衰减闭环</span>
+          </div>
           <div class="actions hero-actions">
             <button id="hero-dsh" class="cta primary" type="button" hidden>打开 DSH 工作台 ↗</button>
             <a id="hero-memory" class="cta ink" href="/memory-studio" hidden>打开 OAK 记忆科学观测台 ↗</a>
@@ -1283,10 +1387,10 @@ button:disabled { opacity: .62; cursor: wait; }
     <div id="interlude" class="interlude reveal" hidden>
       <canvas width="320" height="54" data-stage="interlude" aria-hidden="true"></canvas>
       <div id="interlude-bubble" class="bubble" role="status" hidden></div>
-      <a class="pixel-link" href="#config-board">NEXT 功能看板 ↓</a>
+      <a class="pixel-link" href="#philosophy-board">NEXT 哲学语料库 ↓</a>
     </div>
 
-    <section id="philosophy-board" class="board full" aria-labelledby="philosophy-title" hidden>
+    <section id="philosophy-board" class="board full editorial-section" aria-labelledby="philosophy-title" hidden>
       <div class="block-head section-heading">
         <div>
           <p class="eyebrow">PHILOSOPHY CORPUS</p>
@@ -1330,6 +1434,7 @@ button:disabled { opacity: .62; cursor: wait; }
         </div>
       </div>
 
+      <div class="section-sheet">
       <div class="ingest-grid">
         <form id="philosophy-upload" class="stack">
           <label id="philosophy-drop" class="dropzone" for="philosophy-file">
@@ -1365,9 +1470,10 @@ button:disabled { opacity: .62; cursor: wait; }
         <div><dt>skipped_scan_pages · 跳过扫描页</dt><dd id="upload-skipped">—</dd><span id="upload-skipped_scan_pages" hidden></span></div>
       </dl>
       <p id="philosophy-status" class="record-body" role="status"></p>
+      </div>
     </section>
 
-    <section id="vault-board" class="board full" aria-labelledby="vault-title" hidden>
+    <section id="vault-board" class="board full editorial-section" aria-labelledby="vault-title" hidden>
       <div class="block-head section-heading">
         <div>
           <p class="eyebrow">MEMORY VAULT</p>
@@ -1409,6 +1515,7 @@ button:disabled { opacity: .62; cursor: wait; }
         </div>
       </div>
 
+      <div class="section-sheet">
       <div class="vault-index stack">
         <div class="actions">
           <button type="button" id="memory-all">查看全部记忆</button>
@@ -1420,6 +1527,7 @@ button:disabled { opacity: .62; cursor: wait; }
         <div id="memory-owners" class="actions" role="group" aria-label="记忆所有者"></div>
       </div>
 
+      <div class="vault-controls-grid">
       <form id="lookup" class="stack">
         <div class="fields">
           <label>用户 ID<input required name="user_id" value="oak_operator" placeholder="如 oak_operator、admin 或成员 user_id" pattern="[A-Za-z0-9_\-]{1,128}"></label>
@@ -1428,7 +1536,6 @@ button:disabled { opacity: .62; cursor: wait; }
         <div class="actions">
           <button type="submit">检索记录</button>
           <button class="secondary" id="lookup-admin" type="button">查 admin</button>
-          <button class="secondary" id="archive-now" type="button">主动归档当前 ID</button>
           <button class="secondary" id="prune" type="button">淘汰低频记忆</button>
           <button class="secondary" id="rebuild" type="button">重建归档索引</button>
         </div>
@@ -1436,27 +1543,26 @@ button:disabled { opacity: .62; cursor: wait; }
 
       <div class="archive-drawer" aria-label="按指定 ID 主动归档测试工具">
         <div class="archive-drawer-head">
-          <strong>按身份与分区主动归档（测试 / 运维工具）</strong>
-          <small>无需等待定时周期，直接针对任意用户或群 ID（如 <code>group-658523573</code>）将当前活跃记忆晋升写入 Markdown 冷归档并同步远端。</small>
+          <strong>按 ID 主动冷归档（测试 / 运维）</strong>
+          <small>选择身份与模式，立即晋升写入 Markdown 冷归档并同步远端。</small>
         </div>
         <div class="fields">
-          <label>归档模式
-            <select id="archive-mode">
-              <option value="promote_all">全量晋升写入冷归档（保留活跃库，方便测试）</option>
-              <option value="prune_and_archive">按 FSRS 阈值执行一次晋升 + 淘汰</option>
-            </select>
-          </label>
           <label>快速选择已有身份
             <select id="archive-owner-select">
-              <option value="">— 从上方所有者索引选择 —</option>
+              <option value="">— 从上方索引选择 —</option>
+            </select>
+          </label>
+          <label>归档模式
+            <select id="archive-mode">
+              <option value="promote_all">全量晋升写入冷归档（保留活跃库）</option>
+              <option value="prune_and_archive">按 FSRS 阈值执行晋升 + 淘汰</option>
             </select>
           </label>
         </div>
+        <div class="actions">
+          <button class="secondary" id="archive-now" type="button">📦 主动归档当前 ID</button>
+        </div>
       </div>
-
-      <div class="corridor-strip" aria-hidden="true">
-        <canvas width="720" height="44" data-corridor="vault"></canvas>
-        <a class="pixel-link" href="/memory-studio">NEXT 记忆观测台 ↗</a>
       </div>
 
       <div class="vault-lists" id="vault-results" hidden>
@@ -1474,14 +1580,16 @@ button:disabled { opacity: .62; cursor: wait; }
           <ul id="archive" class="records"></ul>
         </div>
       </div>
+      </div>
     </section>
 
-    <section id="config-board" class="board" aria-labelledby="config-title" hidden>
+    <section id="config-board" class="board editorial-section" aria-labelledby="config-title" hidden>
       <div class="block-head">
         <p class="eyebrow">CONFIGURATION</p>
         <h2 id="config-title">运行配置</h2>
         <p class="lede">实时调节主对话人格预设、推理模型、RAG 策略与记忆开关，保存后立即下发至运行态。</p>
       </div>
+      <div class="section-sheet">
       <form id="config" class="stack">
         <div class="fields">
           <label>性格<select name="active_persona"><option value="se_partner">软件工程搭档</option><option value="sister">姐姐</option><option value="strict_ops">严格运维</option><option value="orthodox_marxist">正统马克思主义学者</option></select></label>
@@ -1501,9 +1609,10 @@ button:disabled { opacity: .62; cursor: wait; }
           <span id="config-refresh" hidden></span>
         </div>
       </form>
+      </div>
     </section>
 
-    <section id="guide-board" class="board full" aria-labelledby="guide-title" hidden>
+    <section id="guide-board" class="board full editorial-section" aria-labelledby="guide-title" hidden>
       <div class="block-head">
         <p class="eyebrow">QUICK START</p>
         <h2 id="guide-title">快速使用指引</h2>
@@ -1536,6 +1645,10 @@ button:disabled { opacity: .62; cursor: wait; }
           <p>成员渠道授权默认关闭，须经管理员显式开启 <code>feishu</code> / <code>qq</code> 白名单；管理员令牌直连控制平面与写操作，成员仅可在各自门户查看受控状态，外部草稿需审批后方可出站。</p>
         </li>
       </ol>
+      <div class="corridor-strip" aria-hidden="true">
+        <canvas width="720" height="44" data-corridor="guide"></canvas>
+        <a class="pixel-link" href="#top">↑ 返回顶部</a>
+      </div>
     </section>
 
     <section id="grants-board" class="board" aria-labelledby="grants-title" hidden>
@@ -1658,30 +1771,48 @@ function stageScenes() {
   }
 
   function drawInterlude(ctx, width, height, time, still) {
-    const size = Math.min(height - 20, width * .68);
-    const inset = size / 2 + 4;
-    const track = height - 7;
+    const size = Math.min(height - 14, width * .68);
+    const inset = size / 2 + 8;
+    const track = height - 8;
     const position = t => inset + (width - inset * 2) * (1 - Math.cos(t / 1570)) / 2;
-    ctx.strokeStyle = '#559d8ba0';
+    ctx.strokeStyle = 'rgba(11, 135, 120, .38)';
+    ctx.lineWidth = 1.5;
     ctx.setLineDash([4, 5]);
     ctx.beginPath();
-    ctx.moveTo(1, track);
-    ctx.lineTo(width - 1, track);
+    ctx.moveTo(4, track);
+    ctx.lineTo(width - 4, track);
     ctx.stroke();
     ctx.setLineDash([]);
+    const nodes = [0.14, 0.38, 0.62, 0.86];
+    const currentX = still ? width / 2 : position(time);
+    for (const [idx, ratio] of nodes.entries()) {
+      const nx = width * ratio;
+      const active = Math.abs(currentX - nx) < 34;
+      ctx.fillStyle = active ? '#0b8778' : 'rgba(11, 135, 120, .24)';
+      ctx.fillRect(nx - 3, track - 3, 6, 6);
+      if (active) {
+        ctx.fillStyle = '#6ee7c8';
+        ctx.fillRect(nx - 1.5, track - 1.5, 3, 3);
+      }
+      if (!still) {
+        const bob = Math.sin(time / 440 + idx * 1.4) * 2.5;
+        ctx.fillStyle = idx % 2 ? 'rgba(233, 201, 138, .82)' : 'rgba(35, 173, 152, .72)';
+        ctx.fillRect(nx - 2.5, track - 18 + bob, 5, 5);
+      }
+    }
     if (!still) {
-      for (let i = 8; i > 0; i--) {
-        const age = i * 76;
-        ctx.globalAlpha = (9 - i) / 14;
+      for (let i = 9; i > 0; i--) {
+        const age = i * 74;
+        ctx.globalAlpha = (10 - i) / 14;
         ctx.fillStyle = i % 2 ? '#5bbfc4' : '#4db59a';
         ctx.beginPath();
-        ctx.arc(position(time - age), track - 3 - i * .7, 2.3 - i * .16, 0, Math.PI * 2);
+        ctx.arc(position(time - age), track - 3 - i * .65, 2.5 - i * .16, 0, Math.PI * 2);
         ctx.fill();
       }
       ctx.globalAlpha = 1;
     }
     const hop = still ? 0 : Math.abs(Math.sin(time / 153)) * 7;
-    drawMascot(ctx, still ? width / 2 : position(time), track - size / 2 - 3 - hop, size, size);
+    drawMascot(ctx, currentX, track - size / 2 - 2 - hop, size, size);
   }
 
   function drawSparkles(ctx, width, height, stage, time) {
@@ -1756,26 +1887,38 @@ function stageScenes() {
   }
 
   function drawHeroBackdrop(ctx, width, height, px, py, time, still) {
-    // Pixel-matrix aurora grid echoing the VibeAI / dot-matrix craft aesthetic
-    const step = 10;
+    // Soft ambient dot-matrix pulse + subtle orbital rings behind the mascot
+    const step = 14;
     const cols = Math.floor(width / step);
     const rows = Math.floor(height / step);
     const cx = width * 0.5 + px * 18;
     const cy = height * 0.5 + py * 14;
-    const maxR = Math.hypot(width * 0.52, height * 0.52);
+    const maxR = Math.hypot(width * 0.5, height * 0.5);
     for (let r = 0; r < rows; r++) {
-      const y = r * step + 4;
+      const y = r * step + 6;
       for (let c = 0; c < cols; c++) {
-        const x = c * step + 4;
+        const x = c * step + 6;
         const dist = Math.hypot(x - cx, y - cy);
         const norm = Math.min(1, dist / maxR);
-        const wave = still ? 0.5 : (Math.sin(dist * 0.045 - time * 0.0022) + 1) * 0.5;
-        const alpha = Math.max(0.03, (1 - norm * 0.85) * (0.08 + wave * 0.14));
+        const wave = still ? 0.5 : (Math.sin(dist * 0.042 - time * 0.0024) + 1) * 0.5;
+        const alpha = Math.max(0.02, (1 - norm * 0.88) * (0.06 + wave * 0.14));
         ctx.fillStyle = (c + r) % 3 === 0
           ? `rgba(11, 135, 120, ${alpha.toFixed(3)})`
-          : `rgba(35, 173, 152, ${(alpha * 0.72).toFixed(3)})`;
-        ctx.fillRect(x, y, 4, 4);
+          : `rgba(35, 173, 152, ${(alpha * 0.68).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(x, y, 1.4 + wave * 0.8, 0, Math.PI * 2);
+        ctx.fill();
       }
+    }
+    if (!still) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(11, 135, 120, 0.14)';
+      ctx.lineWidth = 1;
+      ctx.setLineDash([4, 6]);
+      ctx.beginPath();
+      ctx.arc(cx, cy, Math.min(width, height) * 0.36 + Math.sin(time / 950) * 4, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
     }
   }
 
@@ -2576,7 +2719,12 @@ async function connect() {
     next.href = `#${firstBoard}-board`;
     next.textContent = `前往${firstBoard === 'config' ? '配置看板' : sectionNames.get(firstBoard)} ↓`;
   }
-  byId('interlude').hidden = true;
+  const interludeNext = byId('interlude')?.querySelector('.pixel-link');
+  if (interludeNext && firstBoard) {
+    interludeNext.href = `#${firstBoard}-board`;
+    interludeNext.textContent = `NEXT ${sectionNames.get(firstBoard)} ↓`;
+  }
+  byId('interlude').hidden = !admin;
   byId('console').hidden = false;
   sectionNavigation(pages.map(([name]) => [name, !byId(`${name}-board`).hidden]));
   connection(true, '在线');

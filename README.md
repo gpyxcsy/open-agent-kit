@@ -95,13 +95,15 @@ flowchart LR
 3. **先召回与精排，再去重扩展。** Dense 使用 512 维 HNSW/IP，Sparse 使用 Milvus 原生 `jieba` BM25 和 `oakid<hex>` 编号别名。`RRFRanker(k=60)` 融合召回后用 `bge-reranker-v2-m3` 对子卡精排。环境默认 `OAK_CANDIDATE_MULTIPLIER=2`，精排开启时默认 Top 5 取 10 个候选，失败时回退 Milvus 顺序。结果按 `parent_id` 合并，并比较 80 字前缀与 3-gram 严格大于 80% 的重叠。每作品、每来源优先最多 2 条，结果不足可从延后候选回填。
 4. **按预算生成带出处的证据。** 哲学 MCP 使用默认 `0.65` 置信门槛和 6200 token 序列化证据预算，优先保留完整父文。父文文件缺失时仍可查短子卡。`[E1]`、`[E2]` 等标记对应返回证据，不同版次、印刷页与 PDF 页分别引用。 [导入实现](pipelines/philosophy_ingest.py) · [检索后端](mcp_hub/milvus_backend.py) · [证据预算](mcp_hub/rag_mem_service.py)
 
-### 独立记忆观测台 / Memory Observatory
+### 独立记忆观测台与主动归档运维 / Memory Observatory & Console Operations
 
-主控制台 `/` 管理哲学语料、运行配置、记忆归档和门户入口。管理员可从主控制台进入 `/memory-studio`，两页共用 Admin `:8080`。观测台支持以下操作。
+主控制台 `/` 采用明快薄荷白与 1px 细线分栏排版，集成实时语料库统计（`GET /api/corpus/stats`，动态展示 Milvus 子卡数、ParentStore 父文数与已索引典籍部数）、哲学语料一键上传、运行配置（仅保留活跃开关）及**按身份/分区主动冷归档**测试工具（`POST /api/memory/archive-now`）。
+
+管理员可从主控制台进入 `/memory-studio`，两页共用 Admin `:8080`。观测台支持以下操作。
 
 - **FSRS 启发式衰减曲线与 What-If。** 查看当前库平均、单条记忆和四类来源的 120 天曲线，比较半衰期、效用和访问次数的影响。直方图展示保留分，环形图展示健康、衰减、高危和豁免。
 - **语义探针。** 按所有者查询，用 `0.7 × 相似度 + 0.3 × min(1, 保留分)` 展示候选分数。探针只读，线上常规召回按自己的语义阈值与强化规则执行。
-- **记忆 CRUD。** 新增、读取、编辑、删除、置顶、一键 `×1.6` 强化和按分区淘汰。活跃 `memory.sqlite` 是权威记录，配置 Mem0 时向 `mem0_longterm_v1` 同步向量。冷归档可按所有者、分区和 SHA-256 重建。 [接口矩阵与保留分公式](docs/HANDOVER_MANUAL.md#25-两个控制台接口矩阵和模型分流) · [观测台源码](admin_panel/static/memory_studio.html)
+- **记忆 CRUD 与按 ID 主动归档。** 新增、读取、编辑、删除、置顶、一键 `×1.6` 强化、全范围或单条主动归档写入 Markdown，以及按分区淘汰；QQ / DSH 插件同时支持 `/提炼 <group:id|id>` 跨会话即时提炼。活跃 `memory.sqlite` 是权威记录，配置 Mem0 时向 `mem0_longterm_v1` 同步向量。冷归档可按所有者、分区和 SHA-256 重建。 [接口矩阵与保留分公式](docs/HANDOVER_MANUAL.md#25-两个控制台接口矩阵和模型分流) · [观测台源码](admin_panel/static/memory_studio.html)
 
 ### 历史试点效果 / Pilot results
 
