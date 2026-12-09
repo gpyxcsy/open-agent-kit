@@ -1,0 +1,27 @@
+[Unit]
+Description=OAK private QQ memory and persona service
+After=oak-mcp-philosophy.service
+Wants=oak-mcp-philosophy.service
+Before=oak-dsh.service
+
+[Service]
+User=oak-qq
+Group=open-agent-kit
+WorkingDirectory=/opt/open-agent-kit
+EnvironmentFile=/etc/open-agent-kit/oak-qq.env
+ExecStart=/usr/local/bin/node /opt/open-agent-kit/deploy/vm2-dsh/oak-qq/service.mjs
+RuntimeDirectory=oak-qq
+RuntimeDirectoryMode=0750
+UMask=0077
+Restart=on-failure
+RestartSec=2
+MemoryMax=400M
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/open-agent-kit/oak-qq
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target

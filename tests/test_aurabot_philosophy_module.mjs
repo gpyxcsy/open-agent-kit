@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
-import mod from '../deploy/vm2-dsh/aurabot-modules/oak-philosophy/index.mjs';
+import mod from '../deploy/vm2-dsh/oak-qq/engine.mjs';
 
 const OWNER = '10001';
 const VISITOR = '10002';

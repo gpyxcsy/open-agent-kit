@@ -30,7 +30,7 @@ flowchart LR
 - **结构化多格式清洗与切片**：`pipelines/ingest_pipeline.py`（400 BGE token 预算，长表重印表头、长代码重印围栏、SHA-256 增量与 `kb_epoch` 失效）；`pipelines/philosophy_ingest.py`（DOCX/EPUB/PDF/MD/TXT 提取，去转换水印与目录点线，同页短段落智能合并，纯扫描/乱码页自动隔离进 `ocr_pending_report.json`，保留双页码与原文/脚注/编者按定位）。
 - **记忆半衰期衰减与冷归档**：借鉴 FSRS 稳定性公式（初始 30 天半衰期，12 小时冷却强化 `×1.6` 至 365 天，来源权重分级），写前 `ADD/UPDATE/NOOP/DELETE` 合并，SQLite 元数据 + Milvus `mem0_longterm_v1` 独立向量库 + 可校验 Markdown 冷归档与重建；支持 60% 上下文自动入列及 `session.v4.jsonl.zstd` 离线蒸馏。
 - **权限与安全边界**：Caddy TLS + Authelia Argon2id 门户三级 RBAC（`admin` / `reviewer` / `member`）。公开只读 MCP（`:8072`）、私有运维 MCP（`:8071`）与哲学专用 MCP（`:8073`）用独立进程运行。公开端仅开放文献检索和状态工具。哲学端用专用集合和数据根，Milvus 以 RBAC 区分运行时查询与导入写入。DSH 全局 `oak-no-web` 守卫覆盖原生工具和 PTC 中的联网搜索与网页抓取。 [守卫实现](dsh-bundle/open-agent-kit/no-web.js)
-- **四套人设与多端网关**：Web/SDK 预设包含 `se-partner`、`sister`、`tieba-readonly` 与 `orthodox-marxist`（正统马克思主义学者），内嵌蓝鲸女仆控制台 UI 与快速使用指引；另提供 QQ Aurabot + NapCat 双模态哲学女仆插件 [oak-philosophy](deploy/vm2-dsh/aurabot-modules/oak-philosophy/index.mjs) 与人格卡 [phil-maid](deploy/vm2-dsh/aurabot-personas/phil-maid.md)（日常可爱女仆 / `/严肃` 认真大姐姐双态隔离、`/记住` `/回忆` 深度记忆、会话压缩自动写回与强制召回、群聊半小时 5 次流控、Admin 一键清洗入库，[详细部署与拓扑文档](docs/PHILOSOPHY_BOT_GUIDE.md)）；支持飞书/贴吧/QQ 成员级授权控制、原子化发帖限流与草稿人工审批。
+- **四套人设与多端网关**：Web/SDK 预设包含 `se-partner`、`sister`、`tieba-readonly` 与 `orthodox-marxist`（正统马克思主义学者），内嵌蓝鲸女仆控制台 UI 与快速使用指引；另提供 QQ Aurabot + NapCat 双模态哲学女仆系统（Aurabot 仅加载 [oak-philosophy 适配器](deploy/vm2-dsh/aurabot-modules/oak-philosophy/index.mjs)，业务由独立 [oak-qq 服务](deploy/vm2-dsh/oak-qq/service.mjs) 管理，人设模板见 [phil-maid](deploy/vm2-dsh/aurabot-personas/phil-maid.md)）（日常可爱女仆 / `/严肃` 认真大姐姐双态隔离、`/记住` `/回忆` 深度记忆、会话压缩自动写回与强制召回、群聊半小时 5 次流控、Admin 一键清洗入库，[详细部署与拓扑文档](docs/PHILOSOPHY_BOT_GUIDE.md)）；支持飞书/贴吧/QQ 成员级授权控制、原子化发帖限流与草稿人工审批。
 
 ## QQ 哲学女仆改造与耦合架构 / QQ Philosophy Bot & OAK Coupling
 
@@ -41,9 +41,9 @@ flowchart LR
   QQ["QQ 群 / 私聊"] <--> NapCat
   Operator["管理员"] --> Portal
   subgraph VM2["VM-2 应用节点"]
-    NapCat["NapCat OneBot v11"] <-->|正向 WebSocket| Aurabot["Aurabot QQ · 连接 / 社交记忆"]
+    NapCat["NapCat OneBot v11"] <-->|正向 WebSocket| Aurabot["Aurabot QQ · 收发适配"]
     Aurabot <-->|会话与压缩事件| DSH["DSH 3080 · oak-no-web"]
-    Aurabot <-->|人设及模块钩子| Mod["phil-maid + oak-philosophy<br/>日常 / 严肃 · 召回 / 硬命令"]
+    Aurabot <-->|本机 socket · 无持久化接口| Mod["独立 oak-qq.service<br/>人设 / 日常与严肃 / 召回 / 提炼 / 历史"]
     Mod -->|受信主体 /mcp| PhilMCP["哲学 MCP 8073"]
     DSH -->|按预设| PhilMCP
     DSH --> Other["私有 MCP 8071 / 公开 MCP 8072"]
@@ -70,18 +70,18 @@ flowchart LR
 
 ### 我们对 QQ 机器人与 OAK 做了哪些耦合改造
 
-1. **双模态规则隔离与真人感人格（[phil-maid.md](deploy/vm2-dsh/aurabot-personas/phil-maid.md) · [index.mjs](deploy/vm2-dsh/aurabot-modules/oak-philosophy/index.mjs)）**
+1. **双模态规则隔离与真人感人格（[oak-qq/service.mjs](deploy/vm2-dsh/oak-qq/service.mjs) · [QQ 适配器](deploy/vm2-dsh/aurabot-modules/oak-philosophy/index.mjs) · [phil-maid.md](deploy/vm2-dsh/aurabot-personas/phil-maid.md)）**
    - `persona`/`rules` 钩子仅挂载安全与优先级底线，不再把学术论文规范塞给日常聊天；
    - 默认 `casual`（可爱软萌带点小傲娇的蓝鲸女仆），采用 QQ 真人短句示范与 `|||` 多气泡连发，纯闲聊不查书库；遇到哲学/经济学/女权思潮/逻辑谬误或 `/反驳` 时先静默查本地书库，再用大白话毒舌拆台；
    - 仅当主人发送 `/严肃` 时，在当轮 `prompt` 动态注入 `SERIOUS` 学术规范，切换为沉稳通透的「认真大姐姐学者」形态，严格按 `[E1]`/`[E2]` 区分正文原文、编者按、脚注、评论并列出双页码。
-2. **两套记忆并存与三层优先级裁决**
-   - **Aurabot 原生记忆**：全自动负责 QQ 日常闲聊琐事、群友印象、说话风格与 `history-vault` 跨会话原文归档；
+2. **独立 OAK 记忆与第三方 QQ 收发分离**
+   - **Aurabot 原生记忆关闭**：QQ 目录仅保留无持久化接口；人物档案、提炼队列、模式状态、人设和跨会话原文归档由独立服务账户维护，详见 [隔离迁移](docs/OAK_QQ_ISOLATION.md)；
    - **OAK 记忆（`:8073` + VM-1 `mem0_longterm_v1`）**：本地 `memory.sqlite`（FSRS 半衰期、去重合并、`is_pinned` 置顶保护、冷归档）与 Milvus 向量库双写同步；
-   - **全局裁决铁律**：**本地哲学知识库（绝对核心） > OAK 长期记忆（主） > QQ 机器人自带记忆（辅）**。
+   - 理论事实由本地哲学知识库支撑；个人事实、偏好和群规则统一由 OAK 记忆承担。
 3. **硬命令、压缩闭环与代码前置强制召回**
-   - 程序验证主人后执行 **`/记住`** 和 **`/回忆`**。深度写入用 `verified_case`、置顶和 90 天初始半衰期，深度召回用 `2.0x` 强化、跳过 12 小时冷却，预算 2400 token。私聊尽力向 Aurabot 原生记忆留痕，群记忆使用 `group-<id>`。
-   - 监听 DSH `compaction/summary`。现场建议设压缩阈值 `60%`、保留最近 `15%` 原文。模块按主体串行写 `zone=context`，同时配置 Mem0 时同步向量，并尝试预召回供下一轮使用。
-   - `prompt` 对主人私聊或全主人群轮次进行轻量前置召回。有效查询最多取 4 条、900 token，超时 3.5 秒。`autoCaptureNotes` 默认开启，在主人私聊识别明确的偏好或结论，后台异步写入 `personal`。
+   - 程序验证主人后执行 **`/记住`** 和 **`/回忆`**。深度写入用 `verified_case`、置顶和 90 天初始半衰期，深度召回用 `2.0x` 强化、跳过 12 小时冷却，预算 2400 token。不向 Aurabot 原生记忆留痕，群记忆使用 `group-<id>`。
+   - 监听 DSH `compaction/summary`。压缩阈值与保留比例按实际模型计量和摘要质量调整，当前配置为 `45%` / `8%`；比例不是实际请求 token 的硬上限。模块按主体串行写 `zone=context`，同时配置 Mem0 时同步向量，并尝试预召回供下一轮使用。
+   - `prompt` 对主人私聊或全主人群轮次进行轻量前置召回。有效查询最多取 6 条、1400 估算 token，超时 3.5 秒。`autoCaptureNotes` 默认开启，在主人私聊识别明确的偏好或结论，后台异步写入 `personal`。
 4. **群聊频率控制与主人自动解锁**
    - 每个 QQ 群每 **30 分钟**内非主人触发回复默认最多 **5 次**（可在面板 `halfHourReplyLimit` 调整）；只要主人在该群开口聊天，立即解除限制、清零计数并重新开始 30 分钟计时；`/模式` 实时显示本半小时已用额度。
 5. **哲学语料一键上传入库与读写权限隔离**
@@ -128,7 +128,7 @@ flowchart LR
 2. **新服务器现场只需补充的外部/私有项**（完整分步命令见 [哲学机器人部署与语料运维](docs/PHILOSOPHY_BOT_GUIDE.md#从零安装与部署步骤脱敏模板)）：
    - 填写私有密钥与环境变量（VM-1 `.env`、VM-2 `open-agent-kit.env` / `philosophy.env` / `ingest.env` / 中转站 `.key`）；
    - 缓存 BGE 模型权重（`BAAI/bge-small-zh-v1.5`、`BAAI/bge-reranker-v2-m3`）及从管理员面板/CLI 导入你的本地哲学语料；
-   - 安装上游 [dsh-aurabot-qq](https://github.com/aureth-labs/dsh-aurabot-qq) 与 NapCat OneBot 网关，在 Aurabot 面板接入 QQ 号并复制本仓库内的 `oak-philosophy` 与 `phil-maid.md`。
+   - 安装上游 [dsh-aurabot-qq](https://github.com/aureth-labs/dsh-aurabot-qq) 与 NapCat OneBot 网关，在 Aurabot 面板接入 QQ 号；按照 [OAK QQ 隔离部署](docs/OAK_QQ_ISOLATION.md) 安装轻量接口，将人设和业务数据放入独立 OAK 目录。
 
 ## 本地启动 / Quick start
 

@@ -32,7 +32,7 @@ COLLECTION = 'philosophy_chunks_v1'
 class AurabotDeploymentTests(unittest.TestCase):
     def test_module_and_persona_are_packaged_and_documented(self):
         deploy = ROOT / 'deploy/vm2-dsh'
-        module = deploy / 'aurabot-modules/oak-philosophy/index.mjs'
+        module = deploy / 'oak-qq/engine.mjs'
         persona = deploy / 'aurabot-personas/phil-maid.md'
         source = module.read_text(encoding='utf-8')
         self.assertIn("id: 'oak-philosophy'", source)

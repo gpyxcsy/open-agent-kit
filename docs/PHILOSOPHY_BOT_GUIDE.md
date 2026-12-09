@@ -1,6 +1,6 @@
 # 哲学机器人部署与语料运维
 
-正统马克思主义学者预设与蓝鲸女仆「大肥鱼·哲学版」共同围绕马克思、恩格斯、列宁的原著和辩证唯物主义、历史唯物主义展开。理论事实与原著观点以本地哲学知识库（`philosophy_chunks_v1`）为绝对核心；个人设定与讨论结论以 OAK 长期记忆（`oak_memory_*`、`/记住`、`/回忆`）为主，QQ 机器人自带社交记忆为辅。严肃模式（`/严肃`）下按 `[E1]`、`[E2]` 逐条对应证据，区分原文、编者按、脚注与评论，只有工具返回 `decision=base_model_fallback` 且 `allow_base_model=true` 才允许补充 `【通用推理】`。
+正统马克思主义学者预设与蓝鲸女仆「大肥鱼·哲学版」共同围绕马克思、恩格斯、列宁的原著和辩证唯物主义、历史唯物主义展开。理论事实与原著观点以本地哲学知识库（`philosophy_chunks_v1`）为绝对核心；个人设定与讨论结论以 OAK 长期记忆（`oak_memory_*`、`/记住`、`/回忆`）承担，QQ 原生社交记忆关闭，业务状态由独立 OAK QQ 服务管理。严肃模式（`/严肃`）下按 `[E1]`、`[E2]` 逐条对应证据，区分原文、编者按、脚注与评论，只有工具返回 `decision=base_model_fallback` 且 `allow_base_model=true` 才允许补充 `【通用推理】`。
 
 ## 双 VM 拓扑与技术原理
 
@@ -12,11 +12,12 @@ flowchart TB
 
   subgraph VM2[VM-2 应用节点 · DSH + Aurabot + OAK MCP]
     NapCat <-->|ws://127.0.0.1:3001| Aurabot[Aurabot v1.3.2<br/>dsh-aurabot-qq]
-    Aurabot -->|加载人设| Persona[phil-maid.md<br/>日常女仆 / 严肃大姐姐]
-    Aurabot -->|加载扩展模块| OakMod[oak-philosophy/index.mjs<br/>双模态隔离 · /记住 /回忆 /反驳<br/>压缩写入 · 前置强制召回]
-    Aurabot <-->|内部社交记忆| AuraMem[(aurabot/memory.sqlite)]
-    Aurabot <-->|DSH 会话 & 60% 压缩| DSH[DSH Runtime :3080<br/>oak-no-web 全局禁网守卫]
-    OakMod -->|POST /mcp 127.0.0.1:8073| PhilMCP[oak-mcp-philosophy :8073<br/>OAK_DOCS_COLLECTION=philosophy_chunks_v1]
+    AuraMem -->|提供人设| Persona[OAK persona.md<br/>日常女仆 / 严肃大姐姐]
+    Aurabot -->|加载最小适配层| OakMod[oak-philosophy/index.mjs<br/>消息 / 会话 / 命令转发]
+    OakMod <-->|本机 socket| AuraMem
+    Aurabot <-->|本机 socket| AuraMem[独立 oak-qq.service<br/>人设 / 队列 / 历史归档]
+    Aurabot <-->|DSH 会话与压缩| DSH[DSH Runtime :3080<br/>oak-no-web 全局禁网守卫]
+    AuraMem -->|POST /mcp 127.0.0.1:8073| PhilMCP[oak-mcp-philosophy :8073<br/>OAK_DOCS_COLLECTION=philosophy_chunks_v1]
     DSH -->|运维 / 公开工具| OpsMCP[oak-mcp :8071 / public :8072]
     PhilMCP --> PhilSQL[(philosophy/memory.sqlite<br/>& archive/*.md)]
     Caddy[Caddy TLS + Authelia RBAC] --> DSH
@@ -107,23 +108,12 @@ python -m pipelines.philosophy_ingest --source-dir .\corpus --out-md-dir .\data\
 
 ### 4. 安装 Aurabot + NapCat 与 `oak-philosophy` 哲学女仆模块（路线 B）
 1. 在 DSH Web profile 中安装并启用 `dsh-aurabot-qq`（v1.3.2+，参考 [Aurabot 插件安装与配置说明](https://github.com/aureth-labs/dsh-aurabot-qq)）以及前置的 NapCat / SnowLuma OneBot v11 网关。
-2. 将仓库内的模块与人设卡复制到 Aurabot 数据目录（默认 `~/.dsh/plugins-data/aurabot/`，以服务实际 `DSH_HOME` 为准）：
-   ```sh
-   install -d -m 0750 -o open-agent-kit -g open-agent-kit \
-     /var/lib/open-agent-kit/dsh/plugins-data/aurabot/modules/oak-philosophy \
-     /var/lib/open-agent-kit/dsh/plugins-data/aurabot/personas
-   install -o open-agent-kit -g open-agent-kit -m 0644 \
-     /opt/open-agent-kit/deploy/vm2-dsh/aurabot-modules/oak-philosophy/index.mjs \
-     /var/lib/open-agent-kit/dsh/plugins-data/aurabot/modules/oak-philosophy/index.mjs
-   install -o open-agent-kit -g open-agent-kit -m 0644 \
-     /opt/open-agent-kit/deploy/vm2-dsh/aurabot-personas/phil-maid.md \
-     /var/lib/open-agent-kit/dsh/plugins-data/aurabot/personas/phil-maid.md
-   ```
+2. 使用独立 OAK QQ 服务管理人设、记忆提炼与历史归档；Aurabot 仅装轻量接口，不再把完整人设、提炼数据库或 MCP 凭证放进 QQ 模块。已有部署按 [OAK QQ 隔离迁移](OAK_QQ_ISOLATION.md) 执行一致性备份、准备和切换。仓库人设模板位于 `aurabot-personas/phil-maid.md`，运行时存入 OAK 私有目录。
 3. 启动 `oak-dsh.service`（如启用 Caddy + Authelia 门户，参考 [Caddyfile](../deploy/vm2-dsh/portal/Caddyfile) 与 [oak-dsh.portal.dropin.example](../deploy/vm2-dsh/systemd/oak-dsh.portal.dropin.example) 确保 `/aurabot/*` 受管理员身份保护）。
 4. 进入 Aurabot 管理面板（`/aurabot/`）：
    - **连接**：对接 NapCat OneBot v11 WS，填好机器人 QQ、主人 QQ 与允许的私聊/群白名单；
    - **人格**：选择 **「大肥鱼·哲学版（phil-maid）」**；
-   - **已安装模块**：确认 **「大肥鱼·哲学版（oak-philosophy）」** 已启动，填写 `mcpUrl = http://127.0.0.1:8073/mcp`、`mcpToken`（与 `philosophy` MCP 一致）、`defaultMode = casual`；
+   - **扩展模块**：确认 **「OAK QQ 接口（oak-philosophy）」** 已启动；MCP 凭证保存在独立 OAK 服务的环境文件中，业务设置在其私有配置中，QQ 面板不再保存这些设置；
    - **模型 → 会话压缩**：建议将压缩线设为 **`45%`**（`0.45`）、保留原文设为 **`8%`**（`0.08`），保存后重启 `oak-dsh` 生效；如需要隐藏内置 `memory`、模块市场与外部作者展示页，可在 `dsh-aurabot-qq` 目录应用 `git apply /opt/open-agent-kit/deploy/vm2-dsh/aurabot-customizations.patch`（并在面板或 `config.json` 中保持 `modules.memory.enabled = false`、`memory.enabled = false`）。
 
 ### 5. QQ 群与私聊日常操作命令（仅程序验证的主人可用）
@@ -131,8 +121,8 @@ python -m pipelines.philosophy_ingest --source-dir .\corpus --out-md-dir .\data\
 - `/严肃`（`/serious`、`/学者`）与 `/日常`（`/casual`、`/女仆`）：按聊天独立切换形态，互不影响其他群或私聊。
 - `/反驳 @目标 论点`（`/refute`、`/怼`）：在群里真实 `@目标` 或引用目标发言后发送，锁定对象持续自动唤醒拆台；不带目标则按理论关键词巡逻唤醒。
 - `/停`（`/stop-refute`、`/收工`）：清空当前聊天的持续反驳任务。
-- **群聊半小时频率限制**：默认每个群每 30 分钟内非主人触发最多回复 `5` 次（可在 Aurabot 模块设置 `halfHourReplyLimit` 调整，`0` 表示关闭）；只要主人在该群开口聊天，就会立即解除上限并重新开始 30 分钟计时。可用 `/模式` 查看当前群 `本半小时已回 X/5 次`。
-- `/记住 <内容>`（`/remember`、`/记`）：以 `deep=True` 深度写入 OAK（`verified_case` 置顶保护、90 天初始半衰期、同步 VM-1 Milvus 向量库），私聊时同步留痕到 Aurabot 记忆。
+- **群聊半小时频率限制**：默认每个群每 30 分钟内非主人触发最多回复 `5` 次（可在独立 OAK QQ 配置的 `halfHourReplyLimit` 调整，`0` 表示关闭）；只要主人在该群开口聊天，就会立即解除上限并重新开始 30 分钟计时。可用 `/模式` 查看当前群 `本半小时已回 X/5 次`。
+- `/记住 <内容>`（`/remember`、`/记`）：以 `deep=True` 深度写入 OAK（`verified_case` 置顶保护、90 天初始半衰期、同步 VM-1 Milvus 向量库），不再向 Aurabot 原生记忆留痕。
 - `/回忆 <关键词>`（`/recall`、`/查记忆`）：以 `deep=True` 深度召回 OAK 记忆（2400 token 预算、`2.0x` 半衰期强化）并自动注入下一轮对话。
 
 ## 路线 A：DSH Web、SDK 和渠道（无 Aurabot 时）

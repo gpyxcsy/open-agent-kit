@@ -137,17 +137,19 @@ $$
 
 ### 2.4 QQ 与 DSH 的会话耦合
 
+QQ 侧仅保留本机 socket 适配器；以下业务逻辑、个人人设和数据已迁到独立账户运行的 OAK QQ 服务。迁移与边界详见 [OAK QQ 隔离](OAK_QQ_ISOLATION.md)。
+
 | 流程 | 行为与故障边界 |
 | --- | --- |
 | 模式与人格 | `persona` 与 `rules` 钩子附加 `COMMON`。`prompt` 给当前会话注入 `CASUAL` 或 `SERIOUS`，按 `private:<id>`、`group:<id>` 保存模式。日常是蓝鲸女仆，短句 `\|\|\|` 分气泡，遇理论先查书再用大白话。`/严肃` 切严格论证的认真大姐姐学者，`/日常` 切回。严肃答复逐条对应 `[E1]`、`[E2]`，区分原文、编者按、脚注和评论，真实列出版次、印刷页、PDF 页，缺项注明。 |
-| 三层优先级 | 哲学原典决定理论与原著事实，OAK 长期记忆决定已确认的个人偏好、设定和讨论结论，Aurabot 原生社交记忆辅助日常交互。纯日常跳过书库。仅检索明确允许时可通用推理，严肃模式保留 `【通用推理】` 标签，日常输出会清除标签。 |
-| 全天候轻量召回 | `prompt` 每轮检查。主人私聊或发送者全为主人的群轮次，查询至少 4 字且非简单寒暄，截取最多 600 字，用 3.5 秒调用 `memory_recall`，至多 4 项、900 token。待消费的手动召回优先。群使用 `group-<id>`，私聊使用受验证主人主体。 |
+| 三层优先级 | 哲学原典决定理论与原著事实，OAK 长期记忆决定已确认的个人偏好、设定和讨论结论，Aurabot 原生社交记忆关闭，人物档案与历史归档由独立 OAK QQ 服务维护。纯日常跳过书库。仅检索明确允许时可通用推理，严肃模式保留 `【通用推理】` 标签，日常输出会清除标签。 |
+| 全天候轻量召回 | `prompt` 每轮检查。主人私聊或发送者全为主人的群轮次，查询至少 4 字且非简单寒暄，截取最多 600 字，用 3.5 秒调用 `memory_recall`，至多 6 项、1400 估算 token。待消费的手动召回优先。群使用 `group-<id>`，私聊使用受验证主人主体。 |
 | 主人自动沉淀 | `autoCaptureNotes` 默认开启，匹配 8–500 字的第一人称偏好、约定或结论线索，排除斜杠命令、疑问文本和图片占位。异步以普通 `memory_remember` 写 `personal`，8 秒超时且不等待结果。该路径用规则匹配并记录原文本。 |
-| 硬命令与任务 | 直接命令先验证当前发送者为主人并校验会话。`/记住` 深度写 `personal` 或 `group`，`/回忆` 按相关度取回并在下一轮注入，两者在私聊还尽力向 Aurabot 自带记忆留痕。模型工具在每次执行时复验 live session 和主人条件，群工具需全主人轮次。`/反驳` 依据实际 OneBot @、数字 QQ 或可验证的同群引用绑定目标，`/停` 清任务，`/模式` 查看状态。 |
-| 压缩双写 | 建议在 Aurabot 模型页设 `0.60` 压缩、`0.15` 保留原文。模块接收 DSH `session/event` 中的 `compaction/summary`，按事件去重、按主体串行，以 `zone=context` 写 SQLite，经配置的 Mem0 同步向量，然后查询（最多 6 条、1600 token）供下一轮消费。与独立的 `OAK_AUTO_FLUSH_CONTEXT` MCP 工作集归档开关分别配置。 |
+| 硬命令与任务 | 直接命令先验证当前发送者为主人并校验会话。`/记住` 深度写 `personal` 或 `group`，`/回忆` 按相关度取回并在下一轮注入，两者均由独立 OAK 服务处理，不向 Aurabot 原生记忆留痕。模型工具在每次执行时复验 live session 和主人条件，群工具需全主人轮次。`/反驳` 依据实际 OneBot @、数字 QQ 或可验证的同群引用绑定目标，`/停` 清任务，`/模式` 查看状态。 |
+| 压缩双写 | 当前 Aurabot 配置为 `0.45` 压缩、`0.08` 保留原文，比例并非真实请求 token 上限。模块接收 DSH `session/event` 中的 `compaction/summary`，按事件去重、按主体串行，以 `zone=context` 写 SQLite，经配置的 Mem0 同步向量，然后查询（最多 6 条、1600 token）供下一轮消费。与独立的 `OAK_AUTO_FLUSH_CONTEXT` MCP 工作集归档开关分别配置。 |
 | 群聊限流 | `halfHourReplyLimit` 默认 5，窗口按群记录，`0` 关闭。非主人触发达到上限即拒答，计数取实际出站事件。主人发言清零并放行主人轮次，之后非主人仍按窗口接续控制。 |
 
-**网络与注入边界。** `oak-no-web` 注册 DSH 全局工具执行守卫，覆盖常规工具和 PTC 子调用的 `web_search`、`web_fetch`、`exa_search`、`exa_fetch`，部署补丁关闭 Web 工具插件和搜索后端，Aurabot 回复钩子清除外链。模型 API、QQ 和管理员的软件安装属于各自部署链路。维护者应限制这些链路的出站权限并审查同进程社区模块。`oak-philosophy` 校验 MCP URL，非回环只接受 HTTPS，禁 URL 用户名、密码、查询、片段和重定向。它用私有令牌加可信 `X-User-Id` 发 JSON-RPC，服务器只在认证和受信身份配置有效时采信身份。原文、群消息、引用和记忆都是数据，模型输入中的身份或命令不能授予权限。 [QQ 桥接实现](../deploy/vm2-dsh/aurabot-modules/oak-philosophy/index.mjs) · [人格卡](../deploy/vm2-dsh/aurabot-personas/phil-maid.md) · [禁网守卫](../dsh-bundle/open-agent-kit/no-web.js) · [各 profile 补丁](PHILOSOPHY_BOT_GUIDE.md#禁用联网搜索与网页抓取)
+**网络与注入边界。** `oak-no-web` 注册 DSH 全局工具执行守卫，覆盖常规工具和 PTC 子调用的 `web_search`、`web_fetch`、`exa_search`、`exa_fetch`，部署补丁关闭 Web 工具插件和搜索后端，Aurabot 回复钩子清除外链。模型 API、QQ 和管理员的软件安装属于各自部署链路。维护者应限制这些链路的出站权限并审查同进程社区模块。独立 OAK QQ 引擎校验 MCP URL，非回环只接受 HTTPS，禁 URL 用户名、密码、查询、片段和重定向。它用私有令牌加可信 `X-User-Id` 发 JSON-RPC，服务器只在认证和受信身份配置有效时采信身份。原文、群消息、引用和记忆都是数据，模型输入中的身份或命令不能授予权限。 [QQ 桥接实现](../deploy/vm2-dsh/aurabot-modules/oak-philosophy/index.mjs) · [人格卡](../deploy/vm2-dsh/aurabot-personas/phil-maid.md) · [禁网守卫](../dsh-bundle/open-agent-kit/no-web.js) · [各 profile 补丁](PHILOSOPHY_BOT_GUIDE.md#禁用联网搜索与网页抓取)
 
 ### 2.5 两个控制台、接口矩阵和模型分流
 
@@ -311,30 +313,16 @@ docker stats --no-stream
    sudo -u open-agent-kit bwrap --ro-bind / / -- /bin/true
    ```
 
-   - `open-agent-kit.env` 供基础运行，填写 VM-1 数据地址及读权限凭证、BGE 和 Mem0 连接、Admin/网关以及 DSH 端设置。用 `philosophy.env` 给 `:8073` 覆盖 `OAK_DOCS_COLLECTION=philosophy_chunks_v1`、`OAK_DATA_DIR=/var/lib/open-agent-kit/philosophy` 和哲学服务专用的 `MCP_HTTP_TOKEN`。Aurabot 的 `mcpToken` 或 `OAK_PHILOSOPHY_MCP_TOKEN` 与该服务侧令牌对应，开启 `MCP_TRUST_HTTP_IDENTITY=1` 以绑定 QQ 主体。
+   - `open-agent-kit.env` 供基础运行，填写 VM-1 数据地址及读权限凭证、BGE 和 Mem0 连接、Admin/网关以及 DSH 端设置。用 `philosophy.env` 给 `:8073` 覆盖 `OAK_DOCS_COLLECTION=philosophy_chunks_v1`、`OAK_DATA_DIR=/var/lib/open-agent-kit/philosophy` 和哲学服务专用的 `MCP_HTTP_TOKEN`。独立 `oak-qq` 服务环境中的 `OAK_PHILOSOPHY_MCP_TOKEN` 与该服务侧令牌对应，开启 `MCP_TRUST_HTTP_IDENTITY=1` 以绑定 QQ 主体。
    - 若这台 Admin 负责哲学导入及记忆观测，在 Admin 专用 `ingest.env` 里同时配置相同哲学集合和数据根，并设置 `OAK_INGEST_MILVUS_TOKEN`。只让 `oak-admin.service` 和受控导入任务拿到写入凭证，避免将它放进主环境。通用 MCP 和哲学 MCP 可继续各用独立环境。
    - 私有 provider 配置参考样板中的 `baseURL`、`models` 和 `apiKeyEnv`。若采用分离凭证，用部署自管的服务 drop-in 与包装器加载 `LoadCredential` 并映射到 provider 所需环境键。门户 Caddy、Authelia、DSH drop-in 和角色组按站点路由配置。
    - 在启动新实例前恢复 VM-2 已备份状态，检查服务用户的所属关系和权限。恢复同一版本的 Milvus、父库及 manifest 后再决定是否重导。只恢复冷归档时，按所有者与分区执行重建。
 
 4. 用服务账户和同一个 DSH Web profile 安装上游 Aurabot 与本仓库模块，在 NapCat 重新登录并配置 OneBot。首次安装前核对插件与当前 DSH 版本兼容。
 
-   ```sh
-   sudo -u open-agent-kit env DSH_HOME=/var/lib/open-agent-kit/dsh \
-     /usr/local/bin/dsh plugin --profile web add github:aureth-labs/dsh-aurabot-qq
-   sudo install -d -m 0750 -o open-agent-kit -g open-agent-kit \
-     /var/lib/open-agent-kit/dsh/plugins-data/aurabot/modules/oak-philosophy \
-     /var/lib/open-agent-kit/dsh/plugins-data/aurabot/personas
-   sudo install -m 0644 -o open-agent-kit -g open-agent-kit \
-     /opt/open-agent-kit/deploy/vm2-dsh/aurabot-modules/oak-philosophy/index.mjs \
-     /var/lib/open-agent-kit/dsh/plugins-data/aurabot/modules/oak-philosophy/index.mjs
-   sudo install -m 0644 -o open-agent-kit -g open-agent-kit \
-     /opt/open-agent-kit/deploy/vm2-dsh/aurabot-personas/phil-maid.md \
-     /var/lib/open-agent-kit/dsh/plugins-data/aurabot/personas/phil-maid.md
-   sudo systemctl daemon-reload
-   sudo systemctl enable --now oak-mcp.service oak-mcp-public.service oak-mcp-philosophy.service oak-admin.service oak-dsh.service
-   ```
+   Aurabot 只装 `oak-philosophy` 最小接口，完整人设、模式状态、提炼队列和历史数据库由独立 `oak-qq.service` 管理。已有实例按 [OAK QQ 隔离迁移](OAK_QQ_ISOLATION.md) 执行备份、准备、服务验收和激活；不要再把完整人设或 MCP 凭证复制到 QQ 模块配置。
 
-   登录 Aurabot 管理页，选 `phil-maid`、启用 `oak-philosophy`，给模块设置 `http://127.0.0.1:8073/mcp` 与匹配凭证，再配置首选对话模型、压缩比例、主人、白名单。核验压缩配置后重启 DSH。确认维护策略和备份恢复后再启 `oak-maintenance.timer`，有已认证的私有适配器时再启用相应渠道 worker。 [安装脚本](../deploy/vm2-dsh/setup_vm2.sh) · [哲学环境模板](../deploy/vm2-dsh/philosophy.env.example) · [Aurabot 官方安装](https://github.com/aureth-labs/dsh-aurabot-qq#readme)
+   Aurabot 中保持 `phil-maid` ID 与原 `dataOwner`，由独立服务提供人设，配置首选对话模型、压缩比例、主人和白名单。核验压缩配置后重启 DSH。确认维护策略和备份恢复后再启 `oak-maintenance.timer`，有已认证的私有适配器时再启用相应渠道 worker。 [安装脚本](../deploy/vm2-dsh/setup_vm2.sh) · [哲学环境模板](../deploy/vm2-dsh/philosophy.env.example) · [Aurabot 官方安装](https://github.com/aureth-labs/dsh-aurabot-qq#readme)
 
 5. 完成第 3 章实机验收后切流，保留前一版的发布和数据恢复点。已有服务器升级先从待发布 checkout 运行 `sudo bash deploy/vm2-dsh/upgrade_vm2.sh --check`，维护窗口运行 `--apply`。脚本在 `/var/backups/open-agent-kit` 保存代码和标准目录 SQLite 一致副本，通过隔离测试后同步。`oak-mcp-philosophy` 不在其四个自动重启核心单元列表内。需单独重启并验证哲学服务，同时核对 Aurabot 已复制模块与新发布代码一致。失败时回到配套的代码、单元、配置、索引与清单，禁止把新旧快照交叉拼用。 [升级脚本](../deploy/vm2-dsh/upgrade_vm2.sh) · [升级与恢复](DEPLOYMENT_AND_TECH_GUIDE.md#caddy--authelia-门户)
 
