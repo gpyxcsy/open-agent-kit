@@ -1,7 +1,8 @@
-"""Universal OAK multi-channel memory, preset metadata, and adapter hub."""
+"""Universal OAK multi-channel memory, preset metadata, compaction, and adapter hub."""
 import json
 import os
 from pathlib import Path
+import re
 import socket
 import yaml
 
@@ -19,6 +20,10 @@ MCP_TARGET_LABELS = {
     'public': '公开只读 MCP (:8072 · 禁私密记忆)',
     'philosophy': '哲学专库 MCP (:8073 · philosophy_chunks_v1)',
 }
+_COMPACTION_BLOCK = re.compile(
+    r"(name:\s*['\"]?@deepseek-ai/dsh-compaction-basic['\"]?\s*\r?\n"
+    r"(?:[ \t]+[^\r\n]*\r?\n)*?[ \t]+config:\s*\{[^}]*\})"
+)
 
 
 class _PresetLoader(yaml.SafeLoader):
@@ -147,6 +152,100 @@ def channel_contract():
             '管理员可通过通道服务配置接口更新独立提炼模型的端点、模型 ID 和推理参数，保存后立即生效。'
             'API 密钥只写，留空保留当前凭据，清除自定义密钥后恢复系统凭据。'
         ),
+    }
+
+
+def _sync_compaction_patch_files(threshold_ratio, retain_ratio):
+    raw_paths = os.environ.get('OAK_COMPACTION_PATCH_FILES', '').strip()
+    if not raw_paths:
+        return False, 0
+    synced = 0
+    for item in raw_paths.split(os.pathsep):
+        path = Path(item.strip())
+        if not path.is_file():
+            continue
+        text = path.read_text(encoding='utf-8')
+        lines = text.splitlines(keepends=True)
+        changed = False
+        in_compaction = False
+        has_retain = False
+        out = []
+        for idx, line in enumerate(lines):
+            stripped = line.lstrip()
+            if 'dsh-compaction-basic' in line:
+                in_compaction = True
+                has_retain = False
+                if '{' in line and 'thresholdRatio' in line:
+                    updated = re.sub(r'thresholdRatio\s*:\s*[-.\d]+', f'thresholdRatio: {threshold_ratio}', line)
+                    if 'retainRatio' in updated:
+                        updated = re.sub(r'retainRatio\s*:\s*[-.\d]+', f'retainRatio: {retain_ratio}', updated)
+                    else:
+                        updated = re.sub(r'\s*\}', f', retainRatio: {retain_ratio} }}', updated, count=1)
+                    changed |= updated != line
+                    line = updated
+                    in_compaction = False
+            elif in_compaction:
+                if re.match(r'\s*-\s+(?:id|name):', line):
+                    if not has_retain and out:
+                        indent = ' ' * (len(out[-1]) - len(out[-1].lstrip()))
+                        out.append(f'{indent}retainRatio: {retain_ratio}\n')
+                        changed = True
+                    in_compaction = False
+                elif stripped.startswith('config:') and '{' in stripped:
+                    updated = re.sub(r'thresholdRatio\s*:\s*[-.\d]+', f'thresholdRatio: {threshold_ratio}', line)
+                    if 'retainRatio' in updated:
+                        updated = re.sub(r'retainRatio\s*:\s*[-.\d]+', f'retainRatio: {retain_ratio}', updated)
+                    else:
+                        updated = re.sub(r'\s*\}', f', retainRatio: {retain_ratio} }}', updated, count=1)
+                    changed |= updated != line
+                    line = updated
+                    in_compaction = False
+                elif stripped.startswith('thresholdRatio:'):
+                    updated = re.sub(r'(thresholdRatio:\s*)[-.\d]+', rf'\g<1>{threshold_ratio}', line)
+                    changed |= updated != line
+                    line = updated
+                elif stripped.startswith('retainRatio:'):
+                    updated = re.sub(r'(retainRatio:\s*)[-.\d]+', rf'\g<1>{retain_ratio}', line)
+                    changed |= updated != line
+                    line = updated
+                    has_retain = True
+            out.append(line)
+        if changed:
+            path.write_text(''.join(out), encoding='utf-8')
+            synced += 1
+    return synced > 0, synced
+
+
+def get_compaction_policy(store):
+    cfg = store.get_config()
+    return {
+        'compaction_threshold_ratio': float(cfg.get('compaction_threshold_ratio', 0.45)),
+        'compaction_retain_ratio': float(cfg.get('compaction_retain_ratio', 0.08)),
+        'compaction_sync_archive': bool(cfg.get('compaction_sync_archive', True)),
+        'patch_files_configured': bool(os.environ.get('OAK_COMPACTION_PATCH_FILES', '').strip()),
+        'description': (
+            '由 OAK 统一管理所有渠道会话的上下文压缩线（thresholdRatio）、原文保留比例（retainRatio）'
+            '与压缩归档联动开关：触发压缩后自动写入 OAK zone=context 归档并触发预召回。'
+        ),
+    }
+
+
+def save_compaction_policy(store, updates):
+    allowed = {}
+    for key in ('compaction_threshold_ratio', 'compaction_retain_ratio', 'compaction_sync_archive'):
+        if key in updates:
+            allowed[key] = updates[key]
+    if not allowed:
+        raise ValueError('empty compaction update')
+    saved = store.update_config(allowed)
+    threshold = float(saved.get('compaction_threshold_ratio', 0.45))
+    retain = float(saved.get('compaction_retain_ratio', 0.08))
+    synced, synced_count = _sync_compaction_patch_files(threshold, retain)
+    return {
+        **get_compaction_policy(store),
+        'patch_synced': synced,
+        'patch_files_updated': synced_count,
+        'restart_required': synced,
     }
 
 

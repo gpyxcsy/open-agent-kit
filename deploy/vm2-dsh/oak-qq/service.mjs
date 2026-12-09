@@ -14,6 +14,8 @@ const editable = new Map(engine.settings.filter(({ key }) => [
   'defaultMode', 'halfHourReplyLimit', 'groupDigestMode', 'groupDigestCooldownMin', 'groupDigestTailLines',
   'autoCaptureNotes', 'aiExtractEnabled', 'aiExtractIntervalSec', 'aiExtractMinMessages',
 ].includes(key)).map((field) => [field.key, field]));
+editable.set('compactionSyncArchive', { key: 'compactionSyncArchive', type: 'boolean' });
+editable.set('historyCompressDays', { key: 'historyCompressDays', type: 'number', min: 1, max: 30 });
 
 function validSetting(field, value) {
   if (!field) return false;
@@ -143,7 +145,7 @@ export async function startOakQQ({ socketPath, adminSocketPath, adminGid = proce
   };
   const api = {
     dataDir: () => dataDir,
-    settings: () => ({ ...engine.defaults, ...settings }),
+    settings: () => ({ compactionSyncArchive: true, ...engine.defaults, ...settings }),
     log,
     isOwner: (id) => String(id) === owner,
     ask: (options) => {
@@ -186,11 +188,18 @@ export async function startOakQQ({ socketPath, adminSocketPath, adminGid = proce
   };
   const historyDir = join(dataDir, 'history');
   mkdirSync(historyDir, { recursive: true, mode: 0o700 });
-  await historyModule.setup({ ...api, settings: () => ({ ...history }), dataDir: () => historyDir });
+  const historySettings = () => ({
+    ...history,
+    ...(Number.isInteger(settings?.historyCompressDays) ? { compressAfterDays: settings.historyCompressDays } : {}),
+  });
+  await historyModule.setup({ ...api, settings: historySettings, dataDir: () => historyDir });
   const control = engine.setup(api);
   const publicSettings = () => Object.fromEntries([...editable].map(([key, field]) => {
-    const value = api.settings()[key];
-    return [key, validSetting(field, value) ? value : engine.defaults[key]];
+    const fallback = key === 'compactionSyncArchive' ? true
+      : key === 'historyCompressDays' ? (Number.isInteger(history?.compressAfterDays) ? history.compressAfterDays : 1)
+      : engine.defaults[key];
+    const value = key === 'historyCompressDays' ? historySettings().compressAfterDays ?? fallback : api.settings()[key];
+    return [key, validSetting(field, value) ? value : fallback];
   }));
   const personaPath = join(dataDir, 'persona.md');
   function readPersona() {

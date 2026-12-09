@@ -265,6 +265,26 @@ details summary { cursor: pointer; font-weight: 650; padding: 4px 0; color: var(
           <span id="m-status" class="badge">待加载</span>
         </div>
       </form>
+      <form id="compaction-form" class="sub-card" style="margin-top:16px">
+        <h3>统一会话压缩策略（与 OAK 上下文归档、预召回联动）</h3>
+        <p class="lede" id="compaction-desc">上下文到达压缩线时，自动保留最近原文并把较早历史压成摘要写入 OAK <code>zone=context</code> 冷归档及向量库，随后触发预召回供下一轮续聊使用。</p>
+        <div class="field-grid">
+          <label class="field-label">压缩线 thresholdRatio（10%–90%，当前：<span id="c-thresh-val">45%</span>）
+            <input id="c-thresh" type="range" min="10" max="90" step="1" value="45">
+          </label>
+          <label class="field-label">保留原文 retainRatio（1%–50%，当前：<span id="c-retain-val">8%</span>）
+            <input id="c-retain" type="range" min="1" max="50" step="1" value="8">
+          </label>
+        </div>
+        <label class="setting-row" style="margin-top:8px">
+          <span>压缩后自动写入 OAK <code>zone=context</code> 归档并触发预召回</span>
+          <input id="c-sync" type="checkbox" checked>
+        </label>
+        <div class="actions">
+          <button class="primary" type="submit">保存压缩策略</button>
+          <span id="c-status" class="badge">加载中</span>
+        </div>
+      </form>
     </section>
 
     <section id="presets" class="sheet">
@@ -403,7 +423,9 @@ const fmtTime = t => t ? new Date(t).toLocaleString('zh-CN') : '尚无';
 const settingDefs = [
   ['defaultMode', '默认对话模式', 'select'], ['aiExtractEnabled', '定时 AI 自动提炼', 'boolean'],
   ['aiExtractIntervalSec', '提炼冷却间隔（秒）', 'number'], ['aiExtractMinMessages', '触发最少人类发言数', 'number'],
-  ['autoCaptureNotes', '所属人偏好轻量沉淀', 'boolean'], ['groupDigestMode', '所属组省卡模式', 'boolean'],
+  ['autoCaptureNotes', '所属人偏好轻量沉淀', 'boolean'], ['compactionSyncArchive', '会话压缩同步入 OAK 归档', 'boolean'],
+  ['historyCompressDays', 'L0→L1 日摘要压缩天数', 'number'],
+  ['groupDigestMode', '所属组省卡模式', 'boolean'],
   ['groupDigestCooldownMin', '所属组抽看间隔（分钟）', 'number'], ['groupDigestTailLines', '每次抽看消息条数', 'number'],
   ['halfHourReplyLimit', '半小时非所属人回复上限', 'number'],
 ];
@@ -440,7 +462,19 @@ function fillPresetForm(p) {
   $('p-desc').value = p ? p.description : '';
   $('p-prefix').value = p ? p.prefix : '';
 }
+function renderCompaction(cp) {
+  if (!cp) return;
+  const threshPct = Math.round((cp.compaction_threshold_ratio ?? 0.45) * 100);
+  const retainPct = Math.round((cp.compaction_retain_ratio ?? 0.08) * 100);
+  $('c-thresh').value = threshPct;
+  $('c-retain').value = retainPct;
+  $('c-thresh-val').textContent = threshPct + '%';
+  $('c-retain-val').textContent = retainPct + '%';
+  $('c-sync').checked = cp.compaction_sync_archive !== false;
+  $('c-status').textContent = cp.patch_synced ? '已同步至 DSH 预设（重启 DSH 生效）' : `已保存 · ${threshPct}% / ${retainPct}%`;
+}
 function renderMeta(meta) {
+  renderCompaction(meta.compaction);
   const c = meta.contract || {};
   $('layers').replaceChildren(...(c.memory_layers || []).map(item => {
     const card = el('div', undefined, 'arch-card');
@@ -589,6 +623,21 @@ bind('m-clear-key', async () => {
   const m = await call('save-model', { clearKey: true });
   renderModelForm(m);
   msg('已清除自定义密钥并回退系统凭据');
+});
+$('c-thresh').oninput = () => { $('c-thresh-val').textContent = $('c-thresh').value + '%'; };
+$('c-retain').oninput = () => { $('c-retain-val').textContent = $('c-retain').value + '%'; };
+$('compaction-form').onsubmit = e => run(e, async () => {
+  const threshold = Number($('c-thresh').value) / 100;
+  const retain = Number($('c-retain').value) / 100;
+  const sync = $('c-sync').checked;
+  const res = await api('/api/channels/compaction', {
+    compaction_threshold_ratio: threshold,
+    compaction_retain_ratio: retain,
+    compaction_sync_archive: sync,
+  }, 'PUT');
+  try { await call('save-settings', { settings: { compactionSyncArchive: sync } }); } catch {}
+  renderCompaction(res);
+  msg(res.restart_required ? '压缩策略已保存并同步到预设文件（重启 DSH 后生效）' : 'OAK 统一压缩策略已保存并生效');
 });
 $('preset-form').onsubmit = e => run(e, async () => {
   await api('/api/presets', {

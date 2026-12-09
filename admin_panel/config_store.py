@@ -17,6 +17,12 @@ DEFAULTS = {
     'active_persona': 'se_partner', 'custom_persona_prompt': '', 'chat_model': 'gpt-6.2-sol',
     'rag_mode': 'auto', 'read_comments': False, 'use_memory': True, 'allow_base_model': True,
     'auto_reply_tieba': False, 'kb_epoch': 0, 'custom_presets': {},
+    'compaction_threshold_ratio': 0.45, 'compaction_retain_ratio': 0.08,
+    'compaction_sync_archive': True,
+}
+COMPACTION_RANGES = {
+    'compaction_threshold_ratio': (0.10, 0.90),
+    'compaction_retain_ratio': (0.01, 0.50),
 }
 
 
@@ -72,20 +78,33 @@ class ConfigStore:
 
     def update_config(self, updates):
         choices = {'rag_mode': {'auto', 'strict', 'off'}, 'chat_model': self.models}
+        updates = updates.copy()
         for key, value in updates.items():
-            if key not in DEFAULTS or key in ('kb_epoch', 'custom_presets') or type(value) is not type(DEFAULTS[key]):
+            if key in COMPACTION_RANGES:
+                minimum, maximum = COMPACTION_RANGES[key]
+                if type(value) not in (int, float) or not minimum <= value <= maximum:
+                    raise ValueError(f'{key} must be a number between {minimum} and {maximum}')
+                updates[key] = float(value)
+            elif key not in DEFAULTS or key in ('kb_epoch', 'custom_presets') or type(value) is not type(DEFAULTS[key]):
                 raise ValueError(f'invalid config field: {key}')
             if key in choices and value not in choices[key]:
                 raise ValueError(f'invalid choice: {key}')
             if key == 'custom_persona_prompt' and len(value) > 8000:
                 raise ValueError('custom persona prompt exceeds 8000 characters')
         builtin = _builtin_personas() if 'active_persona' in updates else ()
+        validate_ratios = not COMPACTION_RANGES.keys().isdisjoint(updates)
         with self._connect() as db:
-            if 'active_persona' in updates:
+            if 'active_persona' in updates or validate_ratios:
                 db.execute('BEGIN IMMEDIATE')
+            if 'active_persona' in updates:
                 active = updates['active_persona']
                 if active not in builtin and active not in self._read_config_value(db, 'custom_presets'):
                     raise ValueError('invalid choice: active_persona')
+            if validate_ratios:
+                threshold, retain = (updates[key] if key in updates else self._read_config_value(db, key)
+                                     for key in COMPACTION_RANGES)
+                if retain >= threshold:
+                    raise ValueError('compaction_retain_ratio must be less than compaction_threshold_ratio')
             db.executemany('UPDATE config SET value=? WHERE key=?', ((json.dumps(value), key) for key, value in updates.items()))
             return {key: json.loads(value) for key, value in db.execute('SELECT key,value FROM config')}
 

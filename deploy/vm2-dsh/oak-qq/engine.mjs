@@ -867,6 +867,7 @@ export default {
     };
     const offSessionEvent = api.dsh?.on?.('session/event', (session, event) => {
       if (!active || event?.type !== 'compaction/summary') return;
+      if (api.settings().compactionSyncArchive === false) return;
       const sid = session?.id;
       const chatId = sid ? api.core?.hub?.chatOfSession?.(sid) : '';
       if (!chatId || !/^(?:private|group):/u.test(chatId)) return;

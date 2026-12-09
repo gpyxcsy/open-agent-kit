@@ -57,7 +57,7 @@ STANDARD_TOOLS = {
     'tool-todo': {'config': {'const': {'allowParallelInProgress': True}}},
 }
 COMPACTION_PLUGINS = [
-    {'id': 'compaction-basic', 'name': '@deepseek-ai/dsh-compaction-basic', 'config': {'thresholdRatio': 0.6}},
+    {'id': 'compaction-basic', 'name': '@deepseek-ai/dsh-compaction-basic', 'config': {'thresholdRatio': 0.45, 'retainRatio': 0.08}},
     {'id': 'command-compact', 'name': '@deepseek-ai/dsh-command-compact'},
     {'id': 'tool-result-pruner', 'name': '@deepseek-ai/dsh-compaction-tool-result-pruner',
      'config': {'thresholdChars': 8192, 'headChars': 4096, 'tailChars': 1024}},
@@ -298,6 +298,49 @@ class AdminTests(unittest.TestCase):
         architecture = {entry['id']: entry for entry in payload['prompt_architecture']}
         self.assertIn('@deepseek-ai/dsh-persona', architecture['dsh-presets']['sources'])
         self.assertIn('local Unix socket', architecture['independent-channel-service']['sources'])
+        self.assertEqual(payload['compaction']['compaction_threshold_ratio'], 0.45)
+        self.assertEqual(payload['compaction']['compaction_retain_ratio'], 0.08)
+        self.assertTrue(payload['compaction']['compaction_sync_archive'])
+
+    def test_unified_compaction_policy_and_patch_sync(self):
+        from unittest.mock import patch
+        self.assertEqual(self.client.get('/api/channels/compaction').status_code, 403)
+        self.assertEqual(
+            self.client.put('/api/channels/compaction', headers={**self.auth, 'sec-fetch-site': 'cross-site'},
+                            json={'compaction_threshold_ratio': 0.5}).status_code,
+            403,
+        )
+        for bad in (
+            {'compaction_threshold_ratio': 0.95},
+            {'compaction_retain_ratio': 0.005},
+            {'compaction_threshold_ratio': 0.3, 'compaction_retain_ratio': 0.35},
+            {'compaction_sync_archive': 'yes'},
+        ):
+            self.assertEqual(self.client.put('/api/channels/compaction', headers=self.auth, json=bad).status_code, 422)
+
+        patch_file = self.root / 'preset.patch.yml'
+        patch_file.write_text(
+            "              - id: compaction-basic\n"
+            "                name: '@deepseek-ai/dsh-compaction-basic'\n"
+            "                config: { thresholdRatio: 0.6 }\n",
+            encoding='utf-8',
+        )
+        with patch.dict('os.environ', {'OAK_COMPACTION_PATCH_FILES': str(patch_file)}):
+            updated = self.client.put('/api/channels/compaction', headers=self.auth, json={
+                'compaction_threshold_ratio': 0.5,
+                'compaction_retain_ratio': 0.1,
+                'compaction_sync_archive': False,
+            })
+        self.assertEqual(updated.status_code, 200)
+        body = updated.json()
+        self.assertEqual(body['compaction_threshold_ratio'], 0.5)
+        self.assertEqual(body['compaction_retain_ratio'], 0.1)
+        self.assertFalse(body['compaction_sync_archive'])
+        self.assertTrue(body['patch_synced'])
+        self.assertIn('thresholdRatio: 0.5', patch_file.read_text(encoding='utf-8'))
+        self.assertIn('retainRatio: 0.1', patch_file.read_text(encoding='utf-8'))
+        fetched = self.client.get('/api/channels/compaction', headers=self.auth).json()
+        self.assertEqual(fetched['compaction_threshold_ratio'], 0.5)
 
     def test_custom_preset_crud_and_active_persona(self):
         url = '/api/presets'

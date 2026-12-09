@@ -32,7 +32,15 @@ from mcp_hub.retention import (
 )
 from mcp_hub.security import safe_identifier, unsafe_reason
 
-from .channel_hub import MCP_TARGET_LABELS, channel_contract, load_preset_catalog, prompt_architecture
+from .channel_hub import (
+    MCP_TARGET_LABELS,
+    channel_console_call,
+    channel_contract,
+    get_compaction_policy,
+    load_preset_catalog,
+    prompt_architecture,
+    save_compaction_policy,
+)
 
 
 class Profile(BaseModel):
@@ -294,7 +302,18 @@ def create_app(store=None, service=None, *, admin_token=None, gateway_token=None
             'presets': load_preset_catalog(store),
             'contract': channel_contract(),
             'prompt_architecture': prompt_architecture(),
+            'compaction': get_compaction_policy(store),
         }, headers=_NO_STORE)
+
+    @api.get('/api/channels/compaction', dependencies=admin)
+    def get_channels_compaction():
+        return JSONResponse(get_compaction_policy(store), headers=_NO_STORE)
+
+    @api.put('/api/channels/compaction', dependencies=admin)
+    def put_channels_compaction(body: dict, request: Request):
+        if request.headers.get('sec-fetch-site') == 'cross-site':
+            raise HTTPException(403, 'Cross-site request refused')
+        return JSONResponse(save_compaction_policy(store, body), headers=_NO_STORE)
 
     @api.get('/api/presets', dependencies=admin)
     def get_presets():

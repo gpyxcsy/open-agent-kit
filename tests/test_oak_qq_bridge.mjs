@@ -148,8 +148,9 @@ test('QQ adapter preserves behavior over a separate OAK process boundary without
   writeFileSync(join(dataDir, 'config.json'), JSON.stringify(fixture));
   await assert.rejects(call('save-settings', { settings: { mcpToken: 'invalid' } }));
   await assert.rejects(call('save-settings', { settings: { aiExtractIntervalSec: -1 } }));
-  assert.equal((await call('save-settings', { settings: { aiExtractEnabled: false } })).settings.aiExtractEnabled, false);
-  assert.deepEqual(JSON.parse(readFileSync(join(dataDir, 'config.json'))), { ...fixture, settings: { ...fixture.settings, aiExtractEnabled: false } });
+  assert.equal((await call('save-settings', { settings: { aiExtractEnabled: false, compactionSyncArchive: false, historyCompressDays: 3 } })).settings.compactionSyncArchive, false);
+  assert.equal((await call('overview')).settings.historyCompressDays, 3);
+  assert.deepEqual(JSON.parse(readFileSync(join(dataDir, 'config.json'))), { ...fixture, settings: { ...fixture.settings, aiExtractEnabled: false, compactionSyncArchive: false, historyCompressDays: 3 } });
   assert.deepEqual(await call('extract', { chatId: dm.chatId }), { state: 'disabled', written: 0 });
   await assert.rejects(call('extract', { chatId: visitor.chatId }));
   host.hooks.get('activity')({ ...dm, kind: 'in', text: '私聊历史样本' });
