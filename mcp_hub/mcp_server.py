@@ -133,7 +133,7 @@ class MCPServer:
             self.tools['smart_rag_query'] = (description, {**schema, 'properties': {**properties,
                                                                                 'max_evidence_tokens': evidence_budget}})
 
-    def dispatch(self, request, *, principal=None, http=False):
+    def dispatch(self, request, *, principal=None, http=False, preset_id=None):
         if not isinstance(request, dict) or request.get('jsonrpc') != '2.0' or not isinstance(request.get('method'), str):
             return _rpc_error(-32600, 'Invalid Request')
         identifier = request.get('id')
@@ -163,7 +163,7 @@ class MCPServer:
             if not isinstance(name, str) or name not in self.tools or not _is_valid(arguments, self.tools[name][1]):
                 return _rpc_error(-32602, 'Unknown tool or invalid arguments', identifier)
             try:
-                result = self._call(name, arguments.copy(), principal if http else (principal or self.principal))
+                result = self._call(name, arguments.copy(), principal if http else (principal or self.principal), preset_id=preset_id)
             except Exception as error:
                 # A backend exception may include records or connection credentials.
                 print(f'MCP tool failed: {type(error).__name__}', file=sys.stderr)
@@ -174,14 +174,18 @@ class MCPServer:
             return _rpc_error(-32601, 'Method not found', identifier)
         return {'jsonrpc': '2.0', 'id': identifier, 'result': result}
 
-    def _call(self, name, arguments, principal):
+    def _call(self, name, arguments, principal, *, preset_id=None):
         if name == 'ping':
             return {'content': [{'type': 'text', 'text': 'pong'}]}
         if name == 'runtime_switches':
-            payload = self.service.runtime_switches()
             if self.read_only or principal is None:
+                payload = self.service.runtime_switches()
                 payload.pop('custom_persona_prompt', None)
             else:
+                try:
+                    payload = self.service.runtime_switches(preset_id=preset_id) if preset_id else self.service.runtime_switches()
+                except TypeError:
+                    payload = self.service.runtime_switches()
                 payload.update(display_name=principal.display_name, style_note=principal.style_note)
                 store = getattr(self.service, 'config_store', None)
                 resolve = getattr(store, 'resolve_acl', None)
@@ -306,7 +310,10 @@ class MCPServer:
         if isinstance(request, dict) and 'result' in request and 'method' not in request:
             await self._respond(send, 202)
             return
-        response = await asyncio.to_thread(self.dispatch, request, principal=principal, http=True)
+        preset_id = headers.get('x-oak-preset', '').strip() or None
+        if preset_id and not re.fullmatch(r'[a-z0-9_-]{1,64}', preset_id):
+            preset_id = None
+        response = await asyncio.to_thread(self.dispatch, request, principal=principal, http=True, preset_id=preset_id)
         await self._respond(send, 202 if response is None else 200, response)
 
     @staticmethod

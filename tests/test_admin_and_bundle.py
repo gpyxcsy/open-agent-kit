@@ -117,6 +117,8 @@ class BundleTests(unittest.TestCase):
                         '仅在新会话首轮或需要确认后台开关或配置是否变化时调用私有 MCP 的 runtime_switches',
                         '同一会话的日常接话与已知偏好追问不必每轮重复调用',
                         'display_name、style_note 和 custom_persona_prompt',
+                        '遵循 style_note 与 custom_persona_prompt 中的通用补充约束与口吻偏好',
+                        '仅在未与本预设核心身份冲突时生效',
                         '优先使用用户在对话中指定的昵称，其次使用档案中设置的昵称',
                         '如果 display_name 为空或仍是技术账号 ID（如 oak_operator、local-user）',
                         '改用自然称呼，避免直呼技术 ID',
@@ -493,6 +495,16 @@ class AdminTests(unittest.TestCase):
         self.assertIn(updated_row, self.client.get('/api/channels/meta', headers=self.auth).json()['presets'])
         self.assertEqual(self.service.runtime_switches()['custom_persona_prompt'],
                          'Escalate unresolved incidents.\n\nKeep replies concise.')
+        # Room isolation: when a DSH room declares a different X-Oak-Preset (e.g. 'sister'),
+        # it does not accidentally receive another preset's custom persona override.
+        self.assertEqual(self.service.runtime_switches(preset_id='sister')['custom_persona_prompt'], 'Keep replies concise.')
+        self.assertEqual(
+            MCPServer(self.service).dispatch(
+                {'jsonrpc': '2.0', 'id': 9, 'method': 'tools/call', 'params': {'name': 'runtime_switches', 'arguments': {}}},
+                principal=Principal('alice', 'Alice'), http=True, preset_id='sister',
+            )['result']['structuredContent']['custom_persona_prompt'],
+            'Keep replies concise.',
+        )
 
         deleted = self.client.delete(preset_url, headers=self.auth)
         self.assertEqual(deleted.json(), {'deleted': True})

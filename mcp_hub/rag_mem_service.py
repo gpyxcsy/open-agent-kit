@@ -207,11 +207,16 @@ class RAGMemoryService:
         except ValueError:
             return _memory_owner('personal', principal.user_id)
 
-    def runtime_switches(self, principal=None):
+    def runtime_switches(self, principal=None, *, preset_id=None):
         incoming = self.settings()
         active_persona = incoming.get('active_persona', 'se_partner')
         presets = incoming.get('custom_presets', {})
-        preset = presets.get(active_persona.replace('_', '-'), presets.get(active_persona.replace('-', '_'), {}))
+        target = preset_id or active_persona
+        preset = {}
+        # Only inject custom preset override when the caller matches the active preset (or explicitly requests it),
+        # preventing one DSH preset room from receiving another preset's persona override.
+        if preset_id is not None or active_persona.replace('_', '-') == target.replace('_', '-'):
+            preset = presets.get(target.replace('_', '-'), presets.get(target.replace('-', '_'), {}))
         persona_prompt = '\n\n'.join(filter(None, (preset.get('prefix', ''), incoming.get('custom_persona_prompt', ''))))
         acl = self.resolve_principal_acl(principal)
         return {
