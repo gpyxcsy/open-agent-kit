@@ -342,7 +342,28 @@ def create_app(store=None, service=None, *, admin_token=None, gateway_token=None
 
     @api.get('/api/acl', dependencies=admin)
     def get_acl():
-        return store.list_acl()
+        return {
+            'strict_acl': os.getenv('OAK_STRICT_ACL') == '1' or bool(store.get_config().get('strict_acl', False)),
+            'strict_acl_env': os.getenv('OAK_STRICT_ACL') == '1',
+            'items': store.list_acl(),
+        }
+
+    @api.put('/api/acl/strict', dependencies=admin)
+    def set_strict_acl(body: dict, request: Request):
+        if request.headers.get('sec-fetch-site') == 'cross-site':
+            raise HTTPException(403, 'Cross-site request refused')
+        enabled = body.get('strict_acl')
+        if type(enabled) is not bool:
+            raise HTTPException(422, 'strict_acl must be boolean')
+        if enabled:
+            owners = [row for row in store.list_acl() if row.get('role') == 'owner']
+            if not owners and body.get('force') is not True:
+                raise HTTPException(409, '请先至少登记一个 owner 管理者主体，再开启全局严格模式（防止被锁在门外）')
+        saved = store.update_config({'strict_acl': enabled})
+        return {
+            'strict_acl': os.getenv('OAK_STRICT_ACL') == '1' or bool(saved.get('strict_acl', False)),
+            'strict_acl_env': os.getenv('OAK_STRICT_ACL') == '1',
+        }
 
     def check_bridge_subject(subject_id, bridge):
         if bridge and not re.fullmatch(r'(?:qq:)?[0-9]{1,125}', subject_id):

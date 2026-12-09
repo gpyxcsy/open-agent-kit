@@ -190,9 +190,10 @@ class RAGMemoryService:
             return resolve(principal.user_id)
         return None
 
-    @staticmethod
-    def _enforce_acl(acl):
-        return os.getenv('OAK_STRICT_ACL') == '1' or bool(acl and acl['listed'])
+    def _enforce_acl(self, acl):
+        if os.getenv('OAK_STRICT_ACL') == '1' or bool(self.settings().get('strict_acl')):
+            return True
+        return bool(acl and acl['listed'])
 
     def _memory_scope(self, principal, acl, *, write=False):
         if self._enforce_acl(acl):
@@ -225,6 +226,7 @@ class RAGMemoryService:
             'compaction_threshold_ratio': float(incoming.get('compaction_threshold_ratio', 0.45)),
             'compaction_retain_ratio': float(incoming.get('compaction_retain_ratio', 0.08)),
             'compaction_sync_archive': bool(incoming.get('compaction_sync_archive', True)),
+            'strict_acl': os.getenv('OAK_STRICT_ACL') == '1' or bool(incoming.get('strict_acl', False)),
             'custom_persona_prompt': persona_prompt,
         }
 

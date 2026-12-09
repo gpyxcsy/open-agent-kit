@@ -18,7 +18,7 @@ DEFAULTS = {
     'rag_mode': 'auto', 'read_comments': False, 'use_memory': True, 'allow_base_model': True,
     'auto_reply_tieba': False, 'kb_epoch': 0, 'custom_presets': {},
     'compaction_threshold_ratio': 0.45, 'compaction_retain_ratio': 0.08,
-    'compaction_sync_archive': True,
+    'compaction_sync_archive': True, 'strict_acl': False,
 }
 COMPACTION_RANGES = {
     'compaction_threshold_ratio': (0.10, 0.90),

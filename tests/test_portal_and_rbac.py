@@ -279,7 +279,6 @@ class PortalRBACTests(unittest.TestCase):
         self.assertEqual((bob['effective_bits'], bob['can_write'], bob['can_read_memory']), ('r--', False, True))
 
         # Pre-model MCP deterministic write gate blocks bob before touching memory
-        mcp = MCPServer(self.service, trust_http_identity=True, http_token='synthetic')
         denied = mcp.dispatch({
             'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call',
             'params': {'name': 'memory_remember', 'arguments': {'content': 'Unauthorized note'}},

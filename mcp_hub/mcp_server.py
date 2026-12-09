@@ -200,7 +200,11 @@ class MCPServer:
             else:
                 resolve = getattr(getattr(self.service, 'config_store', None), 'resolve_acl', None)
                 acl = resolve(principal.user_id) if callable(resolve) else None
-                enforce = os.getenv('OAK_STRICT_ACL') == '1' or bool(acl and acl['listed'])
+                enforce = (
+                    os.getenv('OAK_STRICT_ACL') == '1'
+                    or bool(self.service.runtime_switches().get('strict_acl'))
+                    or bool(acl and acl['listed'])
+                )
                 capability = {
                     'smart_rag_query': 'can_read', 'memory_recall': 'can_read_memory',
                     'memory_remember': 'can_write_memory', 'distill_and_promote': 'can_write_memory',

@@ -135,6 +135,7 @@ def acl_model():
         'bits': {'r': '读取知识和范围内的记忆', 'w': '写入记忆或工作区', 'x': '执行工具'},
         'sudo': {'min_ttl_minutes': 1, 'max_ttl_minutes': 10080, 'revoke': 'DELETE /api/acl/{subject_id}?temp_only=true'},
         'admin_path': '/api/acl',
+        'strict_path': '/api/acl/strict',
         'resolve_path': '/api/acl/resolve',
         'runtime_field': 'runtime_switches.acl',
         'strict_acl_env': 'OAK_STRICT_ACL',
