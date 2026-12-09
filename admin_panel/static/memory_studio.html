@@ -1071,6 +1071,7 @@ progress.combined::-moz-progress-bar { background: linear-gradient(90deg, var(--
 .owner-pills {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 7px;
 }
 
@@ -1086,10 +1087,57 @@ progress.combined::-moz-progress-bar { background: linear-gradient(90deg, var(--
   color: #ffffff;
 }
 
+.owner-pills .more-owners {
+  border-style: dashed;
+  color: var(--primary-deep);
+}
+
 .filters-row {
   display: grid;
-  grid-template-columns: 180px 170px minmax(0, 1fr) 170px;
+  grid-template-columns: 180px 170px minmax(0, 1fr) 170px 135px;
   gap: 10px;
+}
+
+.owners-search-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 150px;
+  gap: 10px;
+}
+
+.owners-list {
+  display: grid;
+  gap: 8px;
+  max-height: 360px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.owner-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-tint);
+}
+
+.owner-row-meta {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.owner-row-meta strong {
+  font-family: var(--mono);
+  font-size: 13px;
+  word-break: break-all;
+}
+
+.owner-row-meta small {
+  color: var(--muted);
+  font-size: 12px;
 }
 
 .table-wrap {
@@ -1591,11 +1639,18 @@ dialog::backdrop {
               <option value="stability_desc">半衰期从长到短</option>
               <option value="recent">最近访问优先</option>
             </select>
+            <select id="page-size" aria-label="每页展示条数">
+              <option value="10" selected>每页 10 条</option>
+              <option value="20">每页 20 条</option>
+              <option value="50">每页 50 条</option>
+              <option value="100">每页 100 条</option>
+            </select>
           </div>
         </div>
 
         <div class="batch-toolbar" role="group" aria-label="批量记忆操作">
           <button id="check-page" type="button">全选当前页</button>
+          <button id="check-all" type="button">全选所有页</button>
           <button id="clear-checks" type="button">清除勾选</button>
           <output id="batch-target" aria-live="polite"></output>
           <input id="batch-stability" type="number" min="0.1" max="365" step="any" value="30" required aria-label="批量半衰期（天）">
@@ -1708,6 +1763,25 @@ dialog::backdrop {
   </form>
 </dialog>
 
+<dialog id="owners-dialog" aria-labelledby="owners-dialog-title">
+  <div class="dialog-head">
+    <h3 id="owners-dialog-title">全部所有者 / 记忆分区目录</h3>
+    <button id="close-owners" type="button" class="ghost">✕</button>
+  </div>
+  <div class="dialog-body">
+    <p id="owners-dialog-summary" class="muted" style="margin:0;font-size:12.5px">高频所有者优先展示在工作台顶部；在这里可按 ID、分区或数量检索并一键切换视图。</p>
+    <div class="owners-search-row">
+      <input id="owners-search" type="search" placeholder="搜索所有者 ID（如 328248、group-、qq:）或分区…" aria-label="搜索全部所有者">
+      <select id="owners-sort" aria-label="所有者排序方式">
+        <option value="count_desc">记忆数从多到少</option>
+        <option value="pinned_desc">置顶数从多到少</option>
+        <option value="id_asc">ID 字典序</option>
+      </select>
+    </div>
+    <div id="owners-list" class="owners-list"></div>
+  </div>
+</dialog>
+
 <script>
 'use strict';
 const $ = id => document.getElementById(id);
@@ -1741,7 +1815,8 @@ const editForm = $('edit-form');
 const policyForm = $('policy-form');
 const batchButtons = Array.from(document.querySelectorAll('[data-batch-action]'));
 const checkedMemories = new Set();
-const pageSize = 10;
+const topOwnerPillLimit = 5;
+let pageSize = 10;
 let policyPresets;
 let policyDirty = false;
 let policySaving = false;
@@ -1832,7 +1907,7 @@ function signIn() {
   $('probe-form').reset();
   editForm.reset();
   $('prune-form').reset();
-  for (const id of ['editor', 'prune-dialog']) if ($(id).open) $(id).close();
+  for (const id of ['editor', 'prune-dialog', 'owners-dialog']) if ($(id).open) $(id).close();
   $('login').hidden = false;
   $('secret').focus();
 }
@@ -1931,23 +2006,101 @@ function legend(label, color) {
   return element;
 }
 
-function renderOwners() {
-  const ids = [...new Set(snapshot.summary.owners.map(group => group.user_id))];
-  const previous = owner();
-  $('owner-filter').replaceChildren(option('全部所有者', ''), ...ids.map(id => option(id, id)));
-  if (ids.includes(previous)) $('owner-filter').value = previous;
-  $('owners').replaceChildren(...ids.map(id => option(id, id)));
-  renderOwnerPills(ids);
+function ownerStats() {
+  const byOwner = new Map();
+  for (const group of snapshot?.summary?.owners || []) {
+    const entry = byOwner.get(group.user_id) || {
+      user_id: group.user_id, count: 0, pinned: 0, zones: [],
+    };
+    entry.count += group.count;
+    entry.pinned += group.pinned;
+    if (!entry.zones.includes(group.zone)) entry.zones.push(group.zone);
+    byOwner.set(group.user_id, entry);
+  }
+  return [...byOwner.values()].sort((a, b) => b.count - a.count || a.user_id.localeCompare(b.user_id));
 }
 
-function renderOwnerPills(ids = Array.from($('owners').options, entry => entry.value)) {
-  $('owner-pills').replaceChildren(...['', ...ids].map(id => {
-    const control = button(id || '全部', run(() => {
+function renderOwners() {
+  const stats = ownerStats();
+  const ids = stats.map(entry => entry.user_id);
+  const previous = owner();
+  const topStats = stats.slice(0, topOwnerPillLimit);
+  const selectIds = topStats.map(entry => entry.user_id);
+  if (previous && ids.includes(previous) && !selectIds.includes(previous)) selectIds.push(previous);
+  const opts = [option(`全部所有者 (${num(ids.length)})`, ''), ...selectIds.map(id => {
+    const item = stats.find(entry => entry.user_id === id);
+    return option(`${id} (${num(item.count)})`, id);
+  })];
+  if (stats.length > topOwnerPillLimit) opts.push(option(`更多所有者 / 检索全部 (${num(stats.length)})…`, '__more__'));
+  $('owner-filter').replaceChildren(...opts);
+  if (ids.includes(previous)) $('owner-filter').value = previous;
+  $('owners').replaceChildren(...ids.map(id => option(id, id)));
+  renderOwnerPills(stats);
+}
+
+function renderOwnerPills(stats = ownerStats()) {
+  const activeId = owner();
+  const topIds = stats.slice(0, topOwnerPillLimit).map(entry => entry.user_id);
+  if (activeId && stats.some(entry => entry.user_id === activeId) && !topIds.includes(activeId)) {
+    topIds.push(activeId);
+  }
+  const buttons = ['', ...topIds].map(id => {
+    const entry = id ? stats.find(row => row.user_id === id) : null;
+    const label = entry ? `${id} (${num(entry.count)})` : '全部';
+    const control = button(label, run(() => {
       $('owner-filter').value = id;
       return renderScope();
     }));
-    control.setAttribute('aria-pressed', String(id === owner()));
+    control.setAttribute('aria-pressed', String(id === activeId));
     return control;
+  });
+  if (stats.length > topOwnerPillLimit || stats.length > 0) {
+    const detailBtn = button(`全部目录 (${num(stats.length)})`, () => openOwnersDialog(), 'more-owners');
+    detailBtn.title = '查看全部记忆所有者与分区，支持搜索与排序';
+    buttons.push(detailBtn);
+  }
+  $('owner-pills').replaceChildren(...buttons);
+}
+
+function openOwnersDialog() {
+  $('owners-search').value = '';
+  renderOwnersDialog();
+  $('owners-dialog').showModal();
+  $('owners-search').focus();
+}
+
+function renderOwnersDialog() {
+  const query = $('owners-search').value.trim().toLowerCase();
+  const sortMode = $('owners-sort').value;
+  let rows = ownerStats().filter(entry =>
+    !query || entry.user_id.toLowerCase().includes(query) || entry.zones.some(z => z.toLowerCase().includes(query))
+  );
+  if (sortMode === 'pinned_desc') rows.sort((a, b) => b.pinned - a.pinned || b.count - a.count || a.user_id.localeCompare(b.user_id));
+  else if (sortMode === 'id_asc') rows.sort((a, b) => a.user_id.localeCompare(b.user_id));
+  $('owners-dialog-summary').textContent = `共 ${num(ownerStats().length)} 个所有者 · 当前匹配 ${num(rows.length)} 个（按高频记忆数优先排列）`;
+  const items = [
+    ...(query ? [] : [{ user_id: '', count: snapshot.summary.total, pinned: snapshot.summary.pinned, zones: ['全部分区'] }]),
+    ...rows,
+  ];
+  if (!items.length) {
+    $('owners-list').replaceChildren(node('p', '没有匹配的所有者或分区，请调整关键词。', 'muted'));
+    return;
+  }
+  $('owners-list').replaceChildren(...items.map(entry => {
+    const row = node('div', undefined, 'owner-row');
+    const meta = node('div', undefined, 'owner-row-meta');
+    meta.append(
+      node('strong', entry.user_id || '全部所有者'),
+      node('small', `${num(entry.count)} 条记忆 · 置顶 ${num(entry.pinned)} · 分区：${entry.zones.join(', ')}`)
+    );
+    const selectBtn = button(entry.user_id === owner() ? '当前已选' : '查看此范围', run(async () => {
+      $('owners-dialog').close();
+      renderOwners();
+      $('owner-filter').value = entry.user_id;
+      await renderScope();
+    }), entry.user_id === owner() ? 'primary' : '');
+    row.append(meta, selectBtn);
+    return row;
   }));
 }
 
@@ -2011,10 +2164,12 @@ function renderTable() {
 }
 
 function renderBatchControls(rows = filteredRows(), visible = rows.slice(page * pageSize, (page + 1) * pageSize)) {
+  const selectedAll = rows.length > 0 && rows.every(item => checkedMemories.has(memoryKey(item)));
   $('batch-target').textContent = checkedMemories.size
-    ? `已勾选 ${num(checkedMemories.size)} 条`
+    ? `已勾选 ${num(checkedMemories.size)} / ${num(rows.length)} 条`
     : `未勾选 · 当前筛选 ${num(rows.length)} 条`;
   $('check-page').disabled = batchRunning || !visible.some(item => !checkedMemories.has(memoryKey(item)));
+  $('check-all').disabled = batchRunning || !rows.length || selectedAll;
   $('clear-checks').disabled = batchRunning || !checkedMemories.size;
   $('export-memory').disabled = !rows.length;
   $('batch-stability').disabled = batchRunning || !rows.length;
@@ -2870,7 +3025,25 @@ $('refresh').addEventListener('click', run(async () => {
   await refresh();
   status('已刷新观测快照。');
 }));
-$('owner-filter').addEventListener('change', run(() => renderScope()));
+$('owner-filter').addEventListener('change', run(async () => {
+  if ($('owner-filter').value === '__more__') {
+    $('owner-filter').value = scopeData?.items?.[0]?.user_id && currentRows().length !== snapshot.items.length
+      ? scopeData.items[0].user_id
+      : '';
+    renderOwners();
+    openOwnersDialog();
+    return;
+  }
+  await renderScope();
+}));
+$('close-owners').addEventListener('click', () => $('owners-dialog').close());
+$('owners-search').addEventListener('input', renderOwnersDialog);
+$('owners-sort').addEventListener('change', renderOwnersDialog);
+$('page-size').addEventListener('change', () => {
+  pageSize = Math.max(10, Math.min(100, Number($('page-size').value) || 10));
+  page = 0;
+  renderTable();
+});
 policyForm.addEventListener('submit', run(savePolicy, 'policy-error'));
 policyForm.addEventListener('input', () => {
   policyDirty = true;
@@ -2882,6 +3055,10 @@ for (const control of policyForm.querySelectorAll('[data-preset]')) {
 $('policy-reset').addEventListener('click', () => applyPreset('balanced'));
 $('check-page').addEventListener('click', () => {
   for (const item of filteredRows().slice(page * pageSize, (page + 1) * pageSize)) checkedMemories.add(memoryKey(item));
+  renderTable();
+});
+$('check-all').addEventListener('click', () => {
+  for (const item of filteredRows()) checkedMemories.add(memoryKey(item));
   renderTable();
 });
 $('clear-checks').addEventListener('click', () => {

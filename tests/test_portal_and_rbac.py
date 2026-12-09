@@ -515,6 +515,7 @@ class PortalTemplateTests(unittest.TestCase):
         for snippet in ('document.createElement', '.textContent', 'credential', '管理员令牌',
                         '/api/memory/analytics', '/api/memory/search', '/api/retention/prune',
                         '/api/memory/archive-now', 'archive-scope', 'startTelemetryStrip',
+                        '全选当前页', '全选所有页', 'page-size', 'owners-dialog', 'owners-search',
                         'reinforce_now', 'pointermove', 'getContext', 'trajectory', 'histogram', 'ring'):
             self.assertIn(snippet, text)
         self.assertNotRegex(text, r'\b(?:innerHTML|outerHTML|insertAdjacentHTML|localStorage|sessionStorage)\b')
