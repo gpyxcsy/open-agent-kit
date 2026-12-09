@@ -256,8 +256,10 @@ class PortalRBACTests(unittest.TestCase):
         for headers in (None, identity('members'), identity('reviewers')):
             self.assertEqual(self.client.get('/api/acl', headers=headers).status_code, 403)
             self.assertEqual(self.client.put('/api/acl', headers=headers, json={'subject_id': 'alice', 'role': 'owner'}).status_code, 403)
+            self.assertEqual(self.client.put('/api/acl/strict', headers=headers, json={'strict_acl': True}).status_code, 403)
         for method, path, body in (
             ('PUT', '/api/acl', {'subject_id': 'alice', 'role': 'owner'}),
+            ('PUT', '/api/acl/strict', {'strict_acl': True}),
             ('POST', '/api/acl/elevate', {'subject_id': 'alice', 'elevated_bits': '-wx', 'ttl_minutes': 5}),
             ('DELETE', '/api/acl/alice?temp_only=true', None),
             ('DELETE', '/api/acl/alice', None),
@@ -268,11 +270,23 @@ class PortalRBACTests(unittest.TestCase):
                 self.assertEqual(response.headers['Cache-Control'], 'no-store')
             self.assertEqual(self.client.request(method, path, headers=identity('members'), json=body).status_code, 403)
         self.assertEqual(self.client.get('/api/acl/resolve?subject_id=alice', headers=identity('members')).status_code, 403)
+        # Lockout guard: cannot enable strict ACL before at least one owner exists
+        self.assertEqual(self.client.put('/api/acl/strict', headers=ADMIN, json={'strict_acl': True}).status_code, 409)
 
         # Designate owner (rwx) and group member (r--)
         self.assertEqual(self.client.put('/api/acl', headers=ADMIN, json={
             'subject_id': 'oak_operator', 'role': 'owner', 'note': 'primary admin',
         }).json()['effective_bits'], 'rwx')
+        # Strict mode hot toggle works immediately without restart
+        mcp = MCPServer(self.service, trust_http_identity=True, http_token='synthetic')
+        self.assertTrue(self.client.put('/api/acl/strict', headers=ADMIN, json={'strict_acl': True}).json()['strict_acl'])
+        unlisted_denied = mcp.dispatch({
+            'jsonrpc': '2.0', 'id': 10, 'method': 'tools/call',
+            'params': {'name': 'memory_remember', 'arguments': {'content': 'Unlisted blocked by strict toggle'}},
+        }, principal=Principal('stranger', 'Stranger'), http=True)['result']['structuredContent']
+        self.assertEqual((unlisted_denied['decision'], unlisted_denied['reason']), ('refused', 'acl_write_denied'))
+        self.assertFalse(self.client.put('/api/acl/strict', headers=ADMIN, json={'strict_acl': False}).json()['strict_acl'])
+
         bob = self.client.put('/api/acl', headers=ADMIN, json={
             'subject_id': 'bob', 'role': 'group', 'group_id': 'group-100', 'mode_bits': 'r--',
         }).json()
