@@ -37,8 +37,10 @@ from .channel_hub import (
     channel_console_call,
     channel_contract,
     get_compaction_policy,
+    get_system_services,
     load_preset_catalog,
     prompt_architecture,
+    restart_system_service,
     save_compaction_policy,
 )
 
@@ -299,7 +301,7 @@ def create_app(store=None, service=None, *, admin_token=None, gateway_token=None
             return FileResponse(studio_file, status_code=403, headers=studio_headers)
         if (acl_path or path in studio_paths or path in {'/channels', '/channels/', '/qq-admin', '/qq-admin/',
                                              '/api/retention/prune', '/api/memory', '/api/presets', '/api/config'}
-                or path.startswith(('/api/memory/', '/api/channels/', '/api/qq/', '/api/presets/'))):
+                or path.startswith(('/api/memory/', '/api/channels/', '/api/qq/', '/api/presets/', '/api/system/'))):
             response.headers.update(_NO_STORE)
         return response
 
@@ -360,6 +362,16 @@ def create_app(store=None, service=None, *, admin_token=None, gateway_token=None
         if request.headers.get('sec-fetch-site') == 'cross-site':
             raise HTTPException(403, 'Cross-site request refused')
         return JSONResponse(save_compaction_policy(store, body), headers=_NO_STORE)
+
+    @api.get('/api/system/services', dependencies=admin)
+    def system_services():
+        return JSONResponse(get_system_services(), headers=_NO_STORE)
+
+    @api.post('/api/system/restart/{service_id}', dependencies=admin)
+    def system_restart(service_id: str, request: Request):
+        if request.headers.get('sec-fetch-site') == 'cross-site':
+            raise HTTPException(403, 'Cross-site request refused')
+        return JSONResponse(restart_system_service(service_id), headers=_NO_STORE)
 
     @api.get('/api/presets', dependencies=admin)
     def get_presets():

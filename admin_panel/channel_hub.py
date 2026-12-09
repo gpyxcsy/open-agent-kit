@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import re
 import socket
+import subprocess
 import yaml
 
 from fastapi import HTTPException
@@ -285,6 +286,70 @@ def save_compaction_policy(store, updates):
         'patch_errors': sync_errors,
         'restart_required': synced,
     }
+
+
+RESTARTABLE_UNITS = {
+    'oak-dsh': 'oak-dsh.service',
+    'oak-qq': 'oak-qq.service',
+    'oak-mcp': 'oak-mcp.service',
+    'oak-mcp-public': 'oak-mcp-public.service',
+    'oak-mcp-philosophy': 'oak-mcp-philosophy.service',
+    'oak-admin': 'oak-admin.service',
+}
+
+
+def get_system_services():
+    enabled = os.environ.get('OAK_SYSTEM_CONTROL_ENABLED') == '1'
+    services = []
+    for key, unit in RESTARTABLE_UNITS.items():
+        state = 'unknown'
+        if enabled:
+            try:
+                out = subprocess.run(
+                    ['systemctl', 'is-active', unit],
+                    capture_output=True, text=True, timeout=3, check=False,
+                )
+                state = (out.stdout or out.stderr).strip() or 'unknown'
+            except (OSError, subprocess.SubprocessError):
+                state = 'unavailable'
+        services.append({'id': key, 'unit': unit, 'state': state})
+    return {'enabled': enabled, 'services': services}
+
+
+def restart_system_service(service_id):
+    if service_id not in RESTARTABLE_UNITS:
+        raise HTTPException(404, '未知系统服务')
+    if os.environ.get('OAK_SYSTEM_CONTROL_ENABLED') != '1':
+        raise HTTPException(503, '未启用在线服务重启（请由系统运维配置 polkit 与 OAK_SYSTEM_CONTROL_ENABLED=1）')
+    unit = RESTARTABLE_UNITS[service_id]
+    if service_id == 'oak-admin':
+        # Schedule delayed self-restart so the HTTP response returns 200 before uvicorn stops.
+        try:
+            subprocess.Popen(
+                ['sh', '-c', f'sleep 0.6 && systemctl restart {unit}'],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
+            )
+        except OSError as exc:
+            raise HTTPException(500, f'触发服务重启失败：{exc.strerror or exc}') from None
+        return {'restarted': True, 'service': service_id, 'unit': unit, 'state': 'restarting', 'delayed': True}
+    try:
+        res = subprocess.run(
+            ['systemctl', 'restart', unit],
+            capture_output=True, text=True, timeout=30, check=False,
+        )
+    except subprocess.TimeoutExpired:
+        raise HTTPException(504, f'重启 {unit} 超时，请稍后刷新状态') from None
+    except OSError as exc:
+        raise HTTPException(500, f'无法调用 systemctl：{exc.strerror or exc}') from None
+    if res.returncode != 0:
+        detail = (res.stderr or res.stdout or '').strip()[:200] or f'exit {res.returncode}'
+        raise HTTPException(500, f'重启 {unit} 失败：{detail}')
+    active = subprocess.run(
+        ['systemctl', 'is-active', unit],
+        capture_output=True, text=True, timeout=5, check=False,
+    )
+    state = (active.stdout or '').strip() or 'unknown'
+    return {'restarted': True, 'service': service_id, 'unit': unit, 'state': state, 'delayed': False}
 
 
 def channel_console_call(operation, arguments):

@@ -276,6 +276,32 @@ class AdminTests(unittest.TestCase):
         self.client = TestClient(create_app(self.store, self.service, admin_token=synthetic_token))
         self.auth = {'Authorization': f'Bearer {synthetic_token}'}
 
+    def test_acl_scopes_memory_using_trusted_channel_identity(self):
+        server = TestClient(MCPServer(self.service, trust_http_identity=True, http_token='test-only'))
+        alice, bob, visitor = 'feishu:ou_alice', 'qq:3245', 'custom:visitor'
+        for subject in (alice, bob):
+            self.store.upsert_acl(subject, 'group', group_id='ops:team')
+        self.store.upsert_acl(visitor, 'other')
+
+        def call(subject, name, **arguments):
+            response = server.post('/mcp', headers={**self.auth, 'X-User-Id': subject,
+                'Accept': 'application/json, text/event-stream'}, json={'jsonrpc': '2.0', 'id': 1,
+                    'method': 'tools/call', 'params': {'name': name, 'arguments': arguments}})
+            self.assertEqual(response.status_code, 200, response.text)
+            return response.json()['result']['structuredContent']
+
+        self.store.grant_temp_elevation(alice, '-wx', 5)
+        acl = call(alice, 'runtime_switches')['acl']
+        self.assertTrue(acl['can_exec_scripts'])
+        self.assertFalse(acl['can_manage_acl'])
+        stored = call(alice, 'memory_remember', content='Verified calibration record', requested_user_id=alice)
+        self.assertEqual(stored['decision'], 'stored')
+        self.assertEqual(call(bob, 'memory_recall', memory_id=stored['memory_id'])['items'][0]['content'],
+                         'Verified calibration record')
+        self.store.upsert_acl(bob, 'group', group_id='unrelated')
+        self.assertEqual(call(bob, 'memory_recall', memory_id=stored['memory_id'])['items'], [])
+        self.assertEqual(call(visitor, 'memory_recall', memory_id=stored['memory_id'])['reason'], 'acl_read_denied')
+
     def test_qq_console_protects_rpc_and_handles_service_outage(self):
         from unittest.mock import patch
         for endpoint in ('/api/channels/overview', '/api/qq/overview'):
@@ -350,6 +376,28 @@ class AdminTests(unittest.TestCase):
         self.assertIn('retainRatio: 0.1', patch_file.read_text(encoding='utf-8'))
         fetched = self.client.get('/api/channels/compaction', headers=self.auth).json()
         self.assertEqual(fetched['compaction_threshold_ratio'], 0.5)
+
+    def test_system_service_restart_guard_and_allowlist(self):
+        from unittest.mock import patch
+        self.assertEqual(self.client.get('/api/system/services').status_code, 403)
+        self.assertEqual(self.client.post('/api/system/restart/oak-dsh', json={}).status_code, 403)
+        self.assertEqual(
+            self.client.post('/api/system/restart/oak-dsh', headers={**self.auth, 'sec-fetch-site': 'cross-site'}, json={}).status_code,
+            403,
+        )
+        self.assertEqual(self.client.post('/api/system/restart/oak-dsh', headers=self.auth, json={}).status_code, 503)
+        with patch.dict('os.environ', {'OAK_SYSTEM_CONTROL_ENABLED': '1'}):
+            self.assertEqual(self.client.post('/api/system/restart/unknown-unit', headers=self.auth, json={}).status_code, 404)
+            with patch('admin_panel.channel_hub.subprocess.run') as mock_run:
+                mock_run.side_effect = [
+                    SimpleNamespace(returncode=0, stdout='', stderr=''),
+                    SimpleNamespace(returncode=0, stdout='active\n', stderr=''),
+                ]
+                res = self.client.post('/api/system/restart/oak-dsh', headers=self.auth, json={})
+                self.assertEqual(res.status_code, 200)
+                self.assertEqual(res.headers['Cache-Control'], 'no-store')
+                self.assertEqual(res.json(), {'restarted': True, 'service': 'oak-dsh', 'unit': 'oak-dsh.service', 'state': 'active', 'delayed': False})
+                self.assertEqual(mock_run.call_args_list[0].args[0], ['systemctl', 'restart', 'oak-dsh.service'])
 
     def test_custom_preset_crud_and_active_persona(self):
         url = '/api/presets'

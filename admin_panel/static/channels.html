@@ -287,8 +287,10 @@ details summary { cursor: pointer; font-weight: 650; padding: 4px 0; color: var(
         </label>
         <div class="actions">
           <button class="primary" type="submit">保存压缩策略</button>
+          <button id="restart-dsh-btn" type="button">重启 DSH 使压缩生效</button>
           <span id="c-status" class="badge">加载中</span>
         </div>
+        <div id="service-strip" class="metrics-strip" style="margin-top:12px" hidden></div>
       </form>
     </section>
 
@@ -649,6 +651,35 @@ async function loadAcl() {
     $('acl-table').append(tr);
   }
 }
+async function loadServices() {
+  const res = await api('/api/system/services').catch(() => null);
+  const strip = $('service-strip');
+  if (!res || !res.enabled) { strip.hidden = true; return; }
+  strip.hidden = false;
+  const labels = {
+    'oak-dsh': 'DSH Web (:3080)',
+    'oak-qq': '通道记忆服务',
+    'oak-mcp': '私有通用 MCP',
+    'oak-mcp-public': '公开只读 MCP',
+    'oak-mcp-philosophy': '专库检索 MCP',
+    'oak-admin': '控制平面 (:8080)',
+  };
+  strip.replaceChildren(...(res.services || []).map(svc => {
+    const box = el('div', undefined, 'metric-box');
+    const head = el('small', `${labels[svc.id] || svc.id} · ${svc.state}`);
+    const btn = el('button', svc.id === 'oak-dsh' ? '重启 DSH' : '重启服务', 'sm');
+    btn.style.marginTop = '6px';
+    btn.onclick = e => run(e, async () => {
+      if (!confirm(`确认重启 ${svc.unit}？进行中的会话流可能会短暂中断。`)) return;
+      msg(`正在重启 ${svc.unit}…`);
+      const out = await api('/api/system/restart/' + encodeURIComponent(svc.id), {});
+      msg(out.delayed ? `已提交 ${svc.unit} 重启，请 2 秒后刷新页面` : `${svc.unit} 重启完成（状态：${out.state}）`);
+      if (!out.delayed) await loadServices();
+    });
+    box.append(head, btn);
+    return box;
+  }));
+}
 async function refresh() {
   msg('正在加载多端接入枢纽…');
   const [meta, integrity] = await Promise.all([api('/api/channels/meta'), api('/api/memory/integrity')]);
@@ -656,7 +687,7 @@ async function refresh() {
   $('dashboard').hidden = false;
   setConn(true, '枢纽在线');
   renderMeta(meta);
-  await loadAcl().catch(() => {});
+  await Promise.all([loadAcl().catch(() => {}), loadServices().catch(() => {})]);
   $('integrity').textContent = `记忆 ID 完整性：活跃库 ${integrity.active_records} 条 / 唯一 ID ${integrity.unique_memory_ids} 个（重复 ID ${integrity.duplicate_memory_ids}，同范围重复正文 ${integrity.duplicate_contents_in_scope}）；Markdown 冷归档 ${integrity.archive_snapshots} 份，其中 ${integrity.active_archive_overlap} 份保留原 ID 活跃记录。`;
   let data;
   try { data = await call('overview'); } catch {
@@ -765,7 +796,14 @@ $('compaction-form').onsubmit = e => run(e, async () => {
   }, 'PUT');
   try { await call('save-settings', { settings: { compactionSyncArchive: sync } }); } catch {}
   renderCompaction(res);
-  msg(res.restart_required ? '压缩策略已保存并同步到预设文件（重启 DSH 后生效）' : 'OAK 统一压缩策略已保存并生效');
+  msg(res.restart_required ? '压缩策略已保存并同步到预设文件（可点击右侧「重启 DSH 使压缩生效」）' : 'OAK 统一压缩策略已保存并生效');
+});
+bind('restart-dsh-btn', async () => {
+  if (!confirm('确认立即重启 oak-dsh.service？进行中的 DSH 对话会短暂重连，约 3 秒完成。')) return;
+  msg('正在重启 DSH Web 服务…');
+  const out = await api('/api/system/restart/oak-dsh', {});
+  await loadServices();
+  msg(`DSH 重启完成（当前状态：${out.state}），新会话压缩线已生效`);
 });
 $('preset-form').onsubmit = e => run(e, async () => {
   await api('/api/presets', {
