@@ -79,7 +79,7 @@ code {
   background: var(--text); color: var(--term-green); font: 700 12px var(--mono);
 }
 .brand h1 { margin: 0; font-size: 15px; font-weight: 740; letter-spacing: -0.02em; }
-.brand-sub { margin: 0; font-size: 11.5px; color: var(--muted); }
+.brand-sub { margin: 0; font-size: 11.5px; color: var(--muted); display: block; }
 .nav-pills { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 .nav-pill {
   padding: 6px 11px; border-radius: 9px; font-size: 12.5px; font-weight: 560;
@@ -115,7 +115,7 @@ code {
 }
 h2 { margin: 0 0 8px; font-size: 20px; font-weight: 740; letter-spacing: -0.02em; }
 h3 { margin: 0 0 8px; font-size: 15px; font-weight: 680; }
-.lede { margin: 0 0 18px; color: var(--muted); }
+.lede { margin: 0 0 16px; color: var(--muted); }
 .hero-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin: 16px 0; }
 .arch-card {
   background: var(--surface-tint); border: 1px solid var(--line); border-radius: var(--radius);
@@ -130,14 +130,14 @@ h3 { margin: 0 0 8px; font-size: 15px; font-weight: 680; }
   padding: 11px 14px;
 }
 .metric-box small { display: block; font-size: 11.5px; color: var(--muted); }
-.metric-box strong { display: block; margin-top: 3px; font: 700 16px var(--mono); color: var(--primary-deep); }
-.split-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+.metric-box strong { display: block; margin-top: 3px; font: 700 15px var(--mono); color: var(--primary-deep); }
+.split-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
 .term-box {
   background: var(--term); color: var(--term-ink); border-radius: var(--radius);
   padding: 14px 16px; border: 1px solid rgba(110, 231, 200, 0.18); position: relative;
 }
 .term-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; font: 600 12px var(--mono); color: var(--term-green); }
-.term-box pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12.5px; line-height: 1.55; max-height: 320px; overflow: auto; }
+.term-box pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12.5px; line-height: 1.55; max-height: 300px; overflow: auto; }
 .btn, button {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
   padding: 8px 14px; border-radius: 9px; font: 600 13px var(--sans);
@@ -150,30 +150,36 @@ button.primary:hover:not(:disabled) { background: var(--primary-deep); }
 button.danger { color: var(--red); border-color: rgba(207, 51, 77, 0.28); }
 button.danger:hover:not(:disabled) { background: #fff1f2; }
 button.copy-btn { padding: 4px 9px; font-size: 11.5px; background: var(--term-2); color: var(--term-green); border-color: rgba(110, 231, 200, 0.25); }
+button.sm { padding: 5px 10px; font-size: 12px; }
 button:disabled { opacity: 0.55; cursor: wait; }
-.preset-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+.preset-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 .preset-card {
   background: var(--surface-tint); border: 1px solid var(--line); border-radius: var(--radius);
-  padding: 16px; display: flex; flex-direction: column; gap: 8px;
+  padding: 18px; display: flex; flex-direction: column; gap: 9px;
 }
-.preset-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.preset-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+.preset-title { font-size: 15px; font-weight: 720; color: var(--text); }
 .badge {
   display: inline-block; padding: 2px 8px; border-radius: 999px; font: 600 11px var(--mono);
   background: var(--soft); color: var(--primary-deep); border: 1px solid rgba(11, 135, 120, 0.2);
 }
+.badge.custom { background: #eff6ff; color: #1d4ed8; border-color: rgba(29, 78, 216, 0.2); }
 .preset-prefix {
-  margin-top: 4px; padding: 10px 12px; border-radius: 9px; background: var(--surface);
+  margin-top: 6px; padding: 11px 12px; border-radius: 9px; background: var(--surface);
   border: 1px solid var(--line); font-size: 12px; white-space: pre-wrap; max-height: 220px; overflow: auto;
 }
 table { width: 100%; border-collapse: collapse; font-size: 13px; }
 th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 th { color: var(--muted); font-weight: 640; font-size: 12px; }
 .scroll { overflow-x: auto; }
+.field-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.field-label { display: flex; flex-direction: column; gap: 5px; font-size: 12.5px; font-weight: 600; color: var(--muted); }
 input, select, textarea {
   width: 100%; font: inherit; padding: 8px 11px; border: 1px solid var(--line); border-radius: 9px;
-  background: var(--surface); color: var(--text);
+  background: var(--surface); color: var(--text); font-weight: 450;
 }
-textarea { min-height: 260px; resize: vertical; font-family: var(--mono); font-size: 12.5px; line-height: 1.65; }
+textarea { min-height: 150px; resize: vertical; font-family: var(--mono); font-size: 12.5px; line-height: 1.65; }
+textarea.tall { min-height: 240px; }
 .setting-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 7px 0; border-bottom: 1px dashed var(--line); }
 .setting-row input[type="number"], .setting-row select { width: 120px; }
 .setting-row input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--primary); }
@@ -183,9 +189,13 @@ textarea { min-height: 260px; resize: vertical; font-family: var(--mono); font-s
   padding: 11px 14px; border-radius: 10px; background: var(--soft);
   border-left: 3px solid var(--primary); color: var(--text); font-size: 13px; margin: 12px 0;
 }
-details summary { cursor: pointer; font-weight: 650; padding: 6px 0; color: var(--primary-deep); }
-.list-item { padding: 8px 10px; margin: 6px 0; border-radius: 8px; background: var(--surface-tint); border: 1px solid var(--line); font-size: 12.5px; }
-@media (max-width: 860px) { .hero-grid, .split-2 { grid-template-columns: 1fr; } .shell { padding: 12px 14px 48px; } }
+.sub-card {
+  background: var(--surface-tint); border: 1px solid var(--line); border-radius: var(--radius);
+  padding: 16px 18px;
+}
+details summary { cursor: pointer; font-weight: 650; padding: 4px 0; color: var(--primary-deep); }
+.list-item { padding: 8px 10px; margin: 6px 0; border-radius: 8px; background: var(--surface); border: 1px solid var(--line); font-size: 12.5px; }
+@media (max-width: 900px) { .hero-grid, .split-2, .preset-grid, .field-grid { grid-template-columns: 1fr; } .shell { padding: 12px 14px 48px; } }
 </style>
 </head>
 <body>
@@ -195,15 +205,16 @@ details summary { cursor: pointer; font-weight: 650; padding: 6px 0; color: var(
       <div class="brand-mark">OAK</div>
       <div>
         <h1>OAK 多端接入与记忆枢纽</h1>
-        <p class="brand-sub">Channel Hub · 通用三层记忆底座 · 预设与 RAG 透视 · 可插拔通道托管</p>
+        <p class="brand-sub">Channel Hub · 通用三层记忆底座 · 预设与提示词控制 · 模型与凭据热更新</p>
       </div>
     </div>
     <nav class="nav-pills" aria-label="控制台导航">
       <a class="nav-pill back" href="/">← 返回主控制台</a>
       <a class="nav-pill" href="/memory-studio">记忆观测台</a>
-      <a class="nav-pill" href="#contract">即插即用规范</a>
+      <a class="nav-pill" href="#model-config">提炼模型与密钥</a>
       <a class="nav-pill" href="#presets">预设与提示词</a>
-      <a class="nav-pill" href="#adapter">实时通道托管</a>
+      <a class="nav-pill" href="#contract">标准接入规范</a>
+      <a class="nav-pill" href="#adapter">通道记忆托管</a>
     </nav>
     <div class="topbar-actions">
       <span id="conn" class="status-badge" data-state="offline"><span class="status-dot"></span><span id="conn-text">待授权</span></span>
@@ -218,7 +229,7 @@ details summary { cursor: pointer; font-weight: 650; padding: 6px 0; color: var(
     <h2>管理员授权</h2>
     <p class="lede">通过门户登录，或输入管理员令牌。本页不会在浏览器持久化保存令牌。</p>
     <form id="login-form">
-      <label>管理员令牌 <input id="secret" type="password" autocomplete="off" placeholder="输入管理员令牌" required></label>
+      <label class="field-label">管理员令牌 <input id="secret" type="password" autocomplete="off" placeholder="输入管理员令牌" required></label>
       <div class="actions"><button class="primary" type="submit">连接枢纽</button></div>
     </form>
   </section>
@@ -226,79 +237,117 @@ details summary { cursor: pointer; font-weight: 650; padding: 6px 0; color: var(
   <main id="dashboard" hidden>
     <section class="sheet">
       <p class="eyebrow">UNIVERSAL ARCHITECTURE</p>
-      <h2>为什么这套底座能让飞书、贴吧、QQ 与任意机器人即插即用</h2>
-      <p class="lede">OAK 不绑死在某个第三方聊天插件里。任何外部渠道只要按标准协议传入「说话人身份 + 消息事件」或调用 MCP 接口，即可无痛获得统一的三层记忆闭环、FSRS 抗遗忘、哲学专库混合检索与权限隔离。</p>
+      <h2>企业级多端记忆与知识底座</h2>
+      <p class="lede">OAK 不绑定任何具体聊天插件。外部系统（飞书、贴吧、企微/QQ 适配层或自研业务 Agent）只需通过标准 MCP 或 <code>ChannelMemoryEngine</code> 传入「所属人 / 所属组 / 其他」作用域标识，即可获得统一的三层记忆闭环、FSRS 衰减与知识库检索。</p>
       <div id="layers" class="hero-grid"></div>
       <div id="metrics" class="metrics-strip"></div>
       <div id="integrity" class="note-box">正在校验活跃库与冷归档完整性…</div>
     </section>
 
+    <section id="model-config" class="sheet">
+      <p class="eyebrow">MODEL &amp; CREDENTIAL ROTATION</p>
+      <h2>独立提炼模型、参数与 API 密钥管理</h2>
+      <p class="lede">后台记忆提炼与历史压缩由 OAK 独立直连推理模型完成，凭据只进不出（保存后热切换立即生效，不会返回明文密钥，也不暴露给任何第三方渠道插件）。</p>
+      <div id="model-offline" class="note-box" hidden>当前未挂载后台通道记忆服务，无法在线写入模型配置。</div>
+      <form id="model-form" class="sub-card" hidden>
+        <div class="field-grid">
+          <label class="field-label">中转站 Base URL<input id="m-url" placeholder="https://vibeai.tech/v1" required></label>
+          <label class="field-label">模型 ID<input id="m-id" placeholder="gpt-6.2-sol" required></label>
+          <label class="field-label">API Key（留空则保留现有密钥）<input id="m-key" type="password" autocomplete="new-password" placeholder="sk-..."></label>
+          <div class="field-grid">
+            <label class="field-label">Temperature (0–2)<input id="m-temp" type="number" min="0" max="2" step="0.1" value="0.2"></label>
+            <label class="field-label">Max Tokens (200–8192)<input id="m-max" type="number" min="200" max="8192" step="50" value="1200"></label>
+          </div>
+        </div>
+        <div class="actions">
+          <button class="primary" type="submit">保存并热生效</button>
+          <button id="m-clear-key" type="button">清除页面密钥（回退系统凭据）</button>
+          <span id="m-status" class="badge">待加载</span>
+        </div>
+      </form>
+    </section>
+
+    <section id="presets" class="sheet">
+      <p class="eyebrow">PROMPT ARCHITECTURE &amp; PRESETS</p>
+      <h2>提示词控制架构与自定义预设管理</h2>
+      <p class="lede">明确每一条渠道的提示词是谁在控制；除内置只读模板外，你可以随时新建、修改或删除自定义预设，并在主控制台「运行配置」中选中生效。</p>
+      <div id="prompt-arch" class="split-2" style="margin-bottom:16px"></div>
+      <div id="rag-modes" class="hero-grid"></div>
+      <div class="split-2" style="margin-top:16px; align-items:start">
+        <div id="preset-grid" class="preset-grid"></div>
+        <form id="preset-form" class="sub-card">
+          <h3 id="preset-form-title">新建 / 编辑自定义预设</h3>
+          <div class="field-grid">
+            <label class="field-label">预设 ID（小写字母/数字/连字符）<input id="p-id" pattern="[a-z0-9-]{2,48}" placeholder="enterprise-analyst" required></label>
+            <label class="field-label">预设名称<input id="p-name" maxlength="80" placeholder="企业研报助手" required></label>
+            <label class="field-label">适用范围<input id="p-scope" maxlength="120" placeholder="Web / 飞书 / 企业内部 Agent" required></label>
+            <label class="field-label">绑定 MCP 服务<select id="p-mcp">
+              <option value="private">私有通用 MCP (:8071 · 个人+文档)</option>
+              <option value="philosophy">哲学专库 MCP (:8073)</option>
+              <option value="public">公开只读 MCP (:8072 · 禁私密记忆)</option>
+            </select></label>
+          </div>
+          <label class="field-label" style="margin-top:10px">一句话介绍<input id="p-desc" maxlength="200" placeholder="说明该预设的职责和回答风格"></label>
+          <label class="field-label" style="margin-top:10px">系统提示词正文<textarea id="p-prefix" maxlength="8000" placeholder="填写该预设的系统提示词规则…" required></textarea></label>
+          <div class="actions">
+            <button class="primary" type="submit">保存预设</button>
+            <button id="p-reset" type="button">清空重置</button>
+          </div>
+        </form>
+      </div>
+    </section>
+
     <section id="contract" class="sheet">
       <p class="eyebrow">PLUG-AND-PLAY CONTRACT</p>
-      <h2>标准接入规范与密钥轮换</h2>
-      <p class="lede">接入飞书、贴吧、Discord 或自研机器人时，按业务信任级别选择对应 MCP 端口或导入 Python <code>ChannelMemoryEngine</code> 即可；换中转站或密钥无需改动任何第三方 QQ 插件。</p>
+      <h2>标准接入规范（飞书 / 贴吧 / 任意外部系统）</h2>
+      <p class="lede">将不同平台统一映射到标准主体标识与分区，即可无缝接入 OAK 的三层记忆和检索。</p>
       <div class="scroll">
         <table>
           <thead><tr><th>服务模式</th><th>端点</th><th>认证头规范</th><th>暴露工具</th></tr></thead>
           <tbody id="mcp-table"></tbody>
         </table>
       </div>
-      <div class="split-2" style="margin-top:16px">
-        <div class="term-box">
-          <div class="term-head"><span>Python 通用多端接入（飞书 / 贴吧 / 任意渠道）</span><button type="button" class="copy-btn" id="copy-py">复制代码</button></div>
-          <pre id="py-snippet"></pre>
-        </div>
-        <div class="term-box">
-          <div class="term-head"><span>中转站与密钥轮换命令（VM-2 运维）</span><button type="button" class="copy-btn" id="copy-rot">复制命令</button></div>
-          <pre id="rot-snippet"></pre>
-        </div>
+      <div class="term-box" style="margin-top:16px">
+        <div class="term-head"><span>Python 通用多端接入（飞书 / 贴吧 / 任意渠道）</span><button type="button" class="copy-btn" id="copy-py">复制代码</button></div>
+        <pre id="py-snippet"></pre>
       </div>
     </section>
 
-    <section id="presets" class="sheet">
-      <p class="eyebrow">PRESETS &amp; RAG MODES</p>
-      <h2>DSH / SDK 运行预设与检索模式透视</h2>
-      <p class="lede">主控制台「运行配置」下拉框中的预设对应下方完整定义，供 DSH Web 与飞书/贴吧 SDK 渠道选用；第三方 QQ 适配器使用自己独立的 <code>persona.md</code>，两者互不冲突。</p>
-      <div id="rag-modes" class="hero-grid"></div>
-      <div id="preset-grid" class="preset-grid" style="margin-top:16px"></div>
-    </section>
-
     <section id="adapter" class="sheet">
-      <p class="eyebrow">LIVE CHANNEL ADAPTER</p>
-      <h2>已挂载实时通道适配器托管（当前：QQ · oak-qq）</h2>
-      <p class="lede">这里展示独立进程 <code>oak-qq.service</code> 的实时提炼队列、独立直连模型与跨会话历史。QQ 原生收发、白名单与群开关仍由接入方插件管理。</p>
-      <div id="adapter-offline" class="note-box" hidden>当前未挂载实时通道管理套接字（仅展示通用 OAK 接入规范与预设）。若已启动 <code>oak-qq</code>，请确认管理员套接字权限。</div>
+      <p class="eyebrow">LIVE CHANNEL MEMORY ADAPTER</p>
+      <h2>通道记忆队列与独立通道正文</h2>
+      <p class="lede">按「所属人 / 所属组 / 其他」管理外部通道记忆提炼队列与流水历史。平台原生的群开关、收发策略与白名单交由各自接入插件自身负责。</p>
+      <div id="adapter-offline" class="note-box" hidden>当前未挂载实时通道管理套接字（仅展示通用 OAK 接入规范与预设）。</div>
       <div id="adapter-body" hidden>
-        <h3>提炼队列与游标状态</h3>
-        <div class="scroll"><table><thead><tr><th>聊天范围</th><th>已消费游标</th><th>待处理</th><th>最近提炼</th><th>模式 / 任务</th><th>操作</th></tr></thead><tbody id="queues"></tbody></table></div>
+        <h3>记忆作用域与提炼队列</h3>
+        <div class="scroll"><table><thead><tr><th>作用域分类</th><th>通道标识</th><th>已消费游标</th><th>待处理</th><th>最近提炼</th><th>操作</th></tr></thead><tbody id="queues"></tbody></table></div>
         <div class="split-2" style="margin-top:18px">
-          <div>
-            <h3>自动提炼与群省卡参数</h3>
+          <div class="sub-card">
+            <h3>自动提炼与省卡冷却参数</h3>
             <form id="settings"><div id="setting-fields"></div><div class="actions"><button class="primary" type="submit">保存参数</button></div></form>
           </div>
-          <div>
-            <h3>置顶规则与人物画像缓存</h3>
-            <details open><summary>置顶规则</summary><div id="pins"></div></details>
-            <details><summary>人物画像</summary><div id="profiles"></div></details>
+          <div class="sub-card">
+            <h3>长期置顶规则（仅展示权威规则）</h3>
+            <div id="pins"></div>
           </div>
         </div>
-        <div style="margin-top:18px">
-          <h3>独立通道人设正文（与 DSH Web 预设隔离）</h3>
+        <div class="sub-card" style="margin-top:18px">
+          <h3>独立通道系统提示词（由 OAK 独立通道服务控制，热推送至适配器）</h3>
           <div class="actions"><button id="load-persona" type="button">读取最新版本</button><span id="persona-version" class="badge">未读取</span></div>
-          <textarea id="persona" spellcheck="false" style="margin-top:10px"></textarea>
+          <textarea id="persona" class="tall" spellcheck="false" style="margin-top:10px"></textarea>
           <div class="actions"><button id="save-persona" class="primary" type="button">保存并热推送</button><span id="persona-feedback"></span></div>
         </div>
-        <div style="margin-top:20px">
+        <div class="sub-card" style="margin-top:18px">
           <h3>跨会话流水历史（L0 原文 · L1 日摘要 · L2 月印象）</h3>
           <div class="actions">
-            <select id="history-chat" aria-label="历史聊天"><option value="">选择聊天</option></select>
+            <select id="history-chat" aria-label="历史作用域"><option value="">选择作用域</option></select>
             <input id="history-day" placeholder="日期，如 2026-12" aria-label="历史日期">
             <input id="history-keyword" placeholder="关键词" aria-label="历史关键词">
             <button id="read-history" type="button">读取历史</button>
             <button id="compress-history" type="button">手动压缩</button>
-            <button id="forget-history" class="danger" type="button">清除该聊天历史</button>
+            <button id="forget-history" class="danger" type="button">清除该作用域历史</button>
           </div>
-          <pre id="history-result" class="preset-prefix" style="max-height:360px;margin-top:10px">选择聊天后读取。</pre>
+          <pre id="history-result" class="preset-prefix" style="max-height:360px;margin-top:10px">选择作用域后读取。</pre>
         </div>
       </div>
     </section>
@@ -323,9 +372,10 @@ function setConn(online, label) {
   $('conn').dataset.state = online ? 'online' : 'offline';
   $('conn-text').textContent = label;
 }
-async function api(path, body) {
+async function api(path, body, methodOverride) {
+  const method = methodOverride || (body === undefined ? 'GET' : 'POST');
   const res = await fetch(path, {
-    method: body === undefined ? 'GET' : 'POST',
+    method,
     headers: { ...(credential ? { Authorization: 'Bearer ' + credential } : {}), ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
     body: body === undefined ? undefined : JSON.stringify(body),
     credentials: 'same-origin', redirect: 'manual', cache: 'no-store',
@@ -353,9 +403,9 @@ const fmtTime = t => t ? new Date(t).toLocaleString('zh-CN') : '尚无';
 const settingDefs = [
   ['defaultMode', '默认对话模式', 'select'], ['aiExtractEnabled', '定时 AI 自动提炼', 'boolean'],
   ['aiExtractIntervalSec', '提炼冷却间隔（秒）', 'number'], ['aiExtractMinMessages', '触发最少人类发言数', 'number'],
-  ['autoCaptureNotes', '私聊偏好轻量沉淀', 'boolean'], ['groupDigestMode', '群聊省卡模式', 'boolean'],
-  ['groupDigestCooldownMin', '群抽看间隔（分钟）', 'number'], ['groupDigestTailLines', '每次群消息条数', 'number'],
-  ['halfHourReplyLimit', '半小时非主人回复上限', 'number'],
+  ['autoCaptureNotes', '所属人偏好轻量沉淀', 'boolean'], ['groupDigestMode', '所属组省卡模式', 'boolean'],
+  ['groupDigestCooldownMin', '所属组抽看间隔（分钟）', 'number'], ['groupDigestTailLines', '每次抽看消息条数', 'number'],
+  ['halfHourReplyLimit', '半小时非所属人回复上限', 'number'],
 ];
 function renderSettings(values) {
   $('setting-fields').replaceChildren();
@@ -380,11 +430,27 @@ function renderSettings(values) {
     $('setting-fields').append(row);
   }
 }
+function fillPresetForm(p) {
+  $('preset-form-title').textContent = p ? `编辑自定义预设 · ${p.id}` : '新建 / 编辑自定义预设';
+  $('p-id').value = p ? p.id : '';
+  $('p-id').readOnly = Boolean(p);
+  $('p-name').value = p ? p.name : '';
+  $('p-scope').value = p ? p.scope : '';
+  $('p-mcp').value = p ? p.mcp_target : 'private';
+  $('p-desc').value = p ? p.description : '';
+  $('p-prefix').value = p ? p.prefix : '';
+}
 function renderMeta(meta) {
   const c = meta.contract || {};
   $('layers').replaceChildren(...(c.memory_layers || []).map(item => {
     const card = el('div', undefined, 'arch-card');
     card.append(el('strong', item.layer), el('p', item.summary));
+    return card;
+  }));
+  $('prompt-arch').replaceChildren(...(meta.prompt_architecture || []).map(node => {
+    const card = el('div', undefined, 'sub-card');
+    card.append(el('strong', `${node.channels.join(' / ')} 提示词控制源`), el('p', node.summary, 'lede'));
+    card.append(el('span', '控制链：' + node.sources.join(' → '), 'badge'));
     return card;
   }));
   $('mcp-table').replaceChildren(...(c.mcp_endpoints || []).map(ep => {
@@ -393,7 +459,6 @@ function renderMeta(meta) {
     return tr;
   }));
   $('py-snippet').textContent = c.python_snippet || '';
-  $('rot-snippet').textContent = c.rotation_guide || '';
   $('rag-modes').replaceChildren(...(c.rag_modes || []).map(m => {
     const card = el('div', undefined, 'arch-card');
     card.append(el('strong', m.label), el('p', m.summary));
@@ -402,19 +467,41 @@ function renderMeta(meta) {
   $('preset-grid').replaceChildren(...(meta.presets || []).map(p => {
     const card = el('div', undefined, 'preset-card');
     const head = el('div', undefined, 'preset-head');
-    head.append(el('strong', p.name), el('span', p.id, 'badge'));
-    card.append(head, el('p', p.description, 'lede'), el('span', '适用范围：' + p.scope, 'brand-sub'), el('span', '绑定服务：' + p.mcp_target, 'brand-sub'));
+    head.append(el('span', p.name, 'preset-title'), el('span', p.readonly ? `${p.id} · 内置` : `${p.id} · 自定义`, p.readonly ? 'badge' : 'badge custom'));
+    card.append(head, el('p', p.description || '无说明', 'lede'), el('span', '适用范围：' + p.scope, 'brand-sub'), el('span', '绑定服务：' + (p.mcp_target_label || p.mcp_target), 'brand-sub'));
     const det = el('details');
-    det.append(el('summary', '查看完整系统提示词'));
+    det.append(el('summary', '查看系统提示词'));
     det.append(el('pre', p.prefix, 'preset-prefix'));
     card.append(det);
+    if (!p.readonly) {
+      const act = el('div', undefined, 'actions');
+      const editBtn = el('button', '编辑', 'sm');
+      editBtn.onclick = () => fillPresetForm(p);
+      const delBtn = el('button', '删除', 'sm danger');
+      delBtn.onclick = e => run(e, async () => {
+        if (!confirm(`删除自定义预设 ${p.id}？`)) return;
+        await api('/api/presets/' + encodeURIComponent(p.id), undefined, 'DELETE');
+        fillPresetForm(null);
+        await refresh();
+        msg('已删除自定义预设');
+      });
+      act.append(editBtn, delBtn);
+      card.append(act);
+    }
     return card;
   }));
 }
-function renderList(id, rows, fmt) {
-  $(id).replaceChildren();
-  if (!rows?.length) { $(id).append(el('p', '暂无记录', 'brand-sub')); return; }
-  for (const r of rows) $(id).append(el('div', `${r.chat_id} · ${fmt(r)}`, 'list-item'));
+function renderModelForm(m) {
+  if (!m) { $('model-offline').hidden = false; $('model-form').hidden = true; return; }
+  $('model-offline').hidden = true;
+  $('model-form').hidden = false;
+  $('m-url').value = m.baseUrl || '';
+  $('m-id').value = m.modelId || '';
+  $('m-temp').value = m.temperature ?? 0.2;
+  $('m-max').value = m.maxTokens ?? 1200;
+  $('m-key').value = '';
+  const srcLabel = m.keySource === 'console' ? '控制台密文密钥' : m.keySource === 'systemd-credential' ? '系统凭据' : '未配置密钥';
+  $('m-status').textContent = `${m.modelMode === 'independent' ? '独立直连' : '回退模式'} · ${srcLabel}`;
 }
 async function loadPersona() {
   const p = await call('persona');
@@ -430,13 +517,14 @@ async function refresh() {
   $('dashboard').hidden = false;
   setConn(true, '枢纽在线');
   renderMeta(meta);
-  $('integrity').textContent = `记忆 ID 完整性：活跃库 ${integrity.active_records} 条 / 唯一 ID ${integrity.unique_memory_ids} 个（重复 ID ${integrity.duplicate_memory_ids}，同范围重复正文 ${integrity.duplicate_contents_in_scope}）；Markdown 冷归档 ${integrity.archive_snapshots} 份，其中 ${integrity.active_archive_overlap} 份保留原 ID 活跃记录。${integrity.note}`;
+  $('integrity').textContent = `记忆 ID 完整性：活跃库 ${integrity.active_records} 条 / 唯一 ID ${integrity.unique_memory_ids} 个（重复 ID ${integrity.duplicate_memory_ids}，同范围重复正文 ${integrity.duplicate_contents_in_scope}）；Markdown 冷归档 ${integrity.archive_snapshots} 份，其中 ${integrity.active_archive_overlap} 份保留原 ID 活跃记录。`;
   let data;
   try { data = await call('overview'); } catch {
+    renderModelForm(null);
     $('adapter-offline').hidden = false;
     $('adapter-body').hidden = true;
     $('metrics').replaceChildren();
-    for (const [k, v] of [['活跃记忆', integrity.active_records], ['冷归档快照', integrity.archive_snapshots], ['实时通道适配器', '未挂载']]) {
+    for (const [k, v] of [['活跃记忆', integrity.active_records], ['冷归档快照', integrity.archive_snapshots], ['通道记忆服务', '未挂载']]) {
       const box = el('div', undefined, 'metric-box');
       box.append(el('small', k), el('strong', v));
       $('metrics').append(box);
@@ -444,11 +532,12 @@ async function refresh() {
     msg('通用枢纽已就绪（当前无实时通道适配器连接）');
     return;
   }
+  renderModelForm(data.model);
   $('adapter-offline').hidden = true;
   $('adapter-body').hidden = false;
   const modelLabel = data.modelMode === 'independent' ? (data.modelId ? `独立直连 · ${data.modelId}` : '独立直连') : '桥接回退';
   $('metrics').replaceChildren();
-  for (const [k, v] of [['QQ 接口', data.connected ? '已连接' : '未连接'], ['提炼模型', modelLabel], ['活跃记忆', integrity.active_records], ['历史原文', data.history?.lines ?? 0], ['日摘要', data.history?.days ?? 0]]) {
+  for (const [k, v] of [['通道连接', data.connected ? '已连接' : '未连接'], ['提炼模型', modelLabel], ['活跃记忆', integrity.active_records], ['历史原文', data.history?.lines ?? 0], ['日摘要', data.history?.days ?? 0]]) {
     const box = el('div', undefined, 'metric-box');
     box.append(el('small', k), el('strong', v));
     $('metrics').append(box);
@@ -456,21 +545,20 @@ async function refresh() {
   $('queues').replaceChildren();
   for (const row of data.chats || []) {
     const tr = el('tr');
-    const st = data.states?.[row.chat_id];
-    tr.append(el('td', row.chat_id), el('td', row.committed_seq), el('td', row.pending), el('td', fmtTime(row.last_extract_at)), el('td', `${st?.mode || data.settings?.defaultMode || 'casual'} / ${st?.directiveCount || 0} 项`));
+    const cat = row.scopeLabel || (String(row.chat_id).startsWith('group:') ? '所属组' : '所属人');
+    tr.append(el('td', cat), el('td', row.chat_id), el('td', row.committed_seq), el('td', row.pending), el('td', fmtTime(row.last_extract_at)));
     const td = el('td');
-    const btn = el('button', '立即提炼');
+    const btn = el('button', '立即提炼', 'sm');
     btn.onclick = e => run(e, async () => { const r = await call('extract', { chatId: row.chat_id }); await refresh(); msg(`提炼完成：${r.state}，写入 ${r.written} 条`); });
     td.append(btn);
     tr.append(td);
     $('queues').append(tr);
   }
   renderSettings(data.settings || {});
-  renderList('pins', data.pins, r => r.content);
-  renderList('profiles', data.profiles, r => `${r.speaker_name}：${r.content}`);
+  $('pins').replaceChildren(...(data.pins?.length ? data.pins.map(r => el('div', `${r.chat_id} · ${r.content}`, 'list-item')) : [el('p', '暂无置顶规则', 'brand-sub')]));
   const chats = await call('chats');
   const prev = $('history-chat').value;
-  $('history-chat').replaceChildren(el('option', '选择聊天'));
+  $('history-chat').replaceChildren(el('option', '选择作用域'));
   $('history-chat').firstChild.value = '';
   for (const row of chats.chats || []) {
     const o = el('option', `${row.chatId} · ${row.lines} 条`);
@@ -482,33 +570,67 @@ async function refresh() {
   msg('已刷新最新状态');
 }
 $('login-form').onsubmit = e => run(e, async () => { credential = $('secret').value.trim(); $('secret').value = ''; await refresh(); });
+$('model-form').onsubmit = e => run(e, async () => {
+  const payload = {
+    baseUrl: $('m-url').value.trim(),
+    modelId: $('m-id').value.trim(),
+    temperature: Number($('m-temp').value),
+    maxTokens: Number($('m-max').value),
+  };
+  const key = $('m-key').value.trim();
+  if (key) payload.apiKey = key;
+  const m = await call('save-model', payload);
+  renderModelForm(m);
+  await refresh();
+  msg('独立模型配置与密钥已保存并热生效');
+});
+bind('m-clear-key', async () => {
+  if (!confirm('清除页面保存的自定义密钥，恢复使用系统级凭据？')) return;
+  const m = await call('save-model', { clearKey: true });
+  renderModelForm(m);
+  msg('已清除自定义密钥并回退系统凭据');
+});
+$('preset-form').onsubmit = e => run(e, async () => {
+  await api('/api/presets', {
+    id: $('p-id').value.trim(),
+    name: $('p-name').value.trim(),
+    scope: $('p-scope').value.trim(),
+    mcp_target: $('p-mcp').value,
+    description: $('p-desc').value.trim(),
+    prefix: $('p-prefix').value.trim(),
+  });
+  fillPresetForm(null);
+  await refresh();
+  msg('自定义预设已保存');
+});
+bind('p-reset', async () => { fillPresetForm(null); });
 $('settings').onsubmit = e => run(e, async () => {
   const fields = $('settings').elements;
   const patch = {};
   for (const [key, , type] of settingDefs) patch[key] = type === 'boolean' ? fields[key].checked : type === 'number' ? Number(fields[key].value) : fields[key].value;
   await call('save-settings', { settings: patch });
-  msg('通道设置已保存并生效');
+  msg('通道参数已保存并生效');
 });
 bind('refresh', refresh);
 bind('load-persona', loadPersona);
 bind('save-persona', async () => {
-  if (!personaVersion) throw new Error('请先读取最新版本人设');
+  if (!personaVersion) throw new Error('请先读取最新版本提示词');
   const p = await call('save-persona', { text: $('persona').value, version: personaVersion });
   personaVersion = p.version;
   $('persona-version').textContent = '版本 ' + personaVersion.slice(0, 12);
   $('persona-feedback').textContent = '已热推送';
-  msg('人设已保存并同步');
+  msg('独立通道提示词已保存并同步');
 });
 bind('read-history', async () => {
   const chatId = $('history-chat').value;
-  if (!chatId) throw new Error('请选择聊天');
+  if (!chatId) throw new Error('请选择作用域');
   const r = await call('read', { chatId, day: $('history-day').value.trim(), keyword: $('history-keyword').value.trim(), lines: 40 });
   $('history-result').textContent = JSON.stringify(r, null, 2);
   msg('历史已读取');
 });
 bind('forget-history', async () => {
   const chatId = $('history-chat').value;
-  if (!chatId) throw new Error('请选择聊天');
+  if (!chatId) throw new Error('请选择作用域');
   if (!confirm(`清除 ${chatId} 的原文、日摘要和月摘要？此操作不可撤销。`)) return;
   const r = await call('forget', { chatId, confirm: true });
   $('history-result').textContent = r.message || '已清除';
@@ -522,7 +644,6 @@ bind('compress-history', async () => {
   msg('历史压缩完成');
 });
 bind('copy-py', async () => { await navigator.clipboard.writeText($('py-snippet').textContent); msg('已复制 Python 接入示例'); });
-bind('copy-rot', async () => { await navigator.clipboard.writeText($('rot-snippet').textContent); msg('已复制轮换命令'); });
 refresh().catch(err => msg(err.message, true));
 </script>
 </body>

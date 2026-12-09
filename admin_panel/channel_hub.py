@@ -10,10 +10,15 @@ from fastapi import HTTPException
 
 OPERATIONS = {
     'overview', 'persona', 'save-persona', 'extract', 'stats',
-    'chats', 'read', 'forget', 'compress', 'save-settings',
+    'chats', 'read', 'forget', 'compress', 'save-settings', 'get-model', 'save-model',
 }
 MAX_FRAME = 1024 * 1024
 _PRESETS_DIR = Path(__file__).resolve().parents[1] / 'dsh-bundle' / 'open-agent-kit' / 'presets'
+MCP_TARGET_LABELS = {
+    'private': '私有通用 MCP (:8071 · 个人+文档)',
+    'public': '公开只读 MCP (:8072 · 禁私密记忆)',
+    'philosophy': '哲学专库 MCP (:8073 · philosophy_chunks_v1)',
+}
 
 
 class _PresetLoader(yaml.SafeLoader):
@@ -23,7 +28,7 @@ class _PresetLoader(yaml.SafeLoader):
 _PresetLoader.add_constructor('tag:yaml.org,2002:js', lambda loader, node: loader.construct_scalar(node))
 
 
-def load_preset_catalog():
+def load_builtin_presets():
     presets = []
     if _PRESETS_DIR.is_dir():
         for path in sorted(_PRESETS_DIR.glob('*.patch.yml')):
@@ -42,11 +47,11 @@ def load_preset_catalog():
                     mcp_plugin = next((p for p in plugins if p.get('name') == '@deepseek-ai/dsh-mcp-client'), {})
                     mcp_url = str((mcp_plugin.get('config') or {}).get('url', ''))
                     if 'OAK_PHILOSOPHY_MCP_URL' in mcp_url:
-                        mcp_target = '哲学专库 MCP (:8073 · philosophy_chunks_v1)'
+                        mcp_target = 'philosophy'
                     elif 'OAK_PUBLIC_MCP_URL' in mcp_url:
-                        mcp_target = '公开只读 MCP (:8072 · 禁私密记忆)'
+                        mcp_target = 'public'
                     else:
-                        mcp_target = '私有通用 MCP (:8071 · 个人+文档)'
+                        mcp_target = 'private'
                     scope_note = {
                         'se-partner': 'DSH Web / 飞书私聊（工程排障与方案协作）',
                         'sister': 'DSH Web / 飞书私聊（温柔俏皮日常陪伴）',
@@ -68,10 +73,37 @@ def load_preset_catalog():
         'name': '严格运维（strict_ops）',
         'description': '只按可核验事实与最小改动执行，仅在配置为默认值或受控运维脚本时选用。',
         'scope': 'SDK / 运维子会话',
-        'mcp_target': '私有通用 MCP (:8071)',
+        'mcp_target': 'private',
         'prefix': '该预设由服务端配置标识触发，遵循严格最小权限与事实验证约束。',
     })
     return presets
+
+
+def load_preset_catalog(store=None):
+    presets = [{**row, 'readonly': True} for row in load_builtin_presets()]
+    if store is not None:
+        presets.extend({**row, 'config_key': row['id'], 'readonly': False}
+                       for row in store.list_custom_presets())
+    for row in presets:
+        row['mcp_target_label'] = MCP_TARGET_LABELS[row['mcp_target']]
+    return presets
+
+
+def prompt_architecture():
+    return [
+        {
+            'id': 'dsh-presets',
+            'channels': ['Web', 'SDK', 'Feishu', 'Tieba'],
+            'sources': ['@deepseek-ai/dsh-persona', 'OAK MCP runtime_switches.custom_persona_prompt'],
+            'summary': 'DSH 通过 @deepseek-ai/dsh-persona 载入基础提示词。受信的私有 MCP 会话可从 runtime_switches 获取管理员配置的 custom_persona_prompt。贴吧只读入口继续使用公开预设和公开 MCP。',
+        },
+        {
+            'id': 'independent-channel-service',
+            'channels': ['Independent Channel Service'],
+            'sources': ['persona.md', 'mode rules', 'memory injection', 'local Unix socket'],
+            'summary': '独立通道服务（oak-qq / ChannelMemoryEngine）负责管理 persona.md、模式规则和记忆注入。通道适配器经本地 Unix 套接字接收上下文，第三方 QQ 插件只负责消息适配。',
+        },
+    ]
 
 
 def channel_contract():
@@ -112,12 +144,8 @@ def channel_contract():
             "               speaker=user_id, owner=True, is_bot=False, text=text)"
         ),
         'rotation_guide': (
-            "# 更换独立提炼模型密钥或中转站（VM-2 以 root 执行，不暴露给第三方 QQ 插件）：\n"
-            "sudo install -m 0600 -o root -g root new_provider.key /etc/open-agent-kit/vibeai.key\n"
-            "# 如更换中转站地址或模型 ID，编辑：\n"
-            "# /etc/systemd/system/oak-qq.service.d/30-model.conf  (OAK_QQ_MODEL_URL / OAK_QQ_MODEL_ID)\n"
-            "# /etc/open-agent-kit/oak-provider.yml                (DSH 主对话模型中转站)\n"
-            "sudo systemctl daemon-reload && sudo systemctl restart oak-qq oak-dsh"
+            '管理员可通过通道服务配置接口更新独立提炼模型的端点、模型 ID 和推理参数，保存后立即生效。'
+            'API 密钥只写，留空保留当前凭据，清除自定义密钥后恢复系统凭据。'
         ),
     }
 

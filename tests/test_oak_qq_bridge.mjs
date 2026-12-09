@@ -230,5 +230,29 @@ test('independent extractionModel handles AI extraction and history compression 
   assert.equal(modelCalls.length, 2);
   assert.equal(modelCalls[0].auth, 'Bearer synthetic-direct-key');
   assert.equal(modelCalls[0].body.model, 'gpt-6.2-sol');
+
+  // Rotate model URL, model ID, temperature, maxTokens, and API key live via admin socket without exposing key
+  const initialModel = await admin.call('console', { operation: 'get-model', arguments: {} });
+  assert.equal('apiKey' in initialModel, false);
+  const rotated = await admin.call('console', {
+    operation: 'save-model',
+    arguments: {
+      baseUrl: `http://127.0.0.1:${llm.address().port}/v1`,
+      modelId: 'gpt-6.1-sol',
+      apiKey: 'synthetic-rotated-key',
+      temperature: 0.4,
+      maxTokens: 2048,
+    },
+  });
+  assert.equal(rotated.modelId, 'gpt-6.1-sol');
+  assert.equal(rotated.keySource, 'console');
+  assert.equal('apiKey' in rotated, false);
+  assert.equal(overview.chats[0].scopeCategory, 'owner');
+  host.hooks.get('message')({ ...dm, text: '热更新后提炼测试：切换到了新模型参数', messageId: 'direct-2' });
+  await admin.call('console', { operation: 'extract', arguments: { chatId: dm.chatId } });
+  assert.equal(modelCalls.at(-1).auth, 'Bearer synthetic-rotated-key');
+  assert.equal(modelCalls.at(-1).body.model, 'gpt-6.1-sol');
+  assert.equal(modelCalls.at(-1).body.temperature, 0.4);
+  assert.equal(modelCalls.at(-1).body.max_tokens, 2048);
   adminSocket.destroy();
 });

@@ -36,9 +36,23 @@ const frontMatter = /^(?:\uFEFF)?---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/u;
 const personaBody = (raw) => raw.replace(frontMatter, '').trim();
 const versionOf = (text) => createHash('sha256').update(text).digest('hex');
 
+function safeModelConfig(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out = {};
+  if (typeof raw.baseUrl === 'string' && raw.baseUrl.trim()) out.baseUrl = raw.baseUrl.trim();
+  if (typeof raw.modelId === 'string' && raw.modelId.trim()) out.modelId = raw.modelId.trim();
+  if (typeof raw.temperature === 'number' && Number.isFinite(raw.temperature) && raw.temperature >= 0 && raw.temperature <= 2) {
+    out.temperature = raw.temperature;
+  }
+  if (Number.isInteger(raw.maxTokens) && raw.maxTokens >= 200 && raw.maxTokens <= 8192) {
+    out.maxTokens = raw.maxTokens;
+  }
+  return out;
+}
+
 export async function startOakQQ({ socketPath, adminSocketPath, adminGid = process.env.OAK_QQ_ADMIN_GID,
   dataDir, owner, settings, persona, ask, modelMode = ask ? 'independent' : 'bridge-fallback', modelId = '',
-  history, log = console }) {
+  modelConfig = {}, envApiKey = '', history, log = console }) {
   if (adminGid !== undefined && (!/^[1-9]\d{0,9}$/.test(String(adminGid)) || Number(adminGid) >= 0xFFFFFFFF)) {
     throw new Error('Invalid admin socket group');
   }
@@ -73,15 +87,76 @@ export async function startOakQQ({ socketPath, adminSocketPath, adminGid = proce
   };
   let peer;
   let connection;
+  let authenticated = false;
+  const modelKeyPath = join(dataDir, 'model.key');
+  const readStoredModelKey = () => {
+    try { return readFileSync(modelKeyPath, 'utf8').trim(); } catch (error) {
+      if (error.code === 'ENOENT') return '';
+      throw error;
+    }
+  };
+  const readStoredConfig = () => {
+    try { return JSON.parse(readFileSync(join(dataDir, 'config.json'), 'utf8')); } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+      return { owner, settings, history };
+    }
+  };
+  let liveModelConfig = { ...safeModelConfig(modelConfig), ...safeModelConfig(readStoredConfig().model) };
+  if (!liveModelConfig.modelId && modelId) liveModelConfig.modelId = modelId;
+  let customAsk = ask;
+  const resolveKey = () => {
+    const stored = readStoredModelKey();
+    if (stored) return { key: stored, source: 'console' };
+    if (envApiKey) return { key: envApiKey, source: 'systemd-credential' };
+    return { key: '', source: 'none' };
+  };
+  const refreshLiveModel = () => {
+    const { key } = resolveKey();
+    if (liveModelConfig.baseUrl && liveModelConfig.modelId && key) {
+      customAsk = extractionModel({
+        baseUrl: liveModelConfig.baseUrl,
+        model: liveModelConfig.modelId,
+        apiKey: key,
+        defaultTemperature: liveModelConfig.temperature,
+        defaultMaxTokens: liveModelConfig.maxTokens,
+      });
+      modelMode = 'independent';
+      modelId = liveModelConfig.modelId;
+    } else if (!ask) {
+      customAsk = undefined;
+      modelMode = 'bridge-fallback';
+      modelId = liveModelConfig.modelId || '';
+    }
+  };
+  if (liveModelConfig.baseUrl && liveModelConfig.modelId && resolveKey().key && !ask) refreshLiveModel();
+  const publicModelInfo = () => {
+    const { key, source } = resolveKey();
+    return {
+      baseUrl: liveModelConfig.baseUrl || '',
+      modelId: liveModelConfig.modelId || modelId || '',
+      temperature: liveModelConfig.temperature ?? 0.2,
+      maxTokens: liveModelConfig.maxTokens ?? 1200,
+      hasApiKey: Boolean(key || customAsk),
+      keySource: key ? source : (customAsk ? 'injected' : 'none'),
+      modelMode,
+    };
+  };
   const api = {
     dataDir: () => dataDir,
     settings: () => ({ ...engine.defaults, ...settings }),
     log,
     isOwner: (id) => String(id) === owner,
-    ask: ask === undefined ? (options) => {
-      if (!peer || !authenticated) throw new Error('QQ background model unavailable');
+    ask: (options) => {
+      if (customAsk) {
+        return customAsk({
+          ...options,
+          ...(liveModelConfig.temperature === undefined ? {} : { temperature: liveModelConfig.temperature }),
+          ...(liveModelConfig.maxTokens === undefined ? {} : { maxTokens: liveModelConfig.maxTokens }),
+        });
+      }
+      if (!peer || !authenticated) throw new Error('Channel background model unavailable');
       return peer.call('ask', options, 90_000);
-    } : ask,
+    },
     onebot: (action, { message_id }) => {
       if (action !== 'get_msg' || !scope.getStore()?.peer) throw new Error('Quote lookup unavailable');
       return scope.getStore().peer.call('quote', { messageId: message_id }, 5_000);
@@ -113,7 +188,6 @@ export async function startOakQQ({ socketPath, adminSocketPath, adminGid = proce
   mkdirSync(historyDir, { recursive: true, mode: 0o700 });
   await historyModule.setup({ ...api, settings: () => ({ ...history }), dataDir: () => historyDir });
   const control = engine.setup(api);
-  let authenticated = false;
   const publicSettings = () => Object.fromEntries([...editable].map(([key, field]) => {
     const value = api.settings()[key];
     return [key, validSetting(field, value) ? value : engine.defaults[key]];
@@ -189,8 +263,45 @@ export async function startOakQQ({ socketPath, adminSocketPath, adminGid = proce
       if (!args || typeof args !== 'object' || Array.isArray(args)) throw new Error('Invalid arguments');
       if (method === 'console') {
         switch (operation) {
-          case 'overview': return { connected: authenticated, modelMode, modelId,
-            settings: publicSettings(), history: historyCounts(), ...control.overview() };
+          case 'overview': {
+            const ov = control.overview();
+            const chats = (ov.chats || []).map((row) => {
+              const cid = String(row.chat_id || '');
+              const scopeCategory = cid.startsWith('private:') ? (cid === `private:${owner}` ? 'owner' : 'other')
+                : cid.startsWith('group:') ? 'group' : 'other';
+              return { ...row, scopeCategory, scopeLabel: scopeCategory === 'owner' ? '所属人' : scopeCategory === 'group' ? '所属组' : '其他' };
+            });
+            return { connected: authenticated, modelMode, modelId, model: publicModelInfo(),
+              settings: publicSettings(), history: historyCounts(), ...ov, chats };
+          }
+          case 'get-model': return publicModelInfo();
+          case 'save-model': {
+            const baseUrl = typeof args.baseUrl === 'string' ? args.baseUrl.trim() : liveModelConfig.baseUrl || '';
+            const nextModelId = typeof args.modelId === 'string' ? args.modelId.trim() : liveModelConfig.modelId || '';
+            const temperature = args.temperature === undefined || args.temperature === '' ? (liveModelConfig.temperature ?? 0.2) : Number(args.temperature);
+            const maxTokens = args.maxTokens === undefined || args.maxTokens === '' ? (liveModelConfig.maxTokens ?? 1200) : Number(args.maxTokens);
+            if (!baseUrl || !nextModelId) throw new Error('请填写中转站地址（Base URL）与模型 ID');
+            if (!Number.isFinite(temperature) || temperature < 0 || temperature > 2) throw new Error('temperature 须在 0 到 2 之间');
+            if (!Number.isInteger(maxTokens) || maxTokens < 200 || maxTokens > 8192) throw new Error('maxTokens 须为 200 到 8192 的整数');
+            if (args.clearKey === true) {
+              try { unlinkSync(modelKeyPath); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+            } else if (typeof args.apiKey === 'string' && args.apiKey.trim()) {
+              atomicWrite(modelKeyPath, args.apiKey.trim() + '\n');
+            }
+            const effectiveKey = resolveKey().key;
+            if (!effectiveKey) throw new Error('请提供 API 密钥，或确保服务已挂载系统凭据');
+            // Validate URL and build client before persisting
+            const candidate = extractionModel({ baseUrl, model: nextModelId, apiKey: effectiveKey,
+              defaultTemperature: temperature, defaultMaxTokens: maxTokens });
+            const cfg = readStoredConfig();
+            liveModelConfig = { baseUrl, modelId: nextModelId, temperature, maxTokens };
+            cfg.model = liveModelConfig;
+            atomicWrite(join(dataDir, 'config.json'), JSON.stringify(cfg, null, 2) + '\n');
+            customAsk = candidate;
+            modelMode = 'independent';
+            modelId = nextModelId;
+            return publicModelInfo();
+          }
           case 'stats': return historyCounts();
           case 'persona': return personaResult(readPersona());
           case 'save-persona': {
@@ -255,26 +366,28 @@ export async function startOakQQ({ socketPath, adminSocketPath, adminGid = proce
   } };
 }
 
-export function extractionModel({ baseUrl, model, apiKey }) {
+export function extractionModel({ baseUrl, model, apiKey, defaultTemperature, defaultMaxTokens }) {
   if (!baseUrl || !model || !apiKey) return undefined;
   const url = URL.parse(`${baseUrl.replace(/\/+$/, '')}/chat/completions`);
   if (!url || url.username || url.password || (url.protocol !== 'https:'
       && !(url.protocol === 'http:' && ['127.0.0.1', 'localhost'].includes(url.hostname)))) {
-    throw new Error('Invalid OAK QQ model URL');
+    throw new Error('Invalid OAK channel model URL');
   }
   return async ({ system, text, maxTokens, temperature }) => {
+    const resolvedTemp = temperature ?? defaultTemperature;
+    const resolvedMax = maxTokens ?? defaultMaxTokens;
     const response = await fetch(url, {
       method: 'POST', redirect: 'error', signal: AbortSignal.timeout(60_000),
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
-      body: JSON.stringify({ model, max_tokens: maxTokens, ...(temperature === undefined ? {} : { temperature }),
+      body: JSON.stringify({ model, max_tokens: resolvedMax, ...(resolvedTemp === undefined ? {} : { temperature: resolvedTemp }),
         messages: [{ role: 'system', content: system }, { role: 'user', content: text }] }),
-    }).catch(() => { throw new Error('OAK QQ model request failed'); });
-    if (!response.ok) throw new Error(`OAK QQ model HTTP ${response.status}`);
-    const result = await response.json().catch(() => { throw new Error('OAK QQ model returned invalid JSON'); });
+    }).catch(() => { throw new Error('OAK channel model request failed'); });
+    if (!response.ok) throw new Error(`OAK channel model HTTP ${response.status}`);
+    const result = await response.json().catch(() => { throw new Error('OAK channel model returned invalid JSON'); });
     const textResult = result?.choices?.[0]?.message?.content;
-    if (typeof textResult !== 'string' || !textResult.trim()) throw new Error('OAK QQ model returned no text');
+    if (typeof textResult !== 'string' || !textResult.trim()) throw new Error('OAK channel model returned no text');
     const usage = result.usage;
-    if (usage) console.info(`OAK QQ extraction usage input=${Number(usage.prompt_tokens) || 0} cached=${Number(usage.prompt_tokens_details?.cached_tokens) || 0} output=${Number(usage.completion_tokens) || 0}`);
+    if (usage) console.info(`OAK channel extraction usage input=${Number(usage.prompt_tokens) || 0} cached=${Number(usage.prompt_tokens_details?.cached_tokens) || 0} output=${Number(usage.completion_tokens) || 0}`);
     return textResult;
   };
 }
@@ -300,18 +413,21 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   if (!dataDir || !socketPath) throw new Error('OAK QQ data directory and socket are required');
   const modelId = configuredModelId?.trim();
   let ask;
+  let envApiKey = '';
+  let modelConfig = {};
   if (modelUrl !== undefined || configuredModelId !== undefined) {
     const baseUrl = modelUrl?.trim();
-    if (!baseUrl || !modelId) throw new Error('Direct OAK QQ model requires OAK_QQ_MODEL_URL and OAK_QQ_MODEL_ID');
-    const apiKey = readModelKey(process.env);
-    if (!apiKey) throw new Error('Direct OAK QQ model requires a non-empty key from OAK_QQ_MODEL_KEY_FILE or OAK_QQ_MODEL_KEY_ENV');
-    ask = extractionModel({ baseUrl, model: modelId, apiKey });
+    if (!baseUrl || !modelId) throw new Error('Direct OAK channel model requires OAK_QQ_MODEL_URL and OAK_QQ_MODEL_ID');
+    envApiKey = readModelKey(process.env) || '';
+    if (!envApiKey) throw new Error('Direct OAK channel model requires a non-empty key from OAK_QQ_MODEL_KEY_FILE or OAK_QQ_MODEL_KEY_ENV');
+    modelConfig = { baseUrl, modelId };
+    ask = extractionModel({ baseUrl, model: modelId, apiKey: envApiKey });
   }
   const config = JSON.parse(readFileSync(join(dataDir, 'config.json'), 'utf8'));
   const persona = personaBody(readFileSync(join(dataDir, 'persona.md'), 'utf8'));
   const service = await startOakQQ({ socketPath, adminSocketPath: join(socketPath, '..', 'admin.sock'),
     dataDir, owner: config.owner, settings: config.settings, history: config.history, persona, ask,
-    modelMode: ask ? 'independent' : 'bridge-fallback', modelId: modelId || '' });
+    modelConfig, envApiKey, modelMode: ask ? 'independent' : 'bridge-fallback', modelId: modelId || '' });
   process.once('SIGTERM', () => service.close());
   process.once('SIGINT', () => service.close());
 }

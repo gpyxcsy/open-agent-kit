@@ -2399,9 +2399,12 @@ function showRuntime(settings) {
 
 async function loadConfig() {
   const revision = viewRevision;
-  const [settings, models] = await Promise.all([api('/api/config'), api('/api/models')]);
+  const [settings, models, presets] = await Promise.all([api('/api/config'), api('/api/models'), api('/api/presets').catch(() => null)]);
   if (revision !== viewRevision) return;
   const fields = byId('config').elements;
+  if (Array.isArray(presets) && presets.length) {
+    fields.active_persona.replaceChildren(...presets.map(p => new Option(p.readonly ? p.name : `${p.name}（自定义）`, p.config_key || p.id)));
+  }
   fields.chat_model.replaceChildren(...models.map(model => new Option(model, model)));
   for (const [key, value] of Object.entries(settings)) {
     const field = fields.namedItem(key);

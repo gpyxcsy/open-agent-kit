@@ -172,15 +172,18 @@ class RAGMemoryService:
 
     def runtime_switches(self):
         incoming = self.settings()
+        active_persona = incoming.get('active_persona', 'se_partner')
+        preset = incoming.get('custom_presets', {}).get(active_persona, {})
+        persona_prompt = '\n\n'.join(filter(None, (preset.get('prefix', ''), incoming.get('custom_persona_prompt', ''))))
         return {
             'kb_epoch': incoming.get('kb_epoch', 0) + self._local_epoch,
             'rag_mode': incoming.get('rag_mode', 'auto'),
             'read_comments': incoming.get('read_comments', False),
             'allow_base_model': incoming.get('allow_base_model', True),
             'use_memory': incoming.get('use_memory', True),
-            'active_persona': incoming.get('active_persona', 'se_partner'),
+            'active_persona': active_persona,
             'chat_model': incoming.get('chat_model', ''),
-            'custom_persona_prompt': incoming.get('custom_persona_prompt', ''),
+            'custom_persona_prompt': persona_prompt,
         }
 
     @staticmethod

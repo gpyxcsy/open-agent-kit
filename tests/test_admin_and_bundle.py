@@ -295,6 +295,62 @@ class AdminTests(unittest.TestCase):
         preset_ids = {row['id'] for row in payload['presets']}
         self.assertLessEqual({'se-partner', 'sister', 'orthodox-marxist', 'tieba-readonly', 'strict-ops'}, preset_ids)
         self.assertEqual([m['id'] for m in payload['contract']['rag_modes']], ['auto', 'strict', 'off'])
+        architecture = {entry['id']: entry for entry in payload['prompt_architecture']}
+        self.assertIn('@deepseek-ai/dsh-persona', architecture['dsh-presets']['sources'])
+        self.assertIn('local Unix socket', architecture['independent-channel-service']['sources'])
+
+    def test_custom_preset_crud_and_active_persona(self):
+        url = '/api/presets'
+        preset = {'id': 'field-support', 'name': 'Field support', 'description': 'Operations support',
+                  'scope': 'SDK / Feishu', 'mcp_target': 'private', 'prefix': 'Use the approved runbook.'}
+        preset_url = f"{url}/{preset['id']}"
+        for method, path in (('GET', url), ('POST', url), ('DELETE', preset_url)):
+            response = self.client.request(method, path, json=preset if method == 'POST' else None)
+            self.assertEqual(response.status_code, 403)
+            self.assertEqual(response.headers['Cache-Control'], 'no-store')
+
+        builtins = self.client.get(url, headers=self.auth)
+        self.assertEqual(builtins.headers['Cache-Control'], 'no-store')
+        self.assertTrue(all(row['readonly'] for row in builtins.json()))
+        self.assertEqual(self.client.post(url, headers=self.auth, json={**preset, 'id': 'se-partner'}).status_code, 409)
+        self.assertEqual(self.client.delete(f'{url}/se-partner', headers=self.auth).status_code, 409)
+        for invalid in ({'id': 'NOT-valid'}, {'id': 'abc\n'}, {'mcp_target': 'unknown'},
+                        {'prefix': 'x' * 8001}, {'readonly': True}):
+            self.assertEqual(self.client.post(url, headers=self.auth, json={**preset, **invalid}).status_code, 422)
+        self.assertEqual(self.client.put('/api/config', headers=self.auth,
+                                        json={'custom_presets': {preset['id']: preset}}).status_code, 422)
+
+        created = self.client.post(url, headers=self.auth, json=preset)
+        self.assertEqual(created.status_code, 200)
+        self.assertEqual(created.headers['Cache-Control'], 'no-store')
+        self.assertFalse(created.json()['readonly'])
+        self.assertEqual(ConfigStore(self.store.path).get_config()['custom_presets'], {preset['id']: preset})
+        self.assertEqual(self.client.put('/api/config', headers=self.auth,
+                                        json={'active_persona': 'tieba-readonly'}).status_code, 200)
+        updated = self.client.put('/api/config', headers=self.auth, json={
+            'active_persona': preset['id'], 'custom_persona_prompt': 'Keep replies concise.'})
+        self.assertEqual(updated.status_code, 200)
+        self.assertEqual(updated.json()['active_persona'], preset['id'])
+        self.assertEqual(self.service.runtime_switches()['custom_persona_prompt'],
+                         'Use the approved runbook.\n\nKeep replies concise.')
+
+        preset['prefix'] = 'Escalate unresolved incidents.'
+        self.assertEqual(self.client.post(url, headers=self.auth, json=preset).status_code, 200)
+        updated_row, = [row for row in self.client.get(url, headers=self.auth).json() if not row['readonly']]
+        self.assertEqual(updated_row['prefix'], preset['prefix'])
+        self.assertIn(updated_row, self.client.get('/api/channels/meta', headers=self.auth).json()['presets'])
+        self.assertEqual(self.service.runtime_switches()['custom_persona_prompt'],
+                         'Escalate unresolved incidents.\n\nKeep replies concise.')
+
+        deleted = self.client.delete(preset_url, headers=self.auth)
+        self.assertEqual(deleted.json(), {'deleted': True})
+        self.assertEqual(deleted.headers['Cache-Control'], 'no-store')
+        self.assertEqual(self.client.get(url, headers=self.auth).json(), builtins.json())
+        self.assertEqual(self.store.get_config()['active_persona'], 'se_partner')
+        self.assertEqual(self.service.runtime_switches()['custom_persona_prompt'], 'Keep replies concise.')
+        self.assertEqual(self.client.delete(preset_url, headers=self.auth).status_code, 404)
+        self.assertEqual(self.client.put('/api/config', headers=self.auth,
+                                        json={'active_persona': preset['id']}).status_code, 422)
 
     def test_memory_integrity_distinguishes_archive_snapshot_from_duplicate_id(self):
         item = self.service.memory.upsert(MemoryItem.create('alice', 'personal', 'Synthetic integrity fact'))

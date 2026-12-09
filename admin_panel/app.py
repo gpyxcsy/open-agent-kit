@@ -32,12 +32,24 @@ from mcp_hub.retention import (
 )
 from mcp_hub.security import safe_identifier, unsafe_reason
 
+from .channel_hub import MCP_TARGET_LABELS, channel_contract, load_preset_catalog, prompt_architecture
+
 
 class Profile(BaseModel):
     model_config = ConfigDict(extra='forbid', strict=True)
     user_id: str
     display_name: str
     style_note: str = ''
+
+
+class Preset(BaseModel):
+    model_config = ConfigDict(extra='forbid', strict=True)
+    id: str
+    name: str
+    description: str = ''
+    scope: str = ''
+    mcp_target: Literal['private', 'public', 'philosophy'] = 'private'
+    prefix: str = Field('', max_length=8000)
 
 
 class ChannelGrant(BaseModel):
@@ -254,7 +266,9 @@ def create_app(store=None, service=None, *, admin_token=None, gateway_token=None
         if path in studio_paths and response.status_code == 403 and request.method == 'GET':
             # Let direct browser visits render the data-free sign-in shell while preserving the 403.
             return FileResponse(studio_file, status_code=403, headers=studio_headers)
-        if path in studio_paths or path in {'/channels', '/channels/', '/qq-admin', '/qq-admin/'} or path == '/api/retention/prune' or path == '/api/memory' or path.startswith('/api/memory/') or path.startswith('/api/channels/') or path.startswith('/api/qq/'):
+        if (path in studio_paths or path in {'/channels', '/channels/', '/qq-admin', '/qq-admin/',
+                                             '/api/retention/prune', '/api/memory', '/api/presets', '/api/config'}
+                or path.startswith(('/api/memory/', '/api/channels/', '/api/qq/', '/api/presets/'))):
             response.headers.update(_NO_STORE)
         return response
 
@@ -276,11 +290,38 @@ def create_app(store=None, service=None, *, admin_token=None, gateway_token=None
 
     @api.get('/api/channels/meta', dependencies=admin)
     def channels_meta():
-        from .channel_hub import channel_contract, load_preset_catalog
         return JSONResponse({
-            'presets': load_preset_catalog(),
+            'presets': load_preset_catalog(store),
             'contract': channel_contract(),
+            'prompt_architecture': prompt_architecture(),
         }, headers=_NO_STORE)
+
+    @api.get('/api/presets', dependencies=admin)
+    def get_presets():
+        return load_preset_catalog(store)
+
+    @api.post('/api/presets', dependencies=admin)
+    def save_preset(preset: Preset, request: Request):
+        if request.headers.get('sec-fetch-site') == 'cross-site':
+            raise HTTPException(403, 'Cross-site request refused')
+        try:
+            saved = store.upsert_custom_preset(**preset.model_dump())
+        except PermissionError as error:
+            raise HTTPException(409, str(error)) from None
+        return {**saved, 'config_key': saved['id'], 'readonly': False,
+                'mcp_target_label': MCP_TARGET_LABELS[saved['mcp_target']]}
+
+    @api.delete('/api/presets/{preset_id}', dependencies=admin)
+    def delete_preset(preset_id: str, request: Request):
+        if request.headers.get('sec-fetch-site') == 'cross-site':
+            raise HTTPException(403, 'Cross-site request refused')
+        try:
+            deleted = store.delete_custom_preset(preset_id)
+        except PermissionError as error:
+            raise HTTPException(409, str(error)) from None
+        if not deleted:
+            raise HTTPException(404, 'Custom preset not found')
+        return {'deleted': True}
 
     @api.post('/api/channels/{operation}', dependencies=admin)
     def channel_operation(operation: str, body: dict, request: Request):
