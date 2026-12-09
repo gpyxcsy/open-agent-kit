@@ -244,7 +244,7 @@ class PortalRBACTests(unittest.TestCase):
         self.assertEqual(self.client.delete(grants, headers=ADMIN, params={'user_id': 'alice'}).json(), {'deleted': False})
 
     def test_posix_acl_roles_temp_elevation_and_mcp_gate(self):
-        from datetime import UTC, datetime, timedelta
+        from datetime import datetime
         from mcp_hub.mcp_server import MCPServer
         store = self.service.config_store
         # Unlisted subject fails closed to other / r--
@@ -256,8 +256,18 @@ class PortalRBACTests(unittest.TestCase):
         for headers in (None, identity('members'), identity('reviewers')):
             self.assertEqual(self.client.get('/api/acl', headers=headers).status_code, 403)
             self.assertEqual(self.client.put('/api/acl', headers=headers, json={'subject_id': 'alice', 'role': 'owner'}).status_code, 403)
-        self.assertEqual(self.client.put('/api/acl', headers={**ADMIN, 'sec-fetch-site': 'cross-site'},
-                                         json={'subject_id': 'alice', 'role': 'owner'}).status_code, 403)
+        for method, path, body in (
+            ('PUT', '/api/acl', {'subject_id': 'alice', 'role': 'owner'}),
+            ('POST', '/api/acl/elevate', {'subject_id': 'alice', 'elevated_bits': '-wx', 'ttl_minutes': 5}),
+            ('DELETE', '/api/acl/alice?temp_only=true', None),
+            ('DELETE', '/api/acl/alice', None),
+        ):
+            for site_header in ({'Sec-Fetch-Site': 'cross-site'}, {'Origin': 'https://external.example'}):
+                response = self.client.request(method, path, headers={**ADMIN, **site_header}, json=body)
+                self.assertEqual(response.status_code, 403)
+                self.assertEqual(response.headers['Cache-Control'], 'no-store')
+            self.assertEqual(self.client.request(method, path, headers=identity('members'), json=body).status_code, 403)
+        self.assertEqual(self.client.get('/api/acl/resolve?subject_id=alice', headers=identity('members')).status_code, 403)
 
         # Designate owner (rwx) and group member (r--)
         self.assertEqual(self.client.put('/api/acl', headers=ADMIN, json={
@@ -295,8 +305,16 @@ class PortalRBACTests(unittest.TestCase):
         self.assertEqual(allowed['decision'], 'stored')
 
         # Expired TTL automatically drops back to r-- without manual cleanup
-        expired = store.resolve_acl('bob', now=datetime.now(UTC) + timedelta(minutes=31))
+        expires_at = datetime.fromisoformat(ebody['elevated_until'])
+        expired = store.resolve_acl('bob', now=expires_at)
         self.assertEqual((expired['effective_bits'], expired['elevated'], expired['can_write']), ('r--', False, False))
+        resolve = store.resolve_acl
+        with patch.object(store, 'resolve_acl', side_effect=lambda subject_id: resolve(subject_id, now=expires_at)):
+            denied = mcp.dispatch({
+                'jsonrpc': '2.0', 'id': 4, 'method': 'tools/call',
+                'params': {'name': 'memory_remember', 'arguments': {'content': 'Expired lease note'}},
+            }, principal=Principal('bob', 'Bob'), http=True)['result']['structuredContent']
+        self.assertEqual(denied['reason'], 'acl_write_denied')
 
         # Explicit revoke & delete
         self.assertEqual(self.client.delete('/api/acl/bob?temp_only=true', headers=ADMIN).json(), {'revoked': True})

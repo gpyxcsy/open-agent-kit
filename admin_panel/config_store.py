@@ -215,7 +215,7 @@ class ConfigStore:
 
     def get_profile(self, user_id):
         with self._connect() as db:
-            row = db.execute('SELECT * FROM users_profile WHERE user_id=?', (safe_identifier(user_id),)).fetchone()
+            row = db.execute('SELECT * FROM users_profile WHERE user_id=?', (_safe_subject_id(user_id),)).fetchone()
             return dict(row) if row else None
 
     def upsert_profile(self, user_id, display_name, style_note=''):
@@ -228,7 +228,7 @@ class ConfigStore:
 
     def delete_profile(self, user_id):
         with self._connect() as db:
-            return bool(db.execute('DELETE FROM users_profile WHERE user_id=?', (safe_identifier(user_id),)).rowcount)
+            return bool(db.execute('DELETE FROM users_profile WHERE user_id=?', (_safe_subject_id(user_id),)).rowcount)
 
     @staticmethod
     def _channel_grant(row):
