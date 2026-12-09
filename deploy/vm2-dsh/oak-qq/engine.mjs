@@ -167,7 +167,7 @@ async function parseDirective(arg, msg, api) {
 const ACL_QQ = /^[0-9]{1,125}(?![\s\S])/u;
 const ACL_GRANT_BITS = new Set(['rw-', 'rwx', 'r-x']);
 
-async function parseAclTarget(arg, msg, api, allowSelf) {
+async function parseAclTarget(arg, msg, api, { allowSelf = false, grant = false } = {}) {
   let rest = arg.trim();
   const mention = findMention(msg);
   const mentioned = identifier(mention?.qq, ACL_QQ);
@@ -179,7 +179,8 @@ async function parseAclTarget(arg, msg, api, allowSelf) {
     else if (numeric?.[1] === mentioned) rest = rest.slice(numeric[0].length).trim();
     return { qq: mentioned, rest };
   }
-  if (numeric && (!msg.replyId || /^[@＠]/u.test(rest) || !allowSelf && !/^\d{1,5}$/u.test(rest))) {
+  const quotedDuration = msg.replyId && grant && /^\d+$/u.test(rest);
+  if (numeric && !quotedDuration) {
     return { qq: numeric[1], rest: rest.slice(numeric[0].length).trim() };
   }
   if (msg.replyId) {
@@ -1038,7 +1039,7 @@ export default {
       },
     });
     command('授权', ['grant', 'sudo'], '临时授予 QQ 成员 OAK 权限', async (arg, msg) => {
-      const { qq, rest } = await parseAclTarget(arg, msg, api, false);
+      const { qq, rest } = await parseAclTarget(arg, msg, api, { grant: true });
       const parts = rest?.split(/\s+/u).filter(Boolean) ?? [];
       const bits = ACL_GRANT_BITS.has(parts[0]) ? parts.shift() : 'rw-';
       const ttl = parts.length ? (/^[0-9]+$/u.test(parts[0]) ? Number(parts[0]) : NaN) : 30;
@@ -1060,7 +1061,7 @@ export default {
       } catch { return '临时授权未获确认，请使用 /权限 核对。'; }
     }, true);
     command('撤权', ['revoke', 'unsudo'], '撤回 QQ 成员临时权限', async (arg, msg) => {
-      const { qq, rest } = await parseAclTarget(arg, msg, api, false);
+      const { qq, rest } = await parseAclTarget(arg, msg, api);
       if (!qq || rest) return '用法：/撤权 @成员或QQ号，也可引用同一聊天中的成员消息。';
       if (!active || !api.isOwner(msg.userId)) return '此命令仅主人可用。';
       try {
@@ -1071,7 +1072,7 @@ export default {
       } catch { return '撤权未获确认，请使用 /权限 核对。'; }
     }, true);
     command('权限', ['acl'], '查询 QQ 主体的生效权限和剩余时长', async (arg, msg) => {
-      const { qq, rest } = await parseAclTarget(arg, msg, api, true);
+      const { qq, rest } = await parseAclTarget(arg, msg, api, { allowSelf: true });
       if (!qq || rest) return '用法：/权限 [@成员或QQ号]，也可引用同一聊天中的成员消息。';
       if (!active || !api.isOwner(msg.userId)) return '此命令仅主人可用。';
       try {

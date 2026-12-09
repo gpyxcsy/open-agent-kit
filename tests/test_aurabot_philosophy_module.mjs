@@ -226,9 +226,23 @@ test('slash commands /授权 /撤权 /权限 grant and revoke temporary access w
   assert.match(await bot.run('授权', { ...group(), atTargets: [{ qq: VISITOR, name: '张三' }] }, '@张三 rw- 15'), /已临时授权.*rw-.*15 分钟/);
   assert.match(await bot.run('权限', { ...group(), atTargets: [{ qq: VISITOR, name: '张三' }] }, '@张三'), /临时授权生效中：rw-/);
   assert.equal((await visitorTools.oak_memory_remember({ content: '经主人临时授权写入' })).decision, 'stored');
-  // Revoke immediately drops access back to denied
+  const groupTools = bot.tools(group(), 'group-acl');
+  bot.turns.set('group-acl', [OWNER, VISITOR]);
+  assert.equal((await groupTools.oak_memory_recall({ query: '测试授权群记忆' })).ok, true);
+  assert.equal(mock.requests.at(-1).headers['x-user-id'], 'group-20001');
+  assert.equal(mock.requests.at(-1).body.params.arguments.zone, 'group');
+  assert.match(await prompt(bot, group(), { sessionId: 'group-acl', senderId: VISITOR }), /临时授权生效中：rw-/);
+  bot.turns.set('group-acl', [VISITOR, TARGET]);
+  assert.equal((await groupTools.oak_memory_remember({ content: '混入未授权发言者' })).ok, false);
   assert.match(await bot.run('撤权', { ...group(), atTargets: [{ qq: VISITOR, name: '张三' }] }, '@张三'), /已收回/);
   assert.equal((await visitorTools.oak_memory_remember({ content: '撤权后禁止' })).ok, false);
+  assert.match(await bot.run('sudo', group(), `@${VISITOR} r-x 1`), /r-x/);
+  assert.equal((await visitorTools.oak_memory_remember({ content: '只读授权不能写入' })).ok, false);
+  assert.equal((await visitorTools.oak_memory_recall({ query: '只读授权能够召回' })).ok, true);
+  assert.equal(mock.requests.at(-1).headers['x-user-id'], `qq-${VISITOR}`);
+  t.mock.method(Date, 'now', () => Number.MAX_SAFE_INTEGER);
+  assert.equal((await visitorTools.oak_memory_recall({ query: '到期后禁止召回' })).ok, false);
+  assert.match(await bot.run('acl', group(), VISITOR), /当前无临时授权/);
 });
 
 async function mockMcp(t, { beforeResponse, recallItems } = {}) {

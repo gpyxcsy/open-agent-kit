@@ -302,6 +302,27 @@ class AdminTests(unittest.TestCase):
         self.assertEqual(call(bob, 'memory_recall', memory_id=stored['memory_id'])['items'], [])
         self.assertEqual(call(visitor, 'memory_recall', memory_id=stored['memory_id'])['reason'], 'acl_read_denied')
 
+    def test_scoped_qq_acl_token_can_only_manage_temporary_qq_grants(self):
+        app = create_app(self.store, self.service, admin_token='test-only', acl_admin_token='qq-acl-only')
+        local = TestClient(app, client=('127.0.0.1', 40000))
+        remote = TestClient(app, client=('192.0.2.1', 40000))
+        auth = {'Authorization': 'Bearer qq-acl-only'}
+        elevate = '/api/acl/elevate'
+        for subject in ('qq:10002', '10003'):
+            grant = {'subject_id': subject, 'elevated_bits': 'rw-', 'ttl_minutes': 30}
+            self.assertEqual(remote.post(elevate, headers=auth, json=grant).status_code, 403)
+            self.assertEqual(local.post(elevate, headers=auth, json=grant).status_code, 200)
+            resolved = self.client.get('/api/acl/resolve', headers=self.auth, params={'subject_id': subject})
+            self.assertEqual(resolved.json()['effective_bits'], 'rw-')
+            self.assertEqual(local.delete(f'/api/acl/{subject}', headers=auth).status_code, 403)
+            self.assertEqual(local.delete(f'/api/acl/{subject}?temp_only=true', headers=auth).json(), {'revoked': True})
+            self.assertFalse(self.store.resolve_acl(subject)['elevated'])
+        self.assertEqual(local.get('/api/acl', headers=auth).status_code, 403)
+        self.assertEqual(local.get('/api/channels/meta', headers=auth).status_code, 403)
+        self.assertEqual(local.post(elevate, headers=auth, json={
+            'subject_id': 'alice', 'elevated_bits': 'rw-', 'ttl_minutes': 30,
+        }).status_code, 403)
+
     def test_qq_console_protects_rpc_and_handles_service_outage(self):
         from unittest.mock import patch
         for endpoint in ('/api/channels/overview', '/api/qq/overview'):
