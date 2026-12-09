@@ -886,9 +886,11 @@ export default {
       const prev = compactionQueues.get(identity) || Promise.resolve();
       const job = prev.then(async () => {
         if (!active) return;
-        const stored = await mcpCall(api, 'memory_remember', { content, zone: 'context' }, identity, 15_000);
+        const switches = await mcpCall(api, 'runtime_switches', {}, identity, 5_000);
+        if (switches?.ok && switches.compaction_sync_archive === false) return;
+        const stored = await mcpCall(api, 'distill_and_promote', { content, zone: 'context' }, identity, 15_000);
         if (!stored?.ok) {
-          api.log?.warn(`会话压缩记忆写入 OAK 失败（${chatId}）：${stored?.message || 'unknown'}`);
+          api.log?.warn(`会话压缩归档写入 OAK 失败（${chatId}）：${stored?.message || 'unknown'}`);
           return;
         }
         const recallScope = chat.kind === 'group' ? { zone: 'group' } : {};

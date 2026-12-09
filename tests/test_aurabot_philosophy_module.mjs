@@ -226,7 +226,14 @@ async function mockMcp(t, { beforeResponse, recallItems } = {}) {
       res.writeHead(307, { Location: '/unexpected' }).end();
       return;
     }
-    const decision = { smart_rag_query: 'grounded', memory_recall: 'recalled', memory_remember: 'stored' }[body.params.name];
+    const decision = {
+      smart_rag_query: 'grounded',
+      memory_recall: 'recalled',
+      memory_remember: 'stored',
+      distill_and_promote: 'promoted',
+      runtime_switches: 'ok',
+    }[body.params.name];
+    const extra = body.params.name === 'runtime_switches' ? { compaction_sync_archive: true } : {};
     const items = body.params.name === 'memory_recall'
       ? (typeof recallItems === 'function' ? recallItems(body.params.arguments, req.headers) : recallItems)
         ?? [{ memory_id: 'm1', zone: 'personal', content: '同步后的记忆内容' }]
@@ -234,7 +241,7 @@ async function mockMcp(t, { beforeResponse, recallItems } = {}) {
     if (beforeResponse) await beforeResponse(body.params);
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ jsonrpc: '2.0', id: body.id, result: {
-      structuredContent: { decision, ...(items ? { items } : {}) },
+      structuredContent: { decision, ...extra, ...(items ? { items } : {}) },
       content: [{ type: 'text', text: JSON.stringify({ decision }) }],
     } }));
   });
@@ -377,10 +384,11 @@ test('hard commands /记住 /回忆 use deep mode, compaction auto-stores and re
     data: { compactionId: 'cmp-1', summary: [{ type: 'text', text: '讨论了劳动价值论与商品二重性' }] },
   });
   await new Promise((r) => setTimeout(r, 80));
-  assert.equal(mock.requests[3].body.params.name, 'memory_remember');
-  assert.equal(mock.requests[3].body.params.arguments.zone, 'context');
-  assert.match(mock.requests[3].body.params.arguments.content, /【会话压缩摘要】讨论了劳动价值论与商品二重性/);
-  assert.equal(mock.requests[4].body.params.name, 'memory_recall');
+  assert.equal(mock.requests[3].body.params.name, 'runtime_switches');
+  assert.equal(mock.requests[4].body.params.name, 'distill_and_promote');
+  assert.equal(mock.requests[4].body.params.arguments.zone, 'context');
+  assert.match(mock.requests[4].body.params.arguments.content, /【会话压缩摘要】讨论了劳动价值论与商品二重性/);
+  assert.equal(mock.requests[5].body.params.name, 'memory_recall');
   const afterCompact = await prompt(bot, dm(), { queryText: '继续' });
   assert.match(afterCompact, /会话刚完成压缩，OAK 自动召回的相关长期记忆.*同步后的记忆内容/s);
 });

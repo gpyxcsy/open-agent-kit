@@ -183,6 +183,9 @@ class RAGMemoryService:
             'use_memory': incoming.get('use_memory', True),
             'active_persona': active_persona,
             'chat_model': incoming.get('chat_model', ''),
+            'compaction_threshold_ratio': float(incoming.get('compaction_threshold_ratio', 0.45)),
+            'compaction_retain_ratio': float(incoming.get('compaction_retain_ratio', 0.08)),
+            'compaction_sync_archive': bool(incoming.get('compaction_sync_archive', True)),
             'custom_persona_prompt': persona_prompt,
         }
 
