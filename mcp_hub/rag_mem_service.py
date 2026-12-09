@@ -244,7 +244,7 @@ class RAGMemoryService:
     def _profile(principal):
         return {'display_name': principal.display_name, 'style_note': principal.style_note}
 
-    def _decision(self, principal, evidence, switches, cache_status, reason, *, public_only, budget):
+    def _decision(self, principal, evidence, switches, cache_status, reason, *, public_only, budget, memory_owner=None):
         profile = self._profile(principal)
         if not public_only:
             profile['custom_persona_prompt'] = switches.get('custom_persona_prompt', '')
@@ -261,8 +261,9 @@ class RAGMemoryService:
             rows.append(row)
         fitted, metrics = _fit_rows(rows, 'text', budget, prefer_complete=any(item.parent_id for item in evidence))
         if fitted:
-            self._touch_memory(principal.user_id, [item['source'].removeprefix('memory:') for item in fitted
-                                                  if item['collection'] == MEMORY_COLLECTION])
+            self._touch_memory(memory_owner or principal.user_id,
+                               [item['source'].removeprefix('memory:') for item in fitted
+                                if item['collection'] == MEMORY_COLLECTION])
             return {'decision': 'grounded', 'allow_base_model': False, 'evidence': fitted,
                     'cache': cache_status, **metrics, **profile}
         if rows:
@@ -314,23 +315,28 @@ class RAGMemoryService:
         if type(max_evidence_tokens) is not int or max_evidence_tokens < 1:
             return self._refused('invalid_budget')
         budget = min(self.max_evidence_tokens, max_evidence_tokens)
-        user = principal.user_id
+        acl = None if public_only else self.resolve_principal_acl(principal)
+        if not public_only and self._enforce_acl(acl) and (acl is None or not acl['can_read']):
+            return self._refused('acl_read_denied')
+        memory_owner = None if public_only else self._memory_scope(principal, acl)
+        # Keep each access scope in a separate L1 cache namespace across rule changes.
+        cache_user = (principal.user_id, memory_owner)
         if query.strip().casefold().startswith('/rag '):
             force, query = True, query.strip()[5:].strip()
-        self.context.append(user, session_id, Turn(query))
-        if self.auto_flush_context and not public_only:
+        self.context.append(principal.user_id, session_id, Turn(query))
+        if self.auto_flush_context and not public_only and self._memory_scope(principal, acl, write=True):
             self.flush_context_archive(zone='context')
         switches = self.runtime_switches()
         mode, epoch = switches['rag_mode'], switches['kb_epoch']
         if mode == 'off' and not force:
             return self._decision(principal, (), switches, 'bypass', 'rag_disabled', public_only=public_only, budget=budget)
-        working = self.cache.get_session(user, session_id, epoch) or () if mode == 'auto' and not force else ()
-        search_memory = self.include_memory_in_rag and not public_only and switches['use_memory']
+        working = self.cache.get_session(cache_user, session_id, epoch) or () if mode == 'auto' and not force else ()
+        search_memory = self.include_memory_in_rag and memory_owner is not None and switches['use_memory']
         if not search_memory:
             working = tuple(item for item in working if item.collection == self.document_namespace)
         if not should_refresh_rag(query, mode, force=force, working_set=working):
             return self._decision(principal, working, switches, 'l1' if working else 'bypass',
-                                  'retrieval_not_needed', public_only=public_only, budget=budget)
+                                  'retrieval_not_needed', public_only=public_only, budget=budget, memory_owner=memory_owner)
 
         scope = 'public' if self.document_namespace == DOCS_COLLECTION else self.document_namespace
         public = self.cache.get_hot(query, epoch, scope) if mode == 'auto' and not force else None
@@ -342,22 +348,25 @@ class RAGMemoryService:
         if search_memory:
             # Cross-session public cache hits still run a user-scoped lookup. Private evidence only enters L1.
             personal = self._filter((Evidence(f'memory:{item.memory_id}', item.content, score, MEMORY_COLLECTION)
-                                      for item, score in self.memory.search(user, query, limit=self.top_k, touch=False)
-                                      if item.user_id == user), MEMORY_COLLECTION)
+                                      for item, score in self.memory.search(memory_owner, query, limit=self.top_k, touch=False)
+                                      if item.user_id == memory_owner), MEMORY_COLLECTION)
         if self.document_namespace == PHILOSOPHY_COLLECTION and not personal:
             # The backend already ranked and diversified these rows for this budget.
             evidence = public[:self.top_k]
         else:
             evidence = tuple(sorted((*public, *personal), key=lambda item: (-item.score, item.source))[:self.top_k])
-        self.cache.put_session(user, session_id, epoch, evidence)
+        self.cache.put_session(cache_user, session_id, epoch, evidence)
         return self._decision(principal, evidence, switches, status,
-                              'no_high_confidence_evidence', public_only=public_only, budget=budget)
+                              'no_high_confidence_evidence', public_only=public_only, budget=budget, memory_owner=memory_owner)
 
     def memory_recall(self, principal, query=None, *, limit=5, requested_user_id=None,
                       max_tokens=None, zone=None, brief=False, memory_id=None, deep=False,
                       include_pinned: bool = False):
         if not isinstance(principal, Principal) or requested_user_id not in (None, principal.user_id):
             return self._refused('unauthorized_scope')
+        user = self._memory_scope(principal, self.resolve_principal_acl(principal))
+        if user is None:
+            return self._refused('acl_read_denied')
         if query is not None and (reason := self._guard(principal, query, requested_user_id)):
             return self._refused(reason)
         if query is None and not (brief or memory_id):
@@ -375,7 +384,6 @@ class RAGMemoryService:
         profile = {**self._profile(principal), 'custom_persona_prompt': switches.get('custom_persona_prompt', '')}
         if not switches['use_memory']:
             return {**self._refused('memory_disabled'), **profile}
-        user = principal.user_id
         brief = bool(brief and memory_id is None)
         deep = bool(deep)
         if deep:
@@ -446,14 +454,19 @@ class RAGMemoryService:
         return self._remember(principal, content, zone, requested_user_id, 'user_explicit', .7)
 
     def _remember(self, principal, content, zone, requested_user_id, source, utility, *,
-                  resolved=False, invalidate=True, is_pinned=False, stability_days=30.0):
+                  resolved=False, promote=False, is_pinned=False, stability_days=30.0):
         reason = self._guard(principal, content, requested_user_id)
         if reason:
             return self._refused(reason)
+        user = self._memory_scope(principal, self.resolve_principal_acl(principal), write=True)
+        if user is None:
+            return self._refused('acl_write_denied')
+        if promote and self.retention is None:
+            return self._refused('archive_unavailable')
         if not self.runtime_switches()['use_memory']:
             return self._refused('memory_disabled')
         try:
-            item = MemoryItem.create(principal.user_id, zone, content, source_type=source,
+            item = MemoryItem.create(user, zone, content, source_type=source,
                                      utility_score=utility, resolved=resolved,
                                      is_pinned=is_pinned, stability_days=stability_days)
         except ValueError:
@@ -465,13 +478,15 @@ class RAGMemoryService:
                             'unsafe_memory_content', 'invalid_memory_content'}:
                 return self._refused('invalid_memory_reconciliation')
             raise
-        if invalidate:
+        try:
+            if promote:
+                self.retention.archive.save(item, self.retention.sync_archive)
+        finally:
             self.increment_epoch()
-        return {'decision': 'stored', 'memory_id': item.memory_id, **self._profile(principal)}
+        return {'decision': 'promoted' if promote else 'stored', 'memory_id': item.memory_id,
+                **self._profile(principal)}
 
     def distill_and_promote(self, principal, content, *, zone='personal'):
-        if self.retention is None:
-            return self._refused('archive_unavailable')
         if not isinstance(content, str) or not content.strip() or len(content) > 32000:
             return self._refused('invalid_content')
         clean = redact(content)
@@ -482,15 +497,7 @@ class RAGMemoryService:
             distilled = clean.strip('\n')
         else:
             distilled = '\n'.join(line for line, _ in groupby(clean.strip('\n').splitlines()))
-        result = self._remember(principal, distilled, zone, None, 'auto_distilled', .85, resolved=True, invalidate=False)
-        if result['decision'] == 'stored':
-            item = next(row for row in self.memory.list_items(principal.user_id, zone) if row.memory_id == result['memory_id'])
-            try:
-                self.retention.archive.save(item, self.retention.sync_archive)
-            finally:
-                self.increment_epoch()
-            result['decision'] = 'promoted'
-        return result
+        return self._remember(principal, distilled, zone, None, 'auto_distilled', .85, resolved=True, promote=True)
 
     def flush_context_archive(self, *, zone='context'):
         safe_identifier(zone)
@@ -514,9 +521,14 @@ class RAGMemoryService:
             return {'archived': archived, 'deferred': len(retry)}
 
     def run_retention_prune(self, principal, *, zone='personal'):
-        if not isinstance(principal, Principal) or self.retention is None:
+        if not isinstance(principal, Principal):
+            return self._refused('unauthorized_scope')
+        user = self._memory_scope(principal, self.resolve_principal_acl(principal), write=True)
+        if user is None:
+            return self._refused('acl_write_denied')
+        if self.retention is None:
             return self._refused('archive_unavailable')
-        return self.retention.prune_and_archive(principal.user_id, safe_identifier(zone))
+        return self.retention.prune_and_archive(user, safe_identifier(zone))
 
     def sanitize_comments(self, comments):
         return sanitize_comments(comments, self.runtime_switches()['read_comments'])
