@@ -284,16 +284,6 @@ test('in-chat /授权 and /撤权 synchronize temporary elevation with OAK ACL A
   aclApi.listen(0, '127.0.0.1'); await once(aclApi, 'listening');
   const { aclClient } = await import('../deploy/vm2-dsh/oak-qq/service.mjs');
   const acl = aclClient({ baseUrl: `http://127.0.0.1:${aclApi.address().port}`, token: 'synthetic-acl-token' });
-  let expiresIso = new Date(Date.now() + 45 * 60_000).toISOString();
-  aclApi.removeAllListeners('request');
-  aclApi.on('request', async (req, res) => {
-    let text = ''; for await (const part of req) text += part;
-    aclCalls.push({ method: req.method, url: req.url, auth: req.headers.authorization, body: text ? JSON.parse(text) : null });
-    res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify(req.method === 'DELETE' ? { revoked: true } : {
-      ok: true, effective_bits: 'rw-', elevated: true, elevated_bits: 'rw-', elevated_until: expiresIso,
-    }));
-  });
   const service = await startOakQQ({ socketPath, dataDir, owner, persona: 'ACL 测试人设', acl, log: { info() {}, warn() {} } });
   await once(service.server, 'listening');
   const host = fakeHost();
@@ -312,7 +302,10 @@ test('in-chat /授权 and /撤权 synchronize temporary elevation with OAK ACL A
   assert.equal(aclCalls[0].auth, 'Bearer synthetic-acl-token');
   assert.deepEqual(aclCalls[0].body.subject_id, 'qq:10002');
   assert.equal(aclCalls[0].body.ttl_minutes, 45);
+  assert.match(await host.commands.get('权限').run('10002', group), /rw-.*剩余 45 分钟/);
+  assert.equal(aclCalls[1].method, 'GET');
+  assert.equal(aclCalls[1].url, '/api/acl/resolve?subject_id=qq%3A10002');
   assert.match(await host.commands.get('撤权').run('10002', group), /已收回/);
-  assert.equal(aclCalls[1].method, 'DELETE');
-  assert.equal(aclCalls[1].url, '/api/acl/qq%3A10002?temp_only=true');
+  assert.equal(aclCalls[2].method, 'DELETE');
+  assert.equal(aclCalls[2].url, '/api/acl/qq%3A10002?temp_only=true');
 });

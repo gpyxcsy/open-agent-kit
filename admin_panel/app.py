@@ -198,13 +198,14 @@ def _launch_url(path, public_url):
         return None
 
 
-def create_app(store=None, service=None, *, admin_token=None, gateway_token=None, development=None,
+def create_app(store=None, service=None, *, admin_token=None, gateway_token=None, acl_admin_token=None, development=None,
                dsh_launch_file=None, dsh_public_url=None, portal_logout_url=None):
     owns_service = service is None
     service = service or build_service()
     store = store or service.config_store
     admin_token = admin_token if admin_token is not None else os.getenv('ADMIN_TOKEN')
     gateway_token = gateway_token if gateway_token is not None else os.getenv('ADMIN_GATEWAY_TOKEN')
+    acl_admin_token = acl_admin_token if acl_admin_token is not None else os.getenv('OAK_ACL_ADMIN_TOKEN')
     development = development if development is not None else os.getenv('ADMIN_DEV_MODE') == '1'
     role_groups = {role: _groups(os.getenv(key, default)) for role, (key, default) in _ROLE_GROUPS.items()}
     if dsh_launch_file is None:
@@ -263,6 +264,14 @@ def create_app(store=None, service=None, *, admin_token=None, gateway_token=None
                 raise HTTPException(403, 'Insufficient permissions')
             return identity
         return check
+
+    require_admin = require_roles('admin')
+
+    def authorize_acl_bridge(request: Request):
+        if match(request.headers.get('authorization', ''), acl_admin_token) and request.client and request.client.host in ('127.0.0.1', '::1'):
+            return True
+        require_admin(authorize(request))
+        return False
 
     api = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     authenticated = [Depends(authorize)]
@@ -335,22 +344,33 @@ def create_app(store=None, service=None, *, admin_token=None, gateway_token=None
     def get_acl():
         return store.list_acl()
 
-    @api.get('/api/acl/resolve', dependencies=admin)
-    def resolve_acl(subject_id: str):
+    def check_bridge_subject(subject_id, bridge):
+        if bridge and not re.fullmatch(r'(?:qq:)?[0-9]{1,125}', subject_id):
+            raise HTTPException(403, 'QQ subject required')
+
+    @api.get('/api/acl/resolve')
+    def resolve_acl(subject_id: str, bridge: bool = Depends(authorize_acl_bridge)):
+        check_bridge_subject(subject_id, bridge)
         return store.resolve_acl(subject_id)
 
     @api.put('/api/acl', dependencies=admin)
     def put_acl(rule: ACLRule):
         return store.upsert_acl(**rule.model_dump())
 
-    @api.post('/api/acl/elevate', dependencies=admin)
-    def elevate_acl(lease: ACLElevation):
+    @api.post('/api/acl/elevate')
+    def elevate_acl(lease: ACLElevation, bridge: bool = Depends(authorize_acl_bridge)):
+        check_bridge_subject(lease.subject_id, bridge)
+        if bridge and lease.elevated_bits not in ('rw-', 'rwx', 'r-x'):
+            raise HTTPException(422, 'Unsupported QQ elevation bits')
         return store.grant_temp_elevation(**lease.model_dump())
 
-    @api.delete('/api/acl/{subject_id}', dependencies=admin)
-    def delete_acl(subject_id: str, temp_only: bool = False):
+    @api.delete('/api/acl/{subject_id}')
+    def delete_acl(subject_id: str, temp_only: bool = False, bridge: bool = Depends(authorize_acl_bridge)):
+        check_bridge_subject(subject_id, bridge)
         if temp_only:
             return {'revoked': store.revoke_temp_elevation(subject_id)}
+        if bridge:
+            raise HTTPException(403, 'Only temporary ACL revocation is permitted')
         return {'deleted': store.delete_acl(subject_id)}
 
     @api.get('/api/channels/compaction', dependencies=admin)
