@@ -1053,12 +1053,12 @@ export default {
         const lease = api.acl ? temporaryLease(await api.acl.elevate({
           subjectId: subject, elevatedBits: bits, ttlMinutes: ttl,
         })) : { bits, expiresAt: Date.now() + ttl * 60_000 };
-        if (!lease) return '未能确认临时授权已生效，请使用 /权限 核对。';
+        if (!lease) return '未能确认临时授权已生效，请使用 /查权 核对。';
         if (active) {
           extractor.upsertGrant.run(qq, lease.bits, lease.expiresAt, api.acl ? '' : String(msg.userId), Date.now());
         }
         return `已临时授权 QQ ${qq}（${lease.bits}，剩余 ${minutesLeft(lease.expiresAt)} 分钟）${api.acl ? '，已同步至 OAK 权限台' : ''}。`;
-      } catch { return '临时授权未获确认，请使用 /权限 核对。'; }
+      } catch { return '临时授权未获确认，请使用 /查权 核对。'; }
     }, true);
     command('撤权', ['revoke', 'unsudo'], '撤回 QQ 成员临时权限', async (arg, msg) => {
       const { qq, rest } = await parseAclTarget(arg, msg, api);
@@ -1069,21 +1069,21 @@ export default {
         const revoked = api.acl ? (await api.acl.revoke(subject)).revoked : null;
         const removed = active && extractor.deleteGrant.run(qq).changes > 0;
         return (revoked ?? removed) ? `已收回 QQ ${qq} 的临时授权。` : `QQ ${qq} 当前没有临时授权。`;
-      } catch { return '撤权未获确认，请使用 /权限 核对。'; }
+      } catch { return '撤权未获确认，请使用 /查权 核对。'; }
     }, true);
-    command('权限', ['acl'], '查询 QQ 主体的生效权限和剩余时长', async (arg, msg) => {
+    command('查权', ['acl', '查权限', 'oak权限'], '查询 QQ 主体在 OAK 中的生效权限和剩余时长', async (arg, msg) => {
       const { qq, rest } = await parseAclTarget(arg, msg, api, { allowSelf: true });
-      if (!qq || rest) return '用法：/权限 [@成员或QQ号]，也可引用同一聊天中的成员消息。';
+      if (!qq || rest) return '用法：/查权 [@成员或QQ号]，也可引用同一聊天中的成员消息。';
       if (!active || !api.isOwner(msg.userId)) return '此命令仅主人可用。';
       try {
         const row = await resolveAcl(qq);
         const lease = temporaryLease(row);
         const owner = api.isOwner(qq);
         const bits = owner && !row.listed ? 'rwx' : row.effective_bits;
-        return `QQ ${qq} 的生效权限为 ${bits}。${lease
+        return `QQ ${qq} 的 OAK 生效权限为 ${bits}。${lease
           ? `【临时授权生效中：${lease.bits}，剩余 ${minutesLeft(lease.expiresAt)} 分钟】`
           : '当前无临时授权。'}`;
-      } catch { return '暂时无法查询 ACL 权限。'; }
+      } catch { return '暂时无法查询 OAK ACL 权限。'; }
     }, true);
     command('日常', ['casual', '女仆'], '切回日常女仆', (_arg, _msg, key) => update(key, { mode: 'casual' }, '切回日常模式啦。'));
     command('严肃', ['serious', '学者'], '切到严肃学者', (_arg, _msg, key) => update(key, { mode: 'serious' }, '已切换严肃模式。'));

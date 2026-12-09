@@ -215,7 +215,7 @@ test('persona and rules add common boundaries and prompts add only the current m
   bot.run('日常', group());
 });
 
-test('slash commands /授权 /撤权 /权限 grant and revoke temporary access without breaking default isolation', async (t) => {
+test('slash commands /授权 /撤权 /查权 grant and revoke temporary access without breaking default isolation', async (t) => {
   const mock = await mockMcp(t);
   const bot = host(testDir(t), { mcpUrl: mock.url, mcpToken: 'synthetic-node-fixture' });
   const visitorTools = bot.tools(dm(VISITOR), 'visitor-acl');
@@ -224,7 +224,7 @@ test('slash commands /授权 /撤权 /权限 grant and revoke temporary access w
   assert.match(await bot.run('授权', group(VISITOR), `@${VISITOR} rw- 10`), /仅主人/);
   // Owner grants visitor temporary rw- access in chat
   assert.match(await bot.run('授权', { ...group(), atTargets: [{ qq: VISITOR, name: '张三' }] }, '@张三 rw- 15'), /已临时授权.*rw-.*15 分钟/);
-  assert.match(await bot.run('权限', { ...group(), atTargets: [{ qq: VISITOR, name: '张三' }] }, '@张三'), /临时授权生效中：rw-/);
+  assert.match(await bot.run('查权', { ...group(), atTargets: [{ qq: VISITOR, name: '张三' }] }, '@张三'), /临时授权生效中：rw-/);
   assert.equal((await visitorTools.oak_memory_remember({ content: '经主人临时授权写入' })).decision, 'stored');
   const groupTools = bot.tools(group(), 'group-acl');
   bot.turns.set('group-acl', [OWNER, VISITOR]);

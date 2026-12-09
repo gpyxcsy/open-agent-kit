@@ -353,7 +353,7 @@ class AdminTests(unittest.TestCase):
         architecture = {entry['id']: entry for entry in payload['prompt_architecture']}
         self.assertIn('@deepseek-ai/dsh-persona', architecture['dsh-presets']['sources'])
         self.assertIn('local Unix socket', architecture['independent-channel-service']['sources'])
-        self.assertEqual(payload['acl_model']['commands'], ['/授权', '/撤权', '/权限'])
+        self.assertEqual(payload['acl_model']['commands'], ['/授权', '/撤权', '/查权'])
         self.assertTrue(payload['acl_model']['compatible_when_empty'])
         self.assertEqual(payload['compaction']['compaction_threshold_ratio'], 0.45)
         self.assertEqual(payload['compaction']['compaction_retain_ratio'], 0.08)
