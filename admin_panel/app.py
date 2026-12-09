@@ -254,7 +254,7 @@ def create_app(store=None, service=None, *, admin_token=None, gateway_token=None
         if path in studio_paths and response.status_code == 403 and request.method == 'GET':
             # Let direct browser visits render the data-free sign-in shell while preserving the 403.
             return FileResponse(studio_file, status_code=403, headers=studio_headers)
-        if path in studio_paths or path in {'/qq-admin', '/qq-admin/'} or path == '/api/retention/prune' or path == '/api/memory' or path.startswith('/api/memory/') or path.startswith('/api/qq/'):
+        if path in studio_paths or path in {'/channels', '/channels/', '/qq-admin', '/qq-admin/'} or path == '/api/retention/prune' or path == '/api/memory' or path.startswith('/api/memory/') or path.startswith('/api/channels/') or path.startswith('/api/qq/'):
             response.headers.update(_NO_STORE)
         return response
 
@@ -263,11 +263,31 @@ def create_app(store=None, service=None, *, admin_token=None, gateway_token=None
     def memory_studio():
         return FileResponse(studio_file, headers=studio_headers)
 
+    @api.get('/channels', include_in_schema=False)
+    @api.get('/channels/', include_in_schema=False)
+    def channels_hub():
+        # Data-free shell supports both portal authentication and direct token sign-in.
+        return FileResponse(studio_file.with_name('channels.html'), headers=studio_headers)
+
     @api.get('/qq-admin', include_in_schema=False)
     @api.get('/qq-admin/', include_in_schema=False)
     def qq_admin():
-        # Data-free shell supports both portal authentication and direct token sign-in.
-        return FileResponse(studio_file.with_name('qq_admin.html'), headers=studio_headers)
+        return RedirectResponse('/channels', status_code=302, headers=_NO_STORE)
+
+    @api.get('/api/channels/meta', dependencies=admin)
+    def channels_meta():
+        from .channel_hub import channel_contract, load_preset_catalog
+        return JSONResponse({
+            'presets': load_preset_catalog(),
+            'contract': channel_contract(),
+        }, headers=_NO_STORE)
+
+    @api.post('/api/channels/{operation}', dependencies=admin)
+    def channel_operation(operation: str, body: dict, request: Request):
+        from .channel_hub import channel_console_call
+        if request.headers.get('sec-fetch-site') == 'cross-site':
+            raise HTTPException(403, 'Cross-site request refused')
+        return JSONResponse(channel_console_call(operation, body), headers=_NO_STORE)
 
     @api.post('/api/qq/{operation}', dependencies=admin)
     def qq_operation(operation: str, body: dict, request: Request):

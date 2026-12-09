@@ -1,0 +1,529 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>OAK 多端接入与记忆枢纽 · Channel Hub</title>
+<style>
+:root {
+  --bg: #f4f9f7;
+  --surface: #ffffff;
+  --surface-tint: #f8fcfb;
+  --soft: #e8f3ef;
+  --soft-2: #dcf0e9;
+  --text: #132a25;
+  --muted: #566e67;
+  --dim: #7b928b;
+  --primary: #0b8778;
+  --primary-deep: #066b60;
+  --bright: #23ad98;
+  --amber: #c97a08;
+  --red: #cf334d;
+  --term: #0b1715;
+  --term-2: #13231f;
+  --term-ink: #d9ece6;
+  --term-green: #6ee7c8;
+  --line: rgba(19, 42, 37, 0.11);
+  --line-strong: rgba(11, 135, 120, 0.28);
+  --shadow-sm: 0 1px 2px rgba(13, 46, 39, 0.04), 0 4px 12px -4px rgba(13, 46, 39, 0.06);
+  --shadow: 0 18px 40px -24px rgba(11, 56, 47, 0.18), 0 4px 14px -2px rgba(11, 56, 47, 0.05);
+  --radius-xl: 20px;
+  --radius: 14px;
+  --radius-sm: 10px;
+  --mono: "IBM Plex Mono", "JetBrains Mono", ui-monospace, SFMono-Regular, Consolas, monospace;
+  --sans: Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  color-scheme: light;
+}
+*, *::before, *::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html { scroll-behavior: smooth; scroll-padding-top: 86px; }
+body {
+  margin: 0;
+  min-height: 100vh;
+  background-color: var(--bg);
+  background-image:
+    radial-gradient(ellipse 72rem 34rem at 86% -6rem, rgba(167, 243, 216, 0.34), transparent 64%),
+    radial-gradient(ellipse 50rem 28rem at 8% 22rem, rgba(196, 239, 248, 0.24), transparent 68%),
+    radial-gradient(circle at 50% 0%, rgba(255, 255, 255, 0.65), transparent 55%);
+  color: var(--text);
+  font-family: var(--sans);
+  font-size: 14px;
+  line-height: 1.6;
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+}
+code, pre { font-family: var(--mono); }
+code {
+  padding: 2px 6px;
+  border-radius: 5px;
+  border: 1px solid rgba(11, 135, 120, 0.16);
+  background: var(--soft);
+  color: var(--primary-deep);
+  font-size: 0.85em;
+}
+.shell { max-width: 1240px; margin: 0 auto; padding: 14px 24px 72px; }
+.topbar {
+  position: sticky; top: 12px; z-index: 30;
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 9px 15px; margin-bottom: 24px;
+  background: rgba(255, 255, 255, 0.88);
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(19, 42, 37, 0.12);
+  border-radius: 16px;
+  box-shadow: var(--shadow-sm), inset 0 1px 0 rgba(255, 255, 255, 0.95);
+}
+.brand { display: flex; align-items: center; gap: 11px; }
+.brand-mark {
+  width: 34px; height: 34px; border-radius: 9px; display: grid; place-items: center;
+  background: var(--text); color: var(--term-green); font: 700 12px var(--mono);
+}
+.brand h1 { margin: 0; font-size: 15px; font-weight: 740; letter-spacing: -0.02em; }
+.brand-sub { margin: 0; font-size: 11.5px; color: var(--muted); }
+.nav-pills { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.nav-pill {
+  padding: 6px 11px; border-radius: 9px; font-size: 12.5px; font-weight: 560;
+  color: var(--muted); text-decoration: none; border: 1px solid transparent;
+  transition: background .16s ease, color .16s ease;
+}
+.nav-pill:hover { color: var(--primary-deep); background: var(--soft); }
+.nav-pill.back { color: var(--primary-deep); background: var(--soft); border-color: rgba(11, 135, 120, 0.22); font-weight: 650; }
+.topbar-actions { display: flex; align-items: center; gap: 8px; }
+.status-badge {
+  display: inline-flex; align-items: center; gap: 7px; padding: 5px 11px; border-radius: 999px;
+  font: 600 12px var(--mono); background: var(--bg); border: 1px solid var(--line); color: var(--muted);
+}
+.status-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--amber); }
+.status-badge[data-state="online"] { color: var(--primary-deep); border-color: rgba(11, 135, 120, 0.28); background: #edf9f5; }
+.status-badge[data-state="online"] .status-dot { background: var(--bright); box-shadow: 0 0 0 3px rgba(35, 173, 152, 0.2); }
+.status-badge[data-state="offline"] .status-dot { background: var(--red); }
+.status-banner {
+  position: fixed; top: 76px; right: 24px; z-index: 45; max-width: min(400px, calc(100vw - 32px));
+  padding: 10px 14px; border-radius: 10px; font-size: 13px; font-weight: 550;
+  background: var(--surface); border: 1px solid var(--line-strong); box-shadow: var(--shadow);
+}
+.status-banner:empty { display: none; }
+.status-banner.error { background: #fff1f2; border-color: rgba(207, 51, 77, 0.35); color: var(--red); }
+.login-wrap { max-width: 440px; margin: 48px auto; }
+.sheet {
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-xl);
+  padding: 24px; margin-bottom: 22px; box-shadow: var(--shadow-sm);
+}
+.eyebrow {
+  margin: 0 0 4px; font: 700 11px var(--mono); letter-spacing: 0.08em;
+  text-transform: uppercase; color: var(--primary);
+}
+h2 { margin: 0 0 8px; font-size: 20px; font-weight: 740; letter-spacing: -0.02em; }
+h3 { margin: 0 0 8px; font-size: 15px; font-weight: 680; }
+.lede { margin: 0 0 18px; color: var(--muted); }
+.hero-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin: 16px 0; }
+.arch-card {
+  background: var(--surface-tint); border: 1px solid var(--line); border-radius: var(--radius);
+  padding: 15px 16px; transition: transform .18s ease, border-color .18s ease;
+}
+.arch-card:hover { transform: translateY(-2px); border-color: var(--line-strong); }
+.arch-card strong { display: block; margin-bottom: 4px; font-size: 14px; color: var(--text); }
+.arch-card p { margin: 0; font-size: 12.5px; color: var(--muted); }
+.metrics-strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-top: 16px; }
+.metric-box {
+  background: var(--soft); border: 1px solid rgba(11, 135, 120, 0.16); border-radius: var(--radius-sm);
+  padding: 11px 14px;
+}
+.metric-box small { display: block; font-size: 11.5px; color: var(--muted); }
+.metric-box strong { display: block; margin-top: 3px; font: 700 16px var(--mono); color: var(--primary-deep); }
+.split-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+.term-box {
+  background: var(--term); color: var(--term-ink); border-radius: var(--radius);
+  padding: 14px 16px; border: 1px solid rgba(110, 231, 200, 0.18); position: relative;
+}
+.term-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; font: 600 12px var(--mono); color: var(--term-green); }
+.term-box pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12.5px; line-height: 1.55; max-height: 320px; overflow: auto; }
+.btn, button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  padding: 8px 14px; border-radius: 9px; font: 600 13px var(--sans);
+  border: 1px solid var(--line); background: var(--surface); color: var(--text); cursor: pointer;
+  transition: background .15s ease, border-color .15s ease, transform .15s ease;
+}
+button:hover:not(:disabled) { border-color: var(--line-strong); background: var(--soft); transform: translateY(-1px); }
+button.primary { background: var(--primary); border-color: var(--primary); color: #fff; }
+button.primary:hover:not(:disabled) { background: var(--primary-deep); }
+button.danger { color: var(--red); border-color: rgba(207, 51, 77, 0.28); }
+button.danger:hover:not(:disabled) { background: #fff1f2; }
+button.copy-btn { padding: 4px 9px; font-size: 11.5px; background: var(--term-2); color: var(--term-green); border-color: rgba(110, 231, 200, 0.25); }
+button:disabled { opacity: 0.55; cursor: wait; }
+.preset-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+.preset-card {
+  background: var(--surface-tint); border: 1px solid var(--line); border-radius: var(--radius);
+  padding: 16px; display: flex; flex-direction: column; gap: 8px;
+}
+.preset-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.badge {
+  display: inline-block; padding: 2px 8px; border-radius: 999px; font: 600 11px var(--mono);
+  background: var(--soft); color: var(--primary-deep); border: 1px solid rgba(11, 135, 120, 0.2);
+}
+.preset-prefix {
+  margin-top: 4px; padding: 10px 12px; border-radius: 9px; background: var(--surface);
+  border: 1px solid var(--line); font-size: 12px; white-space: pre-wrap; max-height: 220px; overflow: auto;
+}
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+th { color: var(--muted); font-weight: 640; font-size: 12px; }
+.scroll { overflow-x: auto; }
+input, select, textarea {
+  width: 100%; font: inherit; padding: 8px 11px; border: 1px solid var(--line); border-radius: 9px;
+  background: var(--surface); color: var(--text);
+}
+textarea { min-height: 260px; resize: vertical; font-family: var(--mono); font-size: 12.5px; line-height: 1.65; }
+.setting-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 7px 0; border-bottom: 1px dashed var(--line); }
+.setting-row input[type="number"], .setting-row select { width: 120px; }
+.setting-row input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--primary); }
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 12px; }
+.actions input, .actions select { width: auto; min-width: 170px; }
+.note-box {
+  padding: 11px 14px; border-radius: 10px; background: var(--soft);
+  border-left: 3px solid var(--primary); color: var(--text); font-size: 13px; margin: 12px 0;
+}
+details summary { cursor: pointer; font-weight: 650; padding: 6px 0; color: var(--primary-deep); }
+.list-item { padding: 8px 10px; margin: 6px 0; border-radius: 8px; background: var(--surface-tint); border: 1px solid var(--line); font-size: 12.5px; }
+@media (max-width: 860px) { .hero-grid, .split-2 { grid-template-columns: 1fr; } .shell { padding: 12px 14px 48px; } }
+</style>
+</head>
+<body>
+<div class="shell">
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark">OAK</div>
+      <div>
+        <h1>OAK 多端接入与记忆枢纽</h1>
+        <p class="brand-sub">Channel Hub · 通用三层记忆底座 · 预设与 RAG 透视 · 可插拔通道托管</p>
+      </div>
+    </div>
+    <nav class="nav-pills" aria-label="控制台导航">
+      <a class="nav-pill back" href="/">← 返回主控制台</a>
+      <a class="nav-pill" href="/memory-studio">记忆观测台</a>
+      <a class="nav-pill" href="#contract">即插即用规范</a>
+      <a class="nav-pill" href="#presets">预设与提示词</a>
+      <a class="nav-pill" href="#adapter">实时通道托管</a>
+    </nav>
+    <div class="topbar-actions">
+      <span id="conn" class="status-badge" data-state="offline"><span class="status-dot"></span><span id="conn-text">待授权</span></span>
+      <button id="refresh" type="button">↻ 刷新全览</button>
+    </div>
+  </header>
+
+  <div id="status" class="status-banner" role="status" aria-live="polite"></div>
+
+  <section id="login" class="sheet login-wrap" hidden>
+    <p class="eyebrow">CHANNEL HUB AUTH</p>
+    <h2>管理员授权</h2>
+    <p class="lede">通过门户登录，或输入管理员令牌。本页不会在浏览器持久化保存令牌。</p>
+    <form id="login-form">
+      <label>管理员令牌 <input id="secret" type="password" autocomplete="off" placeholder="输入管理员令牌" required></label>
+      <div class="actions"><button class="primary" type="submit">连接枢纽</button></div>
+    </form>
+  </section>
+
+  <main id="dashboard" hidden>
+    <section class="sheet">
+      <p class="eyebrow">UNIVERSAL ARCHITECTURE</p>
+      <h2>为什么这套底座能让飞书、贴吧、QQ 与任意机器人即插即用</h2>
+      <p class="lede">OAK 不绑死在某个第三方聊天插件里。任何外部渠道只要按标准协议传入「说话人身份 + 消息事件」或调用 MCP 接口，即可无痛获得统一的三层记忆闭环、FSRS 抗遗忘、哲学专库混合检索与权限隔离。</p>
+      <div id="layers" class="hero-grid"></div>
+      <div id="metrics" class="metrics-strip"></div>
+      <div id="integrity" class="note-box">正在校验活跃库与冷归档完整性…</div>
+    </section>
+
+    <section id="contract" class="sheet">
+      <p class="eyebrow">PLUG-AND-PLAY CONTRACT</p>
+      <h2>标准接入规范与密钥轮换</h2>
+      <p class="lede">接入飞书、贴吧、Discord 或自研机器人时，按业务信任级别选择对应 MCP 端口或导入 Python <code>ChannelMemoryEngine</code> 即可；换中转站或密钥无需改动任何第三方 QQ 插件。</p>
+      <div class="scroll">
+        <table>
+          <thead><tr><th>服务模式</th><th>端点</th><th>认证头规范</th><th>暴露工具</th></tr></thead>
+          <tbody id="mcp-table"></tbody>
+        </table>
+      </div>
+      <div class="split-2" style="margin-top:16px">
+        <div class="term-box">
+          <div class="term-head"><span>Python 通用多端接入（飞书 / 贴吧 / 任意渠道）</span><button type="button" class="copy-btn" id="copy-py">复制代码</button></div>
+          <pre id="py-snippet"></pre>
+        </div>
+        <div class="term-box">
+          <div class="term-head"><span>中转站与密钥轮换命令（VM-2 运维）</span><button type="button" class="copy-btn" id="copy-rot">复制命令</button></div>
+          <pre id="rot-snippet"></pre>
+        </div>
+      </div>
+    </section>
+
+    <section id="presets" class="sheet">
+      <p class="eyebrow">PRESETS &amp; RAG MODES</p>
+      <h2>DSH / SDK 运行预设与检索模式透视</h2>
+      <p class="lede">主控制台「运行配置」下拉框中的预设对应下方完整定义，供 DSH Web 与飞书/贴吧 SDK 渠道选用；第三方 QQ 适配器使用自己独立的 <code>persona.md</code>，两者互不冲突。</p>
+      <div id="rag-modes" class="hero-grid"></div>
+      <div id="preset-grid" class="preset-grid" style="margin-top:16px"></div>
+    </section>
+
+    <section id="adapter" class="sheet">
+      <p class="eyebrow">LIVE CHANNEL ADAPTER</p>
+      <h2>已挂载实时通道适配器托管（当前：QQ · oak-qq）</h2>
+      <p class="lede">这里展示独立进程 <code>oak-qq.service</code> 的实时提炼队列、独立直连模型与跨会话历史。QQ 原生收发、白名单与群开关仍由接入方插件管理。</p>
+      <div id="adapter-offline" class="note-box" hidden>当前未挂载实时通道管理套接字（仅展示通用 OAK 接入规范与预设）。若已启动 <code>oak-qq</code>，请确认管理员套接字权限。</div>
+      <div id="adapter-body" hidden>
+        <h3>提炼队列与游标状态</h3>
+        <div class="scroll"><table><thead><tr><th>聊天范围</th><th>已消费游标</th><th>待处理</th><th>最近提炼</th><th>模式 / 任务</th><th>操作</th></tr></thead><tbody id="queues"></tbody></table></div>
+        <div class="split-2" style="margin-top:18px">
+          <div>
+            <h3>自动提炼与群省卡参数</h3>
+            <form id="settings"><div id="setting-fields"></div><div class="actions"><button class="primary" type="submit">保存参数</button></div></form>
+          </div>
+          <div>
+            <h3>置顶规则与人物画像缓存</h3>
+            <details open><summary>置顶规则</summary><div id="pins"></div></details>
+            <details><summary>人物画像</summary><div id="profiles"></div></details>
+          </div>
+        </div>
+        <div style="margin-top:18px">
+          <h3>独立通道人设正文（与 DSH Web 预设隔离）</h3>
+          <div class="actions"><button id="load-persona" type="button">读取最新版本</button><span id="persona-version" class="badge">未读取</span></div>
+          <textarea id="persona" spellcheck="false" style="margin-top:10px"></textarea>
+          <div class="actions"><button id="save-persona" class="primary" type="button">保存并热推送</button><span id="persona-feedback"></span></div>
+        </div>
+        <div style="margin-top:20px">
+          <h3>跨会话流水历史（L0 原文 · L1 日摘要 · L2 月印象）</h3>
+          <div class="actions">
+            <select id="history-chat" aria-label="历史聊天"><option value="">选择聊天</option></select>
+            <input id="history-day" placeholder="日期，如 2026-12" aria-label="历史日期">
+            <input id="history-keyword" placeholder="关键词" aria-label="历史关键词">
+            <button id="read-history" type="button">读取历史</button>
+            <button id="compress-history" type="button">手动压缩</button>
+            <button id="forget-history" class="danger" type="button">清除该聊天历史</button>
+          </div>
+          <pre id="history-result" class="preset-prefix" style="max-height:360px;margin-top:10px">选择聊天后读取。</pre>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+let credential = '';
+let personaVersion = '';
+function el(tag, text, cls) {
+  const n = document.createElement(tag);
+  if (text !== undefined) n.textContent = String(text);
+  if (cls) n.className = cls;
+  return n;
+}
+function msg(text, isErr = false) {
+  $('status').textContent = text;
+  $('status').classList.toggle('error', isErr);
+}
+function setConn(online, label) {
+  $('conn').dataset.state = online ? 'online' : 'offline';
+  $('conn-text').textContent = label;
+}
+async function api(path, body) {
+  const res = await fetch(path, {
+    method: body === undefined ? 'GET' : 'POST',
+    headers: { ...(credential ? { Authorization: 'Bearer ' + credential } : {}), ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
+    body: body === undefined ? undefined : JSON.stringify(body),
+    credentials: 'same-origin', redirect: 'manual', cache: 'no-store',
+  });
+  if (res.status === 403 || res.type === 'opaqueredirect') {
+    setConn(false, '待授权');
+    $('login').hidden = false;
+    $('dashboard').hidden = true;
+    throw new Error('请通过门户登录或输入管理员令牌');
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(typeof data.detail === 'string' ? data.detail : `请求失败 (${res.status})`);
+  return data;
+}
+const call = (op, args = {}) => api('/api/channels/' + op, args);
+function bind(id, fn) { $(id).addEventListener('click', e => run(e, fn)); }
+async function run(event, fn) {
+  event?.preventDefault();
+  const btn = event?.submitter || event?.currentTarget;
+  if (btn?.disabled) return;
+  if (btn?.tagName === 'BUTTON') btn.disabled = true;
+  try { await fn(); } catch (err) { msg(err.message, true); } finally { if (btn?.tagName === 'BUTTON') btn.disabled = false; }
+}
+const fmtTime = t => t ? new Date(t).toLocaleString('zh-CN') : '尚无';
+const settingDefs = [
+  ['defaultMode', '默认对话模式', 'select'], ['aiExtractEnabled', '定时 AI 自动提炼', 'boolean'],
+  ['aiExtractIntervalSec', '提炼冷却间隔（秒）', 'number'], ['aiExtractMinMessages', '触发最少人类发言数', 'number'],
+  ['autoCaptureNotes', '私聊偏好轻量沉淀', 'boolean'], ['groupDigestMode', '群聊省卡模式', 'boolean'],
+  ['groupDigestCooldownMin', '群抽看间隔（分钟）', 'number'], ['groupDigestTailLines', '每次群消息条数', 'number'],
+  ['halfHourReplyLimit', '半小时非主人回复上限', 'number'],
+];
+function renderSettings(values) {
+  $('setting-fields').replaceChildren();
+  for (const [key, label, type] of settingDefs) {
+    const row = el('label', undefined, 'setting-row');
+    row.append(el('span', label));
+    let input;
+    if (type === 'select') {
+      input = el('select');
+      for (const [val, txt] of [['casual', '日常'], ['serious', '严肃']]) {
+        const opt = el('option', txt); opt.value = val; input.append(opt);
+      }
+      input.value = values[key] || 'casual';
+    } else {
+      input = el('input');
+      input.type = type === 'boolean' ? 'checkbox' : 'number';
+      if (type === 'boolean') input.checked = values[key] === true;
+      else input.value = values[key] ?? '';
+    }
+    input.name = key;
+    row.append(input);
+    $('setting-fields').append(row);
+  }
+}
+function renderMeta(meta) {
+  const c = meta.contract || {};
+  $('layers').replaceChildren(...(c.memory_layers || []).map(item => {
+    const card = el('div', undefined, 'arch-card');
+    card.append(el('strong', item.layer), el('p', item.summary));
+    return card;
+  }));
+  $('mcp-table').replaceChildren(...(c.mcp_endpoints || []).map(ep => {
+    const tr = el('tr');
+    tr.append(el('td', ep.name), el('td', ep.url), el('td', ep.headers), el('td', ep.tools));
+    return tr;
+  }));
+  $('py-snippet').textContent = c.python_snippet || '';
+  $('rot-snippet').textContent = c.rotation_guide || '';
+  $('rag-modes').replaceChildren(...(c.rag_modes || []).map(m => {
+    const card = el('div', undefined, 'arch-card');
+    card.append(el('strong', m.label), el('p', m.summary));
+    return card;
+  }));
+  $('preset-grid').replaceChildren(...(meta.presets || []).map(p => {
+    const card = el('div', undefined, 'preset-card');
+    const head = el('div', undefined, 'preset-head');
+    head.append(el('strong', p.name), el('span', p.id, 'badge'));
+    card.append(head, el('p', p.description, 'lede'), el('span', '适用范围：' + p.scope, 'brand-sub'), el('span', '绑定服务：' + p.mcp_target, 'brand-sub'));
+    const det = el('details');
+    det.append(el('summary', '查看完整系统提示词'));
+    det.append(el('pre', p.prefix, 'preset-prefix'));
+    card.append(det);
+    return card;
+  }));
+}
+function renderList(id, rows, fmt) {
+  $(id).replaceChildren();
+  if (!rows?.length) { $(id).append(el('p', '暂无记录', 'brand-sub')); return; }
+  for (const r of rows) $(id).append(el('div', `${r.chat_id} · ${fmt(r)}`, 'list-item'));
+}
+async function loadPersona() {
+  const p = await call('persona');
+  $('persona').value = p.text || '';
+  personaVersion = p.version || '';
+  $('persona-version').textContent = '版本 ' + personaVersion.slice(0, 12);
+  $('persona-feedback').textContent = '已读取';
+}
+async function refresh() {
+  msg('正在加载多端接入枢纽…');
+  const [meta, integrity] = await Promise.all([api('/api/channels/meta'), api('/api/memory/integrity')]);
+  $('login').hidden = true;
+  $('dashboard').hidden = false;
+  setConn(true, '枢纽在线');
+  renderMeta(meta);
+  $('integrity').textContent = `记忆 ID 完整性：活跃库 ${integrity.active_records} 条 / 唯一 ID ${integrity.unique_memory_ids} 个（重复 ID ${integrity.duplicate_memory_ids}，同范围重复正文 ${integrity.duplicate_contents_in_scope}）；Markdown 冷归档 ${integrity.archive_snapshots} 份，其中 ${integrity.active_archive_overlap} 份保留原 ID 活跃记录。${integrity.note}`;
+  let data;
+  try { data = await call('overview'); } catch {
+    $('adapter-offline').hidden = false;
+    $('adapter-body').hidden = true;
+    $('metrics').replaceChildren();
+    for (const [k, v] of [['活跃记忆', integrity.active_records], ['冷归档快照', integrity.archive_snapshots], ['实时通道适配器', '未挂载']]) {
+      const box = el('div', undefined, 'metric-box');
+      box.append(el('small', k), el('strong', v));
+      $('metrics').append(box);
+    }
+    msg('通用枢纽已就绪（当前无实时通道适配器连接）');
+    return;
+  }
+  $('adapter-offline').hidden = true;
+  $('adapter-body').hidden = false;
+  const modelLabel = data.modelMode === 'independent' ? (data.modelId ? `独立直连 · ${data.modelId}` : '独立直连') : '桥接回退';
+  $('metrics').replaceChildren();
+  for (const [k, v] of [['QQ 接口', data.connected ? '已连接' : '未连接'], ['提炼模型', modelLabel], ['活跃记忆', integrity.active_records], ['历史原文', data.history?.lines ?? 0], ['日摘要', data.history?.days ?? 0]]) {
+    const box = el('div', undefined, 'metric-box');
+    box.append(el('small', k), el('strong', v));
+    $('metrics').append(box);
+  }
+  $('queues').replaceChildren();
+  for (const row of data.chats || []) {
+    const tr = el('tr');
+    const st = data.states?.[row.chat_id];
+    tr.append(el('td', row.chat_id), el('td', row.committed_seq), el('td', row.pending), el('td', fmtTime(row.last_extract_at)), el('td', `${st?.mode || data.settings?.defaultMode || 'casual'} / ${st?.directiveCount || 0} 项`));
+    const td = el('td');
+    const btn = el('button', '立即提炼');
+    btn.onclick = e => run(e, async () => { const r = await call('extract', { chatId: row.chat_id }); await refresh(); msg(`提炼完成：${r.state}，写入 ${r.written} 条`); });
+    td.append(btn);
+    tr.append(td);
+    $('queues').append(tr);
+  }
+  renderSettings(data.settings || {});
+  renderList('pins', data.pins, r => r.content);
+  renderList('profiles', data.profiles, r => `${r.speaker_name}：${r.content}`);
+  const chats = await call('chats');
+  const prev = $('history-chat').value;
+  $('history-chat').replaceChildren(el('option', '选择聊天'));
+  $('history-chat').firstChild.value = '';
+  for (const row of chats.chats || []) {
+    const o = el('option', `${row.chatId} · ${row.lines} 条`);
+    o.value = row.chatId;
+    $('history-chat').append(o);
+  }
+  $('history-chat').value = prev;
+  await loadPersona();
+  msg('已刷新最新状态');
+}
+$('login-form').onsubmit = e => run(e, async () => { credential = $('secret').value.trim(); $('secret').value = ''; await refresh(); });
+$('settings').onsubmit = e => run(e, async () => {
+  const fields = $('settings').elements;
+  const patch = {};
+  for (const [key, , type] of settingDefs) patch[key] = type === 'boolean' ? fields[key].checked : type === 'number' ? Number(fields[key].value) : fields[key].value;
+  await call('save-settings', { settings: patch });
+  msg('通道设置已保存并生效');
+});
+bind('refresh', refresh);
+bind('load-persona', loadPersona);
+bind('save-persona', async () => {
+  if (!personaVersion) throw new Error('请先读取最新版本人设');
+  const p = await call('save-persona', { text: $('persona').value, version: personaVersion });
+  personaVersion = p.version;
+  $('persona-version').textContent = '版本 ' + personaVersion.slice(0, 12);
+  $('persona-feedback').textContent = '已热推送';
+  msg('人设已保存并同步');
+});
+bind('read-history', async () => {
+  const chatId = $('history-chat').value;
+  if (!chatId) throw new Error('请选择聊天');
+  const r = await call('read', { chatId, day: $('history-day').value.trim(), keyword: $('history-keyword').value.trim(), lines: 40 });
+  $('history-result').textContent = JSON.stringify(r, null, 2);
+  msg('历史已读取');
+});
+bind('forget-history', async () => {
+  const chatId = $('history-chat').value;
+  if (!chatId) throw new Error('请选择聊天');
+  if (!confirm(`清除 ${chatId} 的原文、日摘要和月摘要？此操作不可撤销。`)) return;
+  const r = await call('forget', { chatId, confirm: true });
+  $('history-result').textContent = r.message || '已清除';
+  await refresh();
+  msg(r.message || '历史已清除');
+});
+bind('compress-history', async () => {
+  if (!confirm('手动压缩历史可能调用推理模型，确认继续？')) return;
+  const r = await call('compress');
+  $('history-result').textContent = JSON.stringify(r, null, 2);
+  msg('历史压缩完成');
+});
+bind('copy-py', async () => { await navigator.clipboard.writeText($('py-snippet').textContent); msg('已复制 Python 接入示例'); });
+bind('copy-rot', async () => { await navigator.clipboard.writeText($('rot-snippet').textContent); msg('已复制轮换命令'); });
+refresh().catch(err => msg(err.message, true));
+</script>
+</body>
+</html>

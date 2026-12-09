@@ -1395,7 +1395,7 @@ button:disabled { opacity: .62; cursor: wait; }
           <div class="actions hero-actions">
             <button id="hero-dsh" class="cta primary" type="button" hidden>打开 DSH 工作台 ↗</button>
             <a id="hero-memory" class="cta ink" href="/memory-studio" hidden>打开 OAK 记忆科学观测台 ↗</a>
-            <a class="cta" href="/qq-admin">QQ 与人设管理 ↗</a>
+            <a class="cta" href="/channels">多端接入枢纽 ↗</a>
             <a id="hero-ingest" class="cta outline" href="#philosophy-board" hidden>哲学语料一键入库 ↓</a>
             <a id="hero-next" class="cta outline" href="#config-board" hidden>前往运行配置 ↓</a>
           </div>
@@ -1655,16 +1655,16 @@ button:disabled { opacity: .62; cursor: wait; }
       <div class="block-head">
         <p class="eyebrow">CONFIGURATION</p>
         <h2 id="config-title">运行配置</h2>
-        <p class="lede">实时调节主对话人格预设、推理模型、RAG 策略与记忆开关，保存后立即下发至运行态。</p>
+        <p class="lede">实时调节 DSH Web 及飞书/贴吧 SDK 渠道的默认预设、RAG 检索策略与记忆开关（不影响独立 QQ 适配器人设）。<a href="/channels#presets">查看全部预设完整内容与提示词 →</a></p>
       </div>
       <div class="section-sheet">
       <form id="config" class="stack">
         <div class="fields">
-          <label>性格<select name="active_persona"><option value="se_partner">软件工程搭档</option><option value="sister">姐姐</option><option value="strict_ops">严格运维</option><option value="orthodox_marxist">正统马克思主义学者</option></select></label>
+          <label>性格预设（DSH/SDK 默认）<select name="active_persona"><option value="se_partner">软件工程搭档</option><option value="sister">姐姐</option><option value="strict_ops">严格运维</option><option value="orthodox_marxist">正统马克思主义学者</option></select></label>
           <label hidden>模型<select name="chat_model" required></select></label>
-          <label>检索模式<select name="rag_mode"><option value="auto">自动</option><option value="strict">严格</option><option value="off">关闭</option></select></label>
+          <label>检索模式（auto 按需 / strict 必查 / off 仅手动）<select name="rag_mode"><option value="auto">自动</option><option value="strict">严格</option><option value="off">关闭</option></select></label>
         </div>
-        <label>自定义性格提示词<textarea rows="3" name="custom_persona_prompt" maxlength="8000" placeholder="可选：附加额外指令或输出约束"></textarea></label>
+        <label>DSH / SDK 自定义附加提示词（仅作用于 DSH/SDK 会话，不覆盖 QQ 独立人设）<textarea rows="3" name="custom_persona_prompt" maxlength="8000" placeholder="可选：附加额外指令或输出约束"></textarea></label>
         <div class="checks">
           <label class="switch" hidden><input type="checkbox" name="read_comments">读取评论</label>
           <label class="switch"><input type="checkbox" name="use_memory">使用记忆</label>
