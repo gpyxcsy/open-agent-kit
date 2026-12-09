@@ -43,11 +43,11 @@ access_control:
   default_policy: 'deny'
   rules:
     - domain: 'portal.example.invalid'
-      resources: ['^(?i:/dsh)([/?].*)?$', '^(?i:/aurabot)([/?].*)?$', '^(?i:/memory-studio)([/?].*)?$']
+      resources: ['^(?i:/dsh)([/?].*)?$', '^(?i:/aurabot)([/?].*)?$', '^(?i:/memory-studio)([/?].*)?$', '^(?i:/qq-admin)([/?].*)?$']
       subject: ['group:admins']
       policy: 'one_factor'
     - domain: 'portal.example.invalid'
-      resources: ['^(?i:/dsh)([/?].*)?$', '^(?i:/aurabot)([/?].*)?$', '^(?i:/memory-studio)([/?].*)?$']
+      resources: ['^(?i:/dsh)([/?].*)?$', '^(?i:/aurabot)([/?].*)?$', '^(?i:/memory-studio)([/?].*)?$', '^(?i:/qq-admin)([/?].*)?$']
       policy: 'deny'
     - domain: 'portal.example.invalid'
       resources: ['^/($|\?)', '^/api([/?].*)?$', '^/healthz(\?.*)?$']

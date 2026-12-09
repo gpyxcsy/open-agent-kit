@@ -254,7 +254,7 @@ def create_app(store=None, service=None, *, admin_token=None, gateway_token=None
         if path in studio_paths and response.status_code == 403 and request.method == 'GET':
             # Let direct browser visits render the data-free sign-in shell while preserving the 403.
             return FileResponse(studio_file, status_code=403, headers=studio_headers)
-        if path in studio_paths or path == '/api/retention/prune' or path == '/api/memory' or path.startswith('/api/memory/'):
+        if path in studio_paths or path in {'/qq-admin', '/qq-admin/'} or path == '/api/retention/prune' or path == '/api/memory' or path.startswith('/api/memory/') or path.startswith('/api/qq/'):
             response.headers.update(_NO_STORE)
         return response
 
