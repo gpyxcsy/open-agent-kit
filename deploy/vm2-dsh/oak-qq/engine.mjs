@@ -343,6 +343,7 @@ class OakContextExtractor {
     this.api = api;
     this.isActive = isActive;
     this.extractRunning = null;
+    this.telemetry = { extractionAttempts: 0, extractionFailures: 0, memoriesWritten: 0, lastExtractionAt: 0 };
     this.eventKeys = new WeakMap();
     this.recentInbound = new Map();
     this.setupQueue(join(api.dataDir(), 'extract_queue.sqlite'));
@@ -741,6 +742,10 @@ class OakContextExtractor {
         // Failed attempts keep the batch queued and honor the next automatic cooldown.
         this.commit(chatId, state === 'done' ? batch.at(-1).seq : committedSeq, now);
       }
+      this.telemetry.extractionAttempts++;
+      if (state !== 'done') this.telemetry.extractionFailures++;
+      this.telemetry.memoriesWritten += written;
+      this.telemetry.lastExtractionAt = now;
       const outcome = state === 'invalid' ? '（模型输出无效）' : state === 'failed' ? '（提炼失败）' : '';
       mcpLog(this.api, `[oak-ai-extract] 巡检 ${scope.identity}（${lines.length} 条对话）→ 提炼并写入 ${written} 条 OAK 记忆${outcome}`);
     }
@@ -1224,5 +1229,27 @@ export default {
         memoryTool('memory_remember', '日常涉及主人偏好、工作项目、历史约定或重要结论时，经主人明确确认后优先写入 OAK 长期记忆。主人私聊存个人记忆，群中仅主人单独发言时可存本群隔离记忆。', 'content'),
       ];
     });
+    return {
+      overview() {
+        const db = extractor.db;
+        return {
+          chats: db.prepare(`SELECT chat_id, committed_seq, last_extract_at, last_msg_at,
+            (SELECT COUNT(*) FROM events e WHERE e.chat_id = o.chat_id AND e.seq > o.committed_seq) AS pending
+            FROM offsets o ORDER BY last_msg_at DESC, chat_id LIMIT 500`).all(),
+          profiles: db.prepare(`SELECT chat_id, speaker_name, substr(content,1,1600) AS content FROM person_profiles
+            ORDER BY updated_at DESC, chat_id, speaker_key LIMIT 60`).all(),
+          pins: db.prepare(`SELECT chat_id, substr(content,1,1600) AS content FROM pinned_rules
+            ORDER BY updated_at DESC, chat_id, rule_id LIMIT 60`).all(),
+          states: Object.fromEntries([...state].slice(-500).map(([key, row]) => [key, {
+            mode: get(key).mode, directiveCount: row.directives.length,
+          }])),
+          telemetry: { ...extractor.telemetry, extractionRunning: Boolean(extractor.extractRunning) },
+        };
+      },
+      extract(chatId) {
+        if (typeof chatId !== 'string' || !extractor.scope(chatId)) throw new Error('Invalid extraction scope');
+        return extractor.run(chatId);
+      },
+    };
   },
 };

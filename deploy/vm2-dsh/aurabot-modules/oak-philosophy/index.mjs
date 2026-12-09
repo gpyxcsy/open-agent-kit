@@ -35,7 +35,14 @@ export default {
       if (disposed) return Promise.resolve();
       const next = createConnection(process.env.OAK_QQ_SOCKET || SOCKET);
       socket = next;
+      let latestPersona;
       const connection = connectPeer(next, async (method, data) => {
+        if (method === 'update-persona') {
+          if (typeof data?.persona !== 'string' || !data.persona.trim()) throw new Error('Invalid persona update');
+          latestPersona = data.persona;
+          if (manifest) manifest.persona = latestPersona;
+          return true;
+        }
         if (method === 'ask') {
           const { system, text, maxTokens, temperature, model } = data ?? {};
           if (typeof system !== 'string' || typeof text !== 'string' || system.length + text.length > 200_000
@@ -61,6 +68,7 @@ export default {
             if (disposed || next.destroyed) return;
             if (!manifest) register(ready);
             manifest = ready;
+            if (latestPersona !== undefined) manifest.persona = latestPersona;
             peer = connection;
             api.log?.info('已连接独立 OAK 服务');
           } catch { next.destroy(); }

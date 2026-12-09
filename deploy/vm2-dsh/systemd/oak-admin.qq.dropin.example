@@ -1,0 +1,5 @@
+# Install as /etc/systemd/system/oak-admin.service.d/30-qq.conf.
+# Create a dedicated oak-qq-admin system group; DSH must not belong to it.
+[Service]
+SupplementaryGroups=oak-qq-admin
+Environment=OAK_QQ_ADMIN_SOCKET=/run/oak-qq/admin.sock

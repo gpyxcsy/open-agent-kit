@@ -49,6 +49,14 @@ systemctl start oak-dsh
 
 验收应核对数据库表行数、提炼游标、状态和人设摘要一致，确认 `open-agent-kit` 用户不能读取新数据目录；再验证模块已连接、QQ 网关上线、群权限拒绝、回忆工具以及提示词组装。无需向真实 QQ 用户发送测试消息，也不要为了验收向个人记忆写入虚构事实。
 
+## 管理台与提示词
+
+在 OAK 主控制台或记忆观测台打开「QQ 与人设」（`/qq-admin`）。管理员可以编辑 QQ 人设正文、调整自动提炼和群省卡设置、查看待处理游标与群规则、按聊天提炼或查看历史。保存人设时校验版本，已连接的 QQ 适配器会接收更新。历史清除仅作用于该聊天的归档三层。记忆完整性检查分别显示活跃记录 ID 和保留原 ID 的冷归档快照。
+
+QQ 回合由 Aurabot 按私聊或群聊选预设，并使用独立 OAK 的 `persona.md` 和本轮模式规则。DSH Web 的学者预设维护在 [学者预设](../dsh-bundle/open-agent-kit/presets/orthodox-marxist.patch.yml)。QQ 编辑器只修改 QQ 人设。
+
+启用 Web 管理时，创建专用系统组 `oak-qq-admin`，把 [Admin drop-in](../deploy/vm2-dsh/systemd/oak-admin.qq.dropin.example) 安装为 `oak-admin.service.d/30-qq.conf`。在 `oak-qq.service.d/30-admin.conf` 的 `[Service]` 中配置 `SupplementaryGroups=oak-qq-admin` 和 `Environment=OAK_QQ_ADMIN_GID=<该组数字 GID>`，再重新加载 systemd 并重启两个服务。管理 socket 仅授予该组，DSH 单元不加入该组。通过门户使用现有管理员认证。
+
 ## 回滚
 
 ```sh

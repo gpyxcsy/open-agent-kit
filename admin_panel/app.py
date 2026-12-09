@@ -263,6 +263,19 @@ def create_app(store=None, service=None, *, admin_token=None, gateway_token=None
     def memory_studio():
         return FileResponse(studio_file, headers=studio_headers)
 
+    @api.get('/qq-admin', include_in_schema=False)
+    @api.get('/qq-admin/', include_in_schema=False)
+    def qq_admin():
+        # Data-free shell supports both portal authentication and direct token sign-in.
+        return FileResponse(studio_file.with_name('qq_admin.html'), headers=studio_headers)
+
+    @api.post('/api/qq/{operation}', dependencies=admin)
+    def qq_operation(operation: str, body: dict, request: Request):
+        from .qq_console import qq_console_call
+        if request.headers.get('sec-fetch-site') == 'cross-site':
+            raise HTTPException(403, 'Cross-site request refused')
+        return JSONResponse(qq_console_call(operation, body), headers=_NO_STORE)
+
     @api.get('/healthz', dependencies=authenticated)
     def healthz():
         return {'status': 'ok'}
@@ -556,6 +569,23 @@ def create_app(store=None, service=None, *, admin_token=None, gateway_token=None
                 buckets, strict=True)],
             'source_distribution': {'by_source': sources, 'by_zone': zones}, 'items': rows,
         }
+
+    @api.get('/api/memory/integrity', dependencies=admin)
+    def memory_integrity():
+        items = list(items_by_user())
+        ids = Counter(item.memory_id for item in items)
+        scopes = Counter((item.user_id, item.zone, item.content_hash) for item in items)
+        archive = getattr(getattr(service, 'retention', None), 'archive', None)
+        entries = [entry for owner in {item.user_id for item in items}
+                   for entry in archive.list_items(owner)] if archive else []
+        active_keys = {(item.user_id, item.zone, item.memory_id) for item in items}
+        overlaps = sum((entry['user_id'], *Path(entry['path']).with_suffix('').parts) in active_keys
+                       for entry in entries)
+        return JSONResponse({'active_records': len(items), 'unique_memory_ids': len(ids),
+            'duplicate_memory_ids': sum(count - 1 for count in ids.values()),
+            'duplicate_contents_in_scope': sum(count - 1 for count in scopes.values()),
+            'archive_snapshots': archive.count_items() if archive else 0, 'active_archive_overlap': overlaps,
+            'note': '同一所有者可有多个分区；冷归档快照可与活跃条目共享原 ID，不应自动删除。'}, headers=_NO_STORE)
 
     @api.get('/api/memory/search', dependencies=admin)
     def search_memory(user_id: str, q: str = Query(min_length=1, max_length=32000),

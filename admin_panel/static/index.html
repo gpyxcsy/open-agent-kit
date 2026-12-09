@@ -1395,6 +1395,7 @@ button:disabled { opacity: .62; cursor: wait; }
           <div class="actions hero-actions">
             <button id="hero-dsh" class="cta primary" type="button" hidden>打开 DSH 工作台 ↗</button>
             <a id="hero-memory" class="cta ink" href="/memory-studio" hidden>打开 OAK 记忆科学观测台 ↗</a>
+            <a class="cta" href="/qq-admin">QQ 与人设管理 ↗</a>
             <a id="hero-ingest" class="cta outline" href="#philosophy-board" hidden>哲学语料一键入库 ↓</a>
             <a id="hero-next" class="cta outline" href="#config-board" hidden>前往运行配置 ↓</a>
           </div>
@@ -2502,7 +2503,7 @@ async function loadMemorySummary() {
   if (revision !== viewRevision || request !== summaryRequest) return;
   const ownerIds = new Set(owners.map(owner => owner.user_id));
   const pinnedTotal = owners.reduce((sum, owner) => sum + (owner.pinned || 0), 0);
-  byId('memory-summary').textContent = `${collection} · ${ownerIds.size} 个身份 · ${total} 条记忆`;
+  byId('memory-summary').textContent = `${collection} · ${ownerIds.size} 个所有者 · ${owners.length} 个分区 · ${total} 条记忆（下方是所有者 / 分区，不是记忆 ID）`;
   if (byId('vault-owner-count')) byId('vault-owner-count').textContent = `${ownerIds.size}`;
   if (byId('vault-total-count')) byId('vault-total-count').textContent = `${total}`;
   if (byId('vault-pinned-count')) byId('vault-pinned-count').textContent = `${pinnedTotal}`;

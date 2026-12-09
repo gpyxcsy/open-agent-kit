@@ -274,6 +274,30 @@ class AdminTests(unittest.TestCase):
         self.client = TestClient(create_app(self.store, self.service, admin_token=synthetic_token))
         self.auth = {'Authorization': f'Bearer {synthetic_token}'}
 
+    def test_qq_console_protects_rpc_and_handles_service_outage(self):
+        from unittest.mock import patch
+        endpoint = '/api/qq/overview'
+        with patch('admin_panel.qq_console.qq_console_call', return_value={'connected': True}) as rpc:
+            self.assertEqual(self.client.post(endpoint, json={}).status_code, 403)
+            self.assertEqual(self.client.post(endpoint, headers={**self.auth, 'sec-fetch-site': 'cross-site'}, json={}).status_code, 403)
+            rpc.assert_not_called()
+            response = self.client.post(endpoint, headers=self.auth, json={})
+            self.assertEqual(response.json(), {'connected': True})
+            self.assertEqual(response.headers['cache-control'], 'no-store')
+        with patch.dict('os.environ', {'OAK_QQ_ADMIN_SOCKET': str(Path(self.id()) / 'absent.sock')}):
+            self.assertEqual(self.client.post(endpoint, headers=self.auth, json={}).status_code, 503)
+            self.assertEqual(self.client.post('/api/qq/forget', headers=self.auth, json={'chatId': 'group:1'}).status_code, 422)
+            self.assertEqual(self.client.post('/api/qq/other', headers=self.auth, json={}).status_code, 404)
+
+    def test_memory_integrity_distinguishes_archive_snapshot_from_duplicate_id(self):
+        item = self.service.memory.upsert(MemoryItem.create('alice', 'personal', 'Synthetic integrity fact'))
+        self.service.retention.archive.save(item)
+        self.assertEqual(self.client.get('/api/memory/integrity').status_code, 403)
+        result = self.client.get('/api/memory/integrity', headers=self.auth).json()
+        self.assertEqual(result['duplicate_memory_ids'], 0)
+        self.assertEqual(result['unique_memory_ids'], 1)
+        self.assertEqual(result['active_archive_overlap'], 1)
+
     def test_authentication_and_hot_settings(self):
         self.assertEqual(self.client.get('/healthz').status_code, 403)
         self.assertEqual(self.client.get('/api/config', headers={'X-Admin-Role': 'admin'}).status_code, 403)
