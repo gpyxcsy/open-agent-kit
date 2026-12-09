@@ -18,7 +18,7 @@ HTTP_PROTOCOLS = PROTOCOLS[:-1]
 MAX_BYTES = 1_048_576
 ID = {'type': 'string', 'pattern': '^[A-Za-z0-9_-]{1,128}(?![\\s\\S])'}
 TEXT = {'type': 'string', 'minLength': 1, 'maxLength': 32000, 'pattern': r'\S'}
-OWNER = {'requested_user_id': ID}
+OWNER = {'requested_user_id': {'type': 'string', 'pattern': r'^(?![A-Za-z0-9_.:-]*\.\.)[A-Za-z0-9_.:-]{1,128}(?![\s\S])'}}
 
 
 def _schema(required=None, **optional):

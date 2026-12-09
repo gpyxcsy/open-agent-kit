@@ -16,7 +16,7 @@ import yaml
 
 from admin_panel.app import create_app
 from admin_panel.config_store import ConfigStore
-from mcp_hub.mcp_server import build_service
+from mcp_hub.mcp_server import MCPServer, build_service
 from mcp_hub.mem0_adapter import Mem0Adapter, SQLiteMemoryAdapter
 from mcp_hub.rag_mem_service import MEMORY_COLLECTION, Principal
 from mcp_hub.retention import MemoryItem, retention_score
