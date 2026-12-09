@@ -40,7 +40,7 @@ flowchart TB
 | --- | --- |
 | **VM-1 数据节点** | Docker Compose 运行 `etcd`、`minio`、`milvus-standalone`、`bge-server`（`:8081` 离线加载 `bge-small-zh-v1.5` 与 `bge-reranker-v2-m3`）与 `mem0-api`（`:8082`）。`philosophy_chunks_v1` 为哲学专用混合集合（512 维 HNSW/IP + Milvus 原生 `jieba` BM25 + `RRFRanker(k=60)`），对哲学 MCP 授只读身份；`mem0_longterm_v1` 存长期记忆向量。 |
 | **VM-2 哲学 MCP（`:8073`）** | 运行独立进程 `oak-mcp-philosophy.service`，指向 `OAK_DOCS_COLLECTION=philosophy_chunks_v1` 与 `OAK_DATA_DIR=/var/lib/open-agent-kit/philosophy`。`include_memory_in_rag=False` 保证哲学查书不混入私人记忆；`memory_remember` / `memory_recall` 支持 `deep=True`（`verified_case` 置顶保护、90 天初始半衰期、2.0x 强化绕过 12h 冷却、2400 token 扩招）。 |
-| **Aurabot + `oak-philosophy` 模块** | Aurabot（`dsh-aurabot-qq`，可从上游 `aureth-labs/dsh-aurabot-qq` 安装并配合仓库内插件扩展）管理 QQ 网关与日常社交记忆；`oak-philosophy` 模块负责：<br>1. **双模态规则隔离**：`persona`/`rules` 只挂 `COMMON` 公共红线，`CASUAL`（可爱蓝鲸女仆 + `\|\|\|` 短气泡）与 `SERIOUS`（认真大姐姐学者 + `[E1]`/`[E2]` + 双页码）只在 `prompt` 钩子按会话动态注入；<br>2. **硬命令与强制召回**：主人私聊与全主人群轮次支持 `/记住`、`/回忆`（`deep=True`），并在命中回忆词/理论词/反驳任务时代码前置强制召回 OAK 记忆；<br>3. **压缩闭环同步**：监听 `compaction/summary`（DSH 压缩线 `0.60` / 保留 `0.15`），自动将压缩摘要双写进 OAK SQLite + VM-1 Mem0 向量库，并预召回供下一轮使用；<br>4. **优先级裁决**：哲学知识库 > OAK 长期记忆 > QQ 自带社交记忆。 |
+| **Aurabot + `oak-philosophy` 模块** | Aurabot（`dsh-aurabot-qq`，可从上游 `aureth-labs/dsh-aurabot-qq` 安装并配合仓库内插件扩展）管理 QQ 网关与多模态对话；`oak-philosophy` 模块负责：<br>1. **双模态规则隔离**：`persona`/`rules` 只挂 `COMMON` 公共红线，`CASUAL`（可爱蓝鲸女仆 + `\|\|\|` 短气泡）与 `SERIOUS`（认真大姐姐学者 + `[E1]`/`[E2]` + 双页码）只在 `prompt` 钩子按会话动态注入；<br>2. **硬命令与强制召回**：主人私聊与全主人群轮次支持 `/记住`、`/回忆`、`/提炼`（`deep=True`），并在命中回忆词/理论词/反驳任务时代码前置强制召回 OAK 记忆；<br>3. **压缩闭环同步**：监听 `compaction/summary`（DSH 压缩线建议 `0.45` / 保留 `0.08`），自动将压缩摘要双写进 OAK SQLite + VM-1 Mem0 向量库，并预召回供下一轮使用；<br>4. **唯一长期记忆底座**：关闭 Aurabot 自带 `memory` 模块，隐藏模块市场与外部作者页（可应用 [aurabot-customizations.patch](../deploy/vm2-dsh/aurabot-customizations.patch)），统一由 OAK 长期记忆与哲学知识库承担全部记忆与检索。 |
 | **禁网与安全边界** | `oak-no-web` 守卫在原生与 PTC 层拦截 `web_search`/`web_fetch`/`exa_search`/`exa_fetch`；`oak-philosophy` 的 `reply` 钩子剥离外部 URL；所有 QQ 记忆与命令权限由后端程序和会话发送者集合校验，模型无法伪造身份或突破权限。 |
 
 ## 新增语料：Web 一键上传 & CLI 增量追加
@@ -124,7 +124,7 @@ python -m pipelines.philosophy_ingest --source-dir .\corpus --out-md-dir .\data\
    - **连接**：对接 NapCat OneBot v11 WS，填好机器人 QQ、主人 QQ 与允许的私聊/群白名单；
    - **人格**：选择 **「大肥鱼·哲学版（phil-maid）」**；
    - **已安装模块**：确认 **「大肥鱼·哲学版（oak-philosophy）」** 已启动，填写 `mcpUrl = http://127.0.0.1:8073/mcp`、`mcpToken`（与 `philosophy` MCP 一致）、`defaultMode = casual`；
-   - **模型 → 会话压缩**：建议将压缩线设为 **`60%`**（`0.60`）、保留原文设为 **`15%`**（`0.15`），保存后重启 `oak-dsh` 生效。
+   - **模型 → 会话压缩**：建议将压缩线设为 **`45%`**（`0.45`）、保留原文设为 **`8%`**（`0.08`），保存后重启 `oak-dsh` 生效；如需要隐藏内置 `memory`、模块市场与外部作者展示页，可在 `dsh-aurabot-qq` 目录应用 `git apply /opt/open-agent-kit/deploy/vm2-dsh/aurabot-customizations.patch`（并在面板或 `config.json` 中保持 `modules.memory.enabled = false`、`memory.enabled = false`）。
 
 ### 5. QQ 群与私聊日常操作命令（仅程序验证的主人可用）
 - `/模式`（`/mode`）：查看当前聊天是 `casual`（可爱蓝鲸女仆）还是 `serious`（认真大姐姐学者），以及当前持续反驳任务数。

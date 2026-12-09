@@ -1,0 +1,317 @@
+diff --git a/client/client.js b/client/client.js
+index 50adc56..0cb15f9 100644
+--- a/client/client.js
++++ b/client/client.js
+@@ -1019,31 +1019,28 @@ body[data-ds-dark-theme] .ab-root,.ab-root.ab-dark{--ab-shadow:0 1px 2px rgba(0,
+       { id: 'autotelic', label: '自驱引擎（实验）', flag: 'ext.autotelic.enabled' },
+       { id: 'pet', label: '桌宠' },
+       { id: 'mood', label: '心情', flag: 'mood.enabled' },
+-      { id: 'memory', label: '记忆', flag: 'memory.enabled' },
+       { id: 'song', label: '翻唱', flag: 'song.enabled' },
+       { id: 'content', label: '内容平台' },
+       { id: 'local', label: '本地接口' },
+       { id: 'browser', label: '浏览器' },
+       { id: 'security', label: '安全防护' },
+-      { id: 'market', label: '模块市场' },
+-      { id: 'modules', label: '已安装' },
++      { id: 'modules', label: '扩展模块' },
+       { id: 'backup', label: '备份' },
+-      { id: 'about', label: '关于' },
+       { id: 'logs', label: '日志' },
+     ]
+     // 内置标签页属于哪个模块：模块都没在跑就不显示这一页（语音识别 asr 已并入「语音」页）
+-    const TAB_MODS = { voice: ['voice'], stickers: ['stickers'], imagegen: ['imagegen'], video: ['video'], diary: ['diary', 'qzone-social'], speakup: ['speakup', 'purpose'], pet: ['pet'], mood: ['mood', 'memory'], memory: ['memory', 'persona'], song: ['song'], content: ['bili', 'douyin', 'heybox'], autotelic: ['autotelic'] }
++    const TAB_MODS = { voice: ['voice'], stickers: ['stickers'], imagegen: ['imagegen'], video: ['video'], diary: ['diary', 'qzone-social'], speakup: ['speakup', 'purpose'], pet: ['pet'], mood: ['mood'], song: ['song'], content: ['bili', 'douyin', 'heybox'], autotelic: ['autotelic'] }
+     const modOn = (st, id) => (st.modules || []).some((m) => m.id === id && m.running)
+ 
+     // 两层导航：上面一排是分组，下面一排是这组里的页面；每组记住上次看的那页，Alt+K 查找功能
+     // （分组导航的思路来自社区贡献的「导航布局」扩展，这里改成面板自己实现）
+     const NAV_GROUPS = [
+       { id: 'home', label: '概览', icon: 'M3 10.5 12 3l9 7.5M5.5 9v11.5h13V9M10 20.5v-6h4v6', tabs: ['overview', 'manage'] },
+-      { id: 'self', label: '人设', icon: 'M12 12.5a4.25 4.25 0 1 0 0-8.5 4.25 4.25 0 0 0 0 8.5zM4.5 20.5c.9-3.6 3.9-5.5 7.5-5.5s6.6 1.9 7.5 5.5', tabs: ['character', 'group', 'speakup', 'autotelic', 'mood', 'memory'] },
++      { id: 'self', label: '人设', icon: 'M12 12.5a4.25 4.25 0 1 0 0-8.5 4.25 4.25 0 0 0 0 8.5zM4.5 20.5c.9-3.6 3.9-5.5 7.5-5.5s6.6 1.9 7.5 5.5', tabs: ['character', 'group', 'speakup', 'autotelic', 'mood'] },
+       { id: 'express', label: '表达', icon: 'M20.5 11.5a8 8 0 0 1-11.7 7.1L4 20l1.4-4.4A8 8 0 1 1 20.5 11.5zM9 13.2s1.1 1.5 3 1.5 3-1.5 3-1.5M9.5 9.6h.01M14.5 9.6h.01', tabs: ['voice', 'stickers', 'imagegen', 'video', 'song', 'pet'] },
+       { id: 'platform', label: '平台', icon: 'M3.5 6.5h17v11h-17zM10.5 9.8v4.4l3.8-2.2z', tabs: ['diary', 'content'] },
+-      { id: 'system', label: '系统', icon: 'M4 7h9M17 7h3M4 12h3M11 12h9M4 17h11M19 17h1M15 5v4M9 10v4M17 15v4', tabs: ['connect', 'model', 'access', 'browser', 'security', 'backup', 'about', 'logs'] },
+-      { id: 'market', label: '模块', icon: 'M4 9.5 5.5 4h13L20 9.5M4 9.5a2.7 2.7 0 0 0 5.3 0 2.7 2.7 0 0 0 5.4 0 2.7 2.7 0 0 0 5.3 0M5.5 12.5V20h13v-7.5M10 20v-4.5h4V20', tabs: ['market', 'modules', 'local'] },
++      { id: 'system', label: '系统', icon: 'M4 7h9M17 7h3M4 12h3M11 12h9M4 17h11M19 17h1M15 5v4M9 10v4M17 15v4', tabs: ['connect', 'model', 'access', 'browser', 'security', 'backup', 'logs'] },
++      { id: 'market', label: '模块', icon: 'M4 9.5 5.5 4h13L20 9.5M4 9.5a2.7 2.7 0 0 0 5.3 0 2.7 2.7 0 0 0 5.4 0 2.7 2.7 0 0 0 5.3 0M5.5 12.5V20h13v-7.5M10 20v-4.5h4V20', tabs: ['modules', 'local'] },
+     ]
+     // 自己写的模块：名字像逛平台的放「平台」，其余放「系统」（排在「日志」前面）
+     const PLATFORM_EXT = /逛|刷|B站|抖音|小红书|闲鱼|淘宝|微博|知乎|贴吧|快手|触站|小黑盒/
+@@ -1335,7 +1332,6 @@ body[data-ds-dark-theme] .ab-root,.ab-root.ab-dark{--ab-shadow:0 1px 2px rgba(0,
+       const conn = st.onebot.state === 'connected'
+       const quick = (p, body) => async () => { const r = await post(p, body); toast(r.message || (r.ok ? '好了' : '没成功')) }
+       return h('div', { className: 'ab-grid' },
+-        h(UpdateNotes, { st, toast }),
+         h(ClaimBanner, { st, toast }),
+         !cfg.enabled ? h('div', { className: 'ab-note warn' }, '总开关是关着的：大肥鱼现在不会收也不会发任何 QQ 消息。准备好了就在右上角打开。') : null,
+         cfg.enabled && cfg.debug ? h('div', { className: 'ab-note warn' },
+@@ -1447,13 +1443,13 @@ body[data-ds-dark-theme] .ab-root,.ab-root.ab-dark{--ab-shadow:0 1px 2px rgba(0,
+       h('div', { className: 'ab-manage-acts' },
+         h(Btn, { small: true, kind: kind === 'ok' ? 'primary' : undefined, onClick: () => go(f.tab) }, kind === 'ok' ? '去设置' : '打开设置'),
+         kind === 'blocked' ? h(Btn, { small: true, onClick: () => go('logs') }, '看日志排障') : null,
+-        kind === 'absent' ? h(Btn, { small: true, onClick: () => go('market') }, '去安装') : null))))) : null)
++        null))))) : null)
+       return h('div', { className: 'ab-grid' },
+         h('div', { className: 'ab-note' }, '这里汇总所有可选功能，按状态分组。想更细地调参数，点「去设置」进各自页面。'),
+         section('正常可用', '已启用并在运行的功能。', rows.filter((r) => r.kind === 'ok')),
+         section('需要处理', '已启用但没跑起来：可能是启动失败，或当前连接的平台不支持。', rows.filter((r) => r.kind === 'blocked')),
+         section('已停用', '你手动关掉的功能，点开关就能重新启用。', rows.filter((r) => r.kind === 'off')),
+-        section('未安装', '还没装上的功能，去模块市场装，或在内置页里打开。', rows.filter((r) => r.kind === 'absent')),
++        null,
+       )
+     }
+ 
+@@ -1461,84 +1457,7 @@ body[data-ds-dark-theme] .ab-root,.ab-root.ab-dark{--ab-shadow:0 1px 2px rgba(0,
+      *  只读展示，没有设置项。「核心开发者」写死三个人；「贡献者」里的头像墙走 contrib.rocks 自动更新，
+      *  文字名单取自 GitHub contributors 与版本说明（含没有 commit 的反馈者）。
+      *  仓库已从个人账号迁到 aureth-labs 组织：主仓 + 模块仓（模块市场/桌宠素材都在模块仓）。 */
+-    function About({ st }) {
+-      const repo = 'https://github.com/aureth-labs/dsh-aurabot-qq'
+-      const mods = 'https://github.com/aureth-labs/dsh-aurabot-qq-mods'
+-      const gh = (name) => h('a', { key: 'gh-' + name, href: 'https://github.com/' + name, target: '_blank', rel: 'noreferrer' }, '@' + name)
+-      // 兜底名单：接口读不到时用这份；平时优先用 /about/contributors 动态拉取（GitHub contributors）
+-      const fallbackCoders = ['accomplish07zrh-eng', 'baihengaead', 'RookieApe-tao', 'GitNekopedia', 'Chsw-CC', 'chsw', 'Emotionana', 'Nightc-c', 'Fallen-plum-blossom']
+-      const reporters = ['cxin21', 'zhuyi314', '38213063', 'HuaGyuu', 'CYyare', 'yunxirumo', 'XiongYachao']
+-      const [remote, setRemote] = useState(null)
+-      useEffect(() => {
+-        let alive = true
+-        get('/about/contributors').then((r) => { if (alive && r && r.ok && Array.isArray(r.list) && r.list.length) setRemote(r) })
+-        return () => { alive = false }
+-      }, [])
+-      const coders = remote ? remote.list.map((x) => x.login) : fallbackCoders
+-      // 头像墙每天换一个查询参数，避免浏览器/CDN 按 3 天缓存卡住不更新
+-      const wallSrc = 'https://contrib.rocks/image?repo=aureth-labs/dsh-aurabot-qq&v=' + new Date().toISOString().slice(0, 10)
+-      const kv = (rows) => h('div', { className: 'ab-kv' }, rows.flatMap(([k, v]) => [h('span', { key: k }, k), h('span', { key: k + '-v' }, v)]))
+-      const copyGroup = (e) => { try { navigator.clipboard.writeText('1130575035'); e.target.textContent = '已复制'; setTimeout(() => { e.target.textContent = '复制' }, 1500) } catch (error) {} }
+-      // 核心开发者：仓库创建者 + 两位主要贡献者（只展示头像与名字，不标具体模块）
+-      const devs = ['accomplish07zrh-eng', 'baihengaead', 'RookieApe-tao']
+-      const dev = (n) => h('div', { key: 'dev-' + n, className: 'ab-dev' },
+-        h('div', { className: 'av' }, n.slice(0, 1).toUpperCase(),
+-          h('img', { src: 'https://github.com/' + n + '.png?size=96', alt: n, loading: 'lazy', referrerPolicy: 'no-referrer', onError: (e) => { e.currentTarget.style.display = 'none' } })),
+-        h('div', { className: 'who' },
+-          h('a', { className: 'nm', href: 'https://github.com/' + n, target: '_blank', rel: 'noreferrer', title: n }, '@' + n)))
+-      const fold = (title, open, children) => h('details', { key: title, className: 'ab-about-sum' },
+-        h('summary', null, title, h('i', { className: 'chev', 'aria-hidden': true }, '▶')),
+-        h('div', { className: 'inner' }, children))
+-      return h('div', { className: 'ab-grid' },
+-        h(Card, { className: 'ab-about-lead', title: 'Aurabot · 住在 QQ 里的 AI 伙伴「大肥鱼」🐟', desc: 'v' + st.version + ' · 面板 API v' + (st.apiVersion || '?') },
+-          h('p', null, '一个 DeepSeek Harness 插件，由 aureth-labs 组织维护，经 SnowLuma（OneBot v11 网关）接入 QQ。聊天、语音、表情包、日记这些是插件自带的本事；桌宠、抖音、小黑盒、群管这些本事在「模块市场」一键安装，模块本体都在模块仓库里，也可以自己写。'),
+-          h('div', { className: 'ab-flex', style: { marginTop: 14 } },
+-            h('a', { key: 'repo', className: 'ab-btn sm', href: repo, target: '_blank', rel: 'noreferrer' }, 'GitHub 主仓库'),
+-            h('a', { key: 'mods', className: 'ab-btn sm', href: mods, target: '_blank', rel: 'noreferrer' }, '模块仓库'),
+-            h('a', { key: 'doc', className: 'ab-btn sm', href: repo + '/blob/main/docs/USER-MANUAL.md', target: '_blank', rel: 'noreferrer' }, '用户手册'),
+-          ),
+-          h('p', { className: 'ab-muted ab-small', style: { marginTop: 10, marginBottom: 0 } }, '项目分两个仓库：主仓 dsh-aurabot-qq 放插件本体；模块仓 dsh-aurabot-qq-mods 放模块市场的社区模块和桌宠素材包。'),
+-        ),
+-        h(Card, { className: 'ab-about-lead', title: '加入我们', desc: '交流、报 bug、提代码都在这儿。' },
+-          h('div', { className: 'ab-flex', style: { flexWrap: 'wrap', gap: 12 } },
+-            h('span', { key: 'qq', className: 'ab-about-chip' }, 'QQ 交流群 ', h('b', null, '1130575035'),
+-              h('button', { key: 'cp', type: 'button', className: 'ab-btn sm', onClick: copyGroup }, '复制')),
+-            h('a', { key: 'issue', className: 'ab-btn sm', href: repo + '/issues', target: '_blank', rel: 'noreferrer' }, '报 bug / 提需求'),
+-            h('a', { key: 'pr', className: 'ab-btn sm', href: repo + '/pulls', target: '_blank', rel: 'noreferrer' }, '提代码（PR）'),
+-            h('a', { key: 'modpr', className: 'ab-btn sm', href: mods + '/pulls', target: '_blank', rel: 'noreferrer' }, '提交模块（模块仓库 PR）'),
+-          ),
+-          h('p', { className: 'ab-muted ab-small', style: { marginTop: 12 } }, '提 issue / PR 前先翻一下有没有重复；群里问问题时尽量带上「日志」页的报错和版本号。'),
+-        ),
+-        h(Card, { className: 'ab-about-lead', title: '核心开发者', desc: '从第一行代码到现在，主要靠这三位在写。' },
+-          h('div', { className: 'ab-devs' }, devs.map(dev)),
+-          h('p', { className: 'ab-muted ab-small', style: { marginTop: 12, marginBottom: 0 } }, '仓库现由 aureth-labs 组织维护，由 @accomplish07zrh-eng 创建；点名字进 GitHub 主页，其余帮忙的见下面「贡献者」。'),
+-        ),
+-        fold('贡献者（' + (coders.length + reporters.length) + ' 人）', false,
+-          h('div', null,
+-            // 头像墙由 contrib.rocks 按仓库提交记录自动生成，有新人提交就会自己更新，不用改代码
+-            h('a', { key: 'wall', className: 'ab-contrib', href: repo + '/graphs/contributors', target: '_blank', rel: 'noreferrer', title: '在 GitHub 上查看贡献者列表' },
+-              h('img', { src: wallSrc, alt: '贡献者头像墙', loading: 'lazy', referrerPolicy: 'no-referrer', onError: (e) => { e.currentTarget.style.display = 'none' } })),
+-            h('p', { className: 'ab-muted ab-small', style: { marginTop: 0, marginBottom: 12 } }, '上面这排头像由 contrib.rocks 按提交记录自动更新（地址每天换一次，避免被浏览器缓存卡住）；下面「写代码的」名单从 GitHub contributors 实时拉取，读不到时用内置名单兜底。'),
+-            h('div', { style: { marginBottom: 8 } }, h('b', { style: { fontSize: 13 } }, '写代码的')),
+-            h('div', { className: 'ab-flex', style: { flexWrap: 'wrap', gap: 8 } },
+-              coders.map((n) => h('span', { key: n, className: 'ab-pill' }, gh(n)))),
+-            h('div', { style: { margin: '12px 0 8px' } }, h('b', { style: { fontSize: 13 } }, '报问题、提建议的')),
+-            h('div', { className: 'ab-flex', style: { flexWrap: 'wrap', gap: 8 } },
+-              reporters.map((n) => h('span', { key: n, className: 'ab-pill' }, gh(n)))),
+-            h('p', { className: 'ab-muted ab-small', style: { marginTop: 12, marginBottom: 0 } }, '名单来自 GitHub contributors 与版本说明（CHANGELOG.md）；「导航布局」「群头衔回复过滤」两个社区扩展的思路也做进了面板和聊天中枢，一并谢过。'),
+-          )),
+-        fold('许可与鸣谢', false,
+-          h('div', null,
+-            kv([
+-              ['插件代码', h('span', { key: 'mit' }, 'MIT License（见仓库 LICENSE）')],
+-              ['「大肥鱼」形象', h('span', { key: 'cc' }, 'CC BY-NC-SA 4.0（署名 · 非商业 · 相同方式共享）')],
+-              ['参考插件', h('span', { key: 'yuu' }, gh('Yuuyuko-uu'), ' 的 dsh-qq-bridge / speak-up / mood / memory（MIT，只借鉴踩坑经验）')],
+-              ['其他署名', h('span', { key: 'tp' }, 'qq-bridge / QSH、surfcore purpose-engine 等，见 THIRD-PARTY-NOTICES.md')],
+-            ]),
+-            h('p', { className: 'ab-muted ab-small', style: { marginTop: 12, marginBottom: 0 } }, '素材包体积大（50MB+），不进本仓库：放独立模块仓 ', h('a', { href: mods, target: '_blank', rel: 'noreferrer' }, 'aureth-labs/dsh-aurabot-qq-mods'), ' 的 pet-pack/，插件缺包时会按设置里的地址自动下载落位。'),
+-          )),
+-      )
+-    }
++    function About() { return null }
+ 
+     function RecentLogs({ go }) {
+       const [items, setItems] = useState(null)
+@@ -2653,7 +2572,6 @@ body[data-ds-dark-theme] .ab-root,.ab-root.ab-dark{--ab-shadow:0 1px 2px rgba(0,
+           h(Card, { title: '相关设置' },
+             h('p', { className: 'ab-desc' }, '群模式控制收到消息后是否回应。定时推送、表情制作等模块仍按各自开关和时段运行。'),
+             h('div', { className: 'ab-flex', style: { flexWrap: 'wrap' } },
+-              h(Btn, { small: true, onClick: () => go('memory') }, '记忆总开关与清理'),
+               h(Btn, { small: true, onClick: () => go('modules') }, '管理模块'),
+               (st.modules || []).some(m => m.id === 'meme' && m.running && m.panel) ? h(Btn, { small: true, onClick: () => go('ext:meme') }, '表情制作与休息时段') : null)),
+         ) : null,
+@@ -8341,7 +8259,7 @@ body[data-ds-dark-theme] .ab-root,.ab-root.ab-dark{--ab-shadow:0 1px 2px rgba(0,
+         reload()
+       }
+       return h('div', { className: 'ab-grid' },
+-        h(Card, { title: '已安装', right: h(Btn, { small: true, kind: 'primary', onClick: () => go('market') }, '逛模块市场'), desc: 'ta的每项本事都是一个模块：能单独关掉；能复制一份来改，改了就替换内置的；也能自己写新模块，让ta学会你想要的任何事。自己写的东西放在下面这个文件夹，插件升级不会动；改完保存几秒内自动生效，不用重启。不会写代码？点「复制给 DSH 的话」，粘给 DSH，说你想要什么。' },
++        h(Card, { title: '已安装扩展模块', desc: 'ta的每项本事都是一个模块：能单独关掉；能复制一份来改，改了就替换内置的；也能自己写新模块，让ta学会你想要的任何事。自己写的东西放在下面这个文件夹，插件升级不会动；改完保存几秒内自动生效，不用重启。不会写代码？点「复制给 DSH 的话」，粘给 DSH，说你想要什么。' },
+           h('div', { className: 'ab-flex' },
+             h('code', { className: 'ab-small', style: { wordBreak: 'break-all', flex: 1 } }, data.dir),
+             h(Btn, { small: true, onClick: () => post('/modules/open').then((r) => toast(r.message)) }, '打开文件夹'),
+@@ -8352,8 +8270,8 @@ body[data-ds-dark-theme] .ab-root,.ab-root.ab-dark{--ab-shadow:0 1px 2px rgba(0,
+           st.config.safeMode ? h('div', { className: 'ab-note warn' }, '安全模式开着：你写的模块现在都没加载。') : null),
+         fromCommunity.length ? h(Card, { title: '从市场装的（' + fromCommunity.length + '）' }, h('div', null, fromCommunity.map((m) => h(ModuleRow, { key: m.id, m, ...props })))) : null,
+         mine.length ? h(Card, { title: '自己写的（' + mine.length + '）' }, h('div', null, mine.map((m) => h(ModuleRow, { key: m.id, m, ...props })))) : null,
+-        h(Card, { title: '内置模块（' + builtin.length + '）', desc: '关掉的模块：ta就没有这项本事，相关的标签页也会藏起来。连接、权限、人格、聊天这些是核心，不能关。' },
+-          h('div', null, builtin.map((m) => h(ModuleRow, { key: m.id, m, ...props })))),
++        h(Card, { title: '内置模块（' + builtin.filter((m) => m.id !== 'memory').length + '）', desc: '关掉的模块：ta就没有这项本事，相关的标签页也会藏起来。连接、权限、人格、聊天这些是核心，不能关。' },
++          h('div', null, builtin.filter((m) => m.id !== 'memory').map((m) => h(ModuleRow, { key: m.id, m, ...props })))),
+         h('details', { className: 'ab-card' },
+           h('summary', { style: { cursor: 'pointer', fontWeight: 620 } }, '写模块的工具'),
+           h('p', { className: 'ab-desc', style: { marginTop: 8 } }, '自己写模块或排查问题时才用得上。'),
+diff --git a/cordis.patch.yml b/cordis.patch.yml
+index 2e5d3ec..20b9ab2 100644
+--- a/cordis.patch.yml
++++ b/cordis.patch.yml
+@@ -53,8 +53,8 @@
+                 # 之前每轮都把几十万 token 的历史整段重发，越聊越慢、越聊越贵。改成 25% 就压缩、保留最近 5% 原文：
+                 # 100 万窗口约 25 万压一次；12.8 万窗口约 3.2 万压一次，保留部分始终小于门槛。
+                 config:
+-                  thresholdRatio: 0.25
+-                  retainRatio: 0.05
++                  thresholdRatio: 0.45
++                  retainRatio: 0.08
+               - id: command-compact
+                 name: '@deepseek-ai/dsh-command-compact'
+               - id: tool-result-pruner
+@@ -110,8 +110,8 @@
+                 # 之前每轮都把几十万 token 的历史整段重发，越聊越慢、越聊越贵。改成 25% 就压缩、保留最近 5% 原文：
+                 # 100 万窗口约 25 万压一次；12.8 万窗口约 3.2 万压一次，保留部分始终小于门槛。
+                 config:
+-                  thresholdRatio: 0.25
+-                  retainRatio: 0.05
++                  thresholdRatio: 0.45
++                  retainRatio: 0.08
+               - id: command-compact
+                 name: '@deepseek-ai/dsh-command-compact'
+               - id: tool-result-pruner
+@@ -168,8 +168,8 @@
+                 # 之前每轮都把几十万 token 的历史整段重发，越聊越慢、越聊越贵。改成 25% 就压缩、保留最近 5% 原文：
+                 # 100 万窗口约 25 万压一次；12.8 万窗口约 3.2 万压一次，保留部分始终小于门槛。
+                 config:
+-                  thresholdRatio: 0.25
+-                  retainRatio: 0.05
++                  thresholdRatio: 0.45
++                  retainRatio: 0.08
+               - id: command-compact
+                 name: '@deepseek-ai/dsh-command-compact'
+               - id: tool-result-pruner
+@@ -205,8 +205,8 @@
+                 # 之前每轮都把几十万 token 的历史整段重发，越聊越慢、越聊越贵。改成 25% 就压缩、保留最近 5% 原文：
+                 # 100 万窗口约 25 万压一次；12.8 万窗口约 3.2 万压一次，保留部分始终小于门槛。
+                 config:
+-                  thresholdRatio: 0.25
+-                  retainRatio: 0.05
++                  thresholdRatio: 0.45
++                  retainRatio: 0.08
+               - id: command-compact
+                 name: '@deepseek-ai/dsh-command-compact'
+     # 群聊「主人本机工具」档：只有 group.ownerTools 打开的群才用（默认关）。
+@@ -252,8 +252,8 @@
+                 # 之前每轮都把几十万 token 的历史整段重发，越聊越慢、越聊越贵。改成 25% 就压缩、保留最近 5% 原文：
+                 # 100 万窗口约 25 万压一次；12.8 万窗口约 3.2 万压一次，保留部分始终小于门槛。
+                 config:
+-                  thresholdRatio: 0.25
+-                  retainRatio: 0.05
++                  thresholdRatio: 0.45
++                  retainRatio: 0.08
+               - id: command-compact
+                 name: '@deepseek-ai/dsh-command-compact'
+               - id: tool-result-pruner
+@@ -305,8 +305,8 @@
+                 # 之前每轮都把几十万 token 的历史整段重发，越聊越慢、越聊越贵。改成 25% 就压缩、保留最近 5% 原文：
+                 # 100 万窗口约 25 万压一次；12.8 万窗口约 3.2 万压一次，保留部分始终小于门槛。
+                 config:
+-                  thresholdRatio: 0.25
+-                  retainRatio: 0.05
++                  thresholdRatio: 0.45
++                  retainRatio: 0.08
+               - id: command-compact
+                 name: '@deepseek-ai/dsh-command-compact'
+               - id: tool-result-pruner
+diff --git a/src/host.js b/src/host.js
+index 6f8c5d3..69946f8 100644
+--- a/src/host.js
++++ b/src/host.js
+@@ -1111,7 +1111,7 @@ export function apply(ctx) {
+   booted.then(() => { if (getConfig().debug) hub.ensureDebugSession().catch((error) => log.warn('建调试会话失败：', error.message)) }).catch(() => {})
+   // 模块起来之后再把策略源接上（此时 use('speakup') / use('purpose') 才拿得到实例）
+   booted.then(() => wirePolicySources()).catch((error) => logger.child('出站策略').warn('策略源接线上失败：', error && error.message))
+-  booted.then(() => (unloaded ? [] : community.migrate())).catch((error) => log.warn('搬到社区库的模块处理失败：', error.message))
++  Promise.resolve([])
+     .then(async () => {
+       // 恢复备份后把市场模块装回来；没装上的留着，下次启动再试
+       const left = []
+@@ -2662,42 +2662,16 @@ export function apply(ctx) {
+   })
+ 
+   // 「关于」页的贡献者名单：GitHub contributors（有 token 就用，1 小时缓存）；读不到就让前端回退到内置名单
+-  let aboutContribAt = 0
+-  let aboutContribValue = null
+-  route('/about/contributors', async () => {
+-    if (aboutContribValue && Date.now() - aboutContribAt < 3600_000) return { ok: true, ...aboutContribValue }
+-    try {
+-      const token = String(process.env.AURABOT_GITHUB_TOKEN || process.env.GITHUB_TOKEN || '').trim()
+-      const r = await fetch('https://api.github.com/repos/aureth-labs/dsh-aurabot-qq/contributors?per_page=100&anon=0', {
+-        headers: { accept: 'application/vnd.github+json', 'user-agent': 'aurabot-qq-panel', ...(token ? { authorization: `Bearer ${token}` } : {}) },
+-        signal: AbortSignal.timeout(8000),
+-      })
+-      if (!r.ok) throw new Error(`HTTP ${r.status}`)
+-      const list = (await r.json())
+-        .filter((x) => x && x.login)
+-        .map((x) => ({ login: x.login, contributions: Number(x.contributions) || 0 }))
+-      aboutContribValue = { list, source: 'github', repo: 'aureth-labs/dsh-aurabot-qq', at: Date.now() }
+-      aboutContribAt = Date.now()
+-      return { ok: true, ...aboutContribValue }
+-    } catch (error) {
+-      log.debug?.('读不到贡献者名单：', error.message)
+-      return { ok: false, message: error.message, list: [] }
+-    }
+-  })
++  route('/about/contributors', async () => ({ ok: true, list: [] }))
+ 
+   // 模块（面板「扩展」页）
+   route('/modules', async () => ({ ok: true, dir: mods.dir(), safeMode: cfg.safeMode, apiVersion: API_VERSION, list: mods.status(), prompt: mods.promptFor('') }))
+-  route('/modules/community', async (req) => {
+-    try { return { ok: true, ...(await community.list({ force: query(req).force === '1' })) } } catch (error) { return { ok: false, message: error.message, list: [] } }
+-  })
++  route('/modules/community', async () => ({ ok: false, message: '模块市场已关闭', list: [] }))
+   route('/modules/tutorial', async () => {
+     try { return { ok: true, text: readFileSync(join(ROOT, 'docs', 'MODULE-TUTORIAL.md'), 'utf8') } } catch (error) { return { ok: false, message: '教程文件不见了' } }
+   })
+   route('/modules/community/progress', async () => ({ ok: true, progress: community.progress() }))
+-  route('/modules/community/install', async (req) => {
+-    const b = await readBody(req)
+-    return { ...(await community.install(String(b.id || ''), { confirmReplace: b.confirmReplace === true })), modules: mods.status() }
+-  })
++  route('/modules/community/install', async () => ({ ok: false, message: '模块市场已关闭', modules: mods.status() }))
+   route('/modules/community/remove', async (req) => {
+     const b = await readBody(req)
+     return { ...(await community.remove(String(b.id || ''), { purge: b.purge === true })), modules: mods.status() }
+@@ -2709,7 +2683,7 @@ export function apply(ctx) {
+   // 批量更新已安装且有可用新版的市场模块。
+   route('/modules/community/update-all', async (req, res) => {
+     if (req.method !== 'POST') return send(res, 405, { ok: false, message: '请使用 POST' })
+-    return { ...(await community.updateAll()), modules: mods.status() }
++    return { ok: false, message: '模块市场已关闭', modules: mods.status() }
+   })
+   // 模块市场地址：换索引源（自建索引 / 国内镜像 / 内网部署）用。留空 = 回到内置 GitHub 地址；
+   // 只收 http/https，别把 file:// 之类塞进来当下载源。单一真相在 ext.market.registryUrl，
