@@ -1,5 +1,9 @@
 # Open Agent Kit (OAK)
 
+[![CI](https://github.com/gpyxcsy/open-agent-kit/actions/workflows/ci.yml/badge.svg)](https://github.com/gpyxcsy/open-agent-kit/actions/workflows/ci.yml)
+[![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
+[![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-3776AB.svg)](requirements.txt)
+
 **企业级多端记忆底座、高精度混合知识检索与预模型权限控制平面（基于 DeepSeek Harness）。**
 
 Open Agent Kit 将 **三层抗遗忘记忆引擎（WAL 事件缓冲 → 独立模型指纹去重提炼 → FSRS 半衰期衰减与混合召回/冷归档）**、**Parent-Child + Overlap 混合知识检索（Milvus HNSW + BM25 + RRF + BGE 精排）**、**Linux/POSIX 式预模型访问控制（`owner / group / other` + `rwx` + TTL `sudo` 临时提权）**、以及 **统一会话压缩与归档闭环** 封装为独立后端核心。任何外部渠道（**QQ 适配器、飞书、贴吧、DSH Web 或自研 Bot/Agent**）无需侵入改造，即可即插即用接入整套能力。
@@ -164,7 +168,8 @@ node --test tests/test_aurabot_philosophy_module.mjs tests/test_oak_qq_bridge.mj
 
 ---
 
-## 六、开源与安全声明
+## 六、开源协议与安全声明
 
+- 本项目采用 **[Apache License 2.0](LICENSE)** 开源协议，允许个人及企业自由使用、修改与商业分发，同时提供明确的专利授权条款。
 - 所有示例配置均使用合成占位符与本地回环地址，严禁将真实 `.env`、`*.key`、`*.sqlite*` 提交到版本库（`tests/test_portal_and_rbac.py` 已内置防泄露静态扫描）。
 - 如果本项目对你的企业知识库或智能体基础设施有所帮助，欢迎提交 Issue 与 Pull Request！
