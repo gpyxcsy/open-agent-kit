@@ -8,7 +8,7 @@ import re
 import sqlite3
 from uuid import uuid4
 
-from mcp_hub.rag_mem_service import Principal
+from mcp_hub.rag_mem_service import MEMORY_POLICY_DEFAULTS, MEMORY_POLICY_RANGES, Principal, normalize_memory_policy_value
 from mcp_hub.security import safe_identifier, unsafe_reason
 
 from .channel_hub import MCP_TARGET_LABELS, load_builtin_presets, preset_catalog_entry
@@ -19,6 +19,7 @@ DEFAULTS = {
     'auto_reply_tieba': False, 'kb_epoch': 0, 'custom_presets': {},
     'compaction_threshold_ratio': 0.45, 'compaction_retain_ratio': 0.08,
     'compaction_sync_archive': True, 'strict_acl': False,
+    **MEMORY_POLICY_DEFAULTS,
 }
 COMPACTION_RANGES = {
     'compaction_threshold_ratio': (0.10, 0.90),
@@ -121,11 +122,23 @@ class ConfigStore:
         with self._connect() as db:
             return {key: json.loads(value) for key, value in db.execute('SELECT key,value FROM config')}
 
+    def get_memory_policy(self):
+        config = self.get_config()
+        return {key: config[key] for key in MEMORY_POLICY_DEFAULTS}
+
+    def save_memory_policy(self, updates):
+        if unknown := updates.keys() - MEMORY_POLICY_DEFAULTS.keys():
+            raise ValueError(f'invalid memory policy fields: {", ".join(sorted(unknown))}')
+        config = self.update_config(updates)
+        return {key: config[key] for key in MEMORY_POLICY_DEFAULTS}
+
     def update_config(self, updates):
         choices = {'rag_mode': {'auto', 'strict', 'off'}, 'chat_model': self.models}
         updates = updates.copy()
         for key, value in updates.items():
-            if key in COMPACTION_RANGES:
+            if key in MEMORY_POLICY_RANGES or key == 'mem_auto_prune_on_write':
+                updates[key] = normalize_memory_policy_value(key, value)
+            elif key in COMPACTION_RANGES:
                 minimum, maximum = COMPACTION_RANGES[key]
                 if type(value) not in (int, float) or not minimum <= value <= maximum:
                     raise ValueError(f'{key} must be a number between {minimum} and {maximum}')
@@ -151,6 +164,8 @@ class ConfigStore:
                 if retain >= threshold:
                     raise ValueError('compaction_retain_ratio must be less than compaction_threshold_ratio')
             db.executemany('UPDATE config SET value=? WHERE key=?', ((json.dumps(value), key) for key, value in updates.items()))
+            if not MEMORY_POLICY_DEFAULTS.keys().isdisjoint(updates):
+                db.execute("UPDATE config SET value=CAST(value AS INTEGER)+1 WHERE key='kb_epoch'")
             return {key: json.loads(value) for key, value in db.execute('SELECT key,value FROM config')}
 
     @staticmethod

@@ -676,6 +676,153 @@ class AdminTests(unittest.TestCase):
                          {'deleted': [original['memory_id']]})
         self.assertEqual(self.store.get_config()['kb_epoch'], 3)
 
+    def test_memory_policy_access_validation_and_persistence(self):
+        url = '/api/memory/policy'
+        batch_url = '/api/memory/batch'
+        client = TestClient(create_app(self.store, self.service, admin_token='test-only', gateway_token='test-gateway'))
+        for path, method, payload in ((url, 'GET', None), (url, 'PUT', {'mem_boost_factor': 2}),
+                                      (batch_url, 'POST', {'action': 'pin', 'user_id': 'alice'})):
+            kwargs = {} if payload is None else {'json': payload}
+            self.assertEqual(client.request(method, path, **kwargs).status_code, 403)
+            for role in ('member', 'reviewer'):
+                headers = {'Authorization': 'Bearer test-gateway', 'Remote-User': 'alice', 'Remote-Groups': role}
+                self.assertEqual(client.request(method, path, headers=headers, **kwargs).status_code, 403)
+            if method != 'GET':
+                for cross_origin in ({'Sec-Fetch-Site': 'cross-site'}, {'Origin': 'https://elsewhere.invalid'}):
+                    blocked = client.request(method, path, headers={**self.auth, **cross_origin}, **kwargs)
+                    self.assertEqual(blocked.status_code, 403)
+                    self.assertEqual(blocked.headers['Cache-Control'], 'no-store')
+
+        defaults = self.client.get(url, headers=self.auth)
+        self.assertEqual(defaults.status_code, 200)
+        self.assertEqual(defaults.headers['Cache-Control'], 'no-store')
+        data = defaults.json()
+        self.assertEqual(len(data['policy']), 11)
+        self.assertEqual(set(data['presets']), {'balanced', 'fast_decay', 'high_retention', 'compact_ops'})
+        self.assertEqual(data['policy'], data['presets']['balanced'])
+        for updates in (
+            {'mem_default_stability_days': 0}, {'mem_deep_stability_days': 366},
+            {'mem_prune_min_score': .81}, {'mem_resident_min_retention': .19}, {'mem_recall_min_score': .91},
+            {'mem_boost_factor': True}, {'mem_deep_boost_factor': .99}, {'mem_cooldown_hours': 169},
+            {'mem_max_items_per_zone': 10.5}, {'mem_max_items_per_zone': 50001},
+            {'mem_default_recall_tokens': 199}, {'mem_auto_prune_on_write': 1}, {'mem_invalid': None},
+            {'mem_default_stability_days': 14, 'mem_recall_min_score': '0.5'},
+        ):
+            with self.subTest(updates=updates):
+                response = self.client.put(url, headers=self.auth, json=updates)
+                self.assertEqual(response.status_code, 422)
+                self.assertEqual(response.headers['Cache-Control'], 'no-store')
+        self.assertEqual(self.store.get_config()['kb_epoch'], 0)
+        updates = data['presets']['fast_decay']
+        self.assertEqual(self.client.put(url, headers=self.auth, json=updates).json()['policy'], updates)
+        reopened = ConfigStore(self.store.path)
+        self.assertEqual(reopened.get_memory_policy(), updates)
+        self.assertEqual(reopened.get_config()['kb_epoch'], 1)
+        self.assertEqual(self.service.runtime_switches()['memory_policy'], updates)
+        self.assertEqual(self.client.put('/api/config', headers=self.auth, json={'mem_default_stability_days': 7})
+                         .json()['mem_default_stability_days'], 7)
+        self.assertEqual(self.client.get(url, headers=self.auth).json()['policy']['mem_default_stability_days'], 7)
+
+    def test_live_memory_policy_drives_retention_recall_and_writes(self):
+        principal = Principal('alice', 'Alice')
+        old = MemoryItem.create('alice', 'old', 'Aging record', now=datetime.now(UTC) - timedelta(days=14),
+                                source_type='user_explicit', utility_score=.1, stability_days=14)
+        self.service.memory.upsert(old, reconcile=False)
+        before = self.client.get('/api/memory/analytics', headers=self.auth).json()
+        self.assertEqual(before['items'][0]['health_state'], 'decaying')
+        updates = {'mem_default_stability_days': 14, 'mem_deep_stability_days': 45, 'mem_prune_min_score': .2,
+                   'mem_boost_factor': 1.5, 'mem_deep_boost_factor': 3, 'mem_cooldown_hours': 0,
+                   'mem_default_recall_tokens': 600, 'mem_max_items_per_zone': 10}
+        response = self.client.put('/api/memory/policy', headers=self.auth, json=updates)
+        self.assertEqual(response.status_code, 200)
+        stored = self.service.memory_remember(principal, 'Calibrated optics')
+        distilled = self.service.distill_and_promote(principal, 'Resolved telemetry')
+        deep = self.service.memory_remember(principal, 'Retained procedure', deep=True)
+        items = {item.memory_id: item for item in self.service.memory.list_items('alice')}
+        for entry, half_life in ((stored, 14.), (distilled, 14.), (deep, 45.)):
+            self.assertEqual(items[entry['memory_id']].stability_days, half_life)
+        self.assertEqual(self.service.retention.archive.count_items('alice'), 1)
+
+        recalled = self.service.memory_recall(principal, 'Calibrated optics')
+        self.assertEqual(recalled['budget_tokens'], 600)
+        self.assertEqual([item['memory_id'] for item in recalled['items']], [stored['memory_id']])
+        refreshed = {item.memory_id: item for item in self.service.memory.list_items('alice')}[stored['memory_id']]
+        self.assertEqual((refreshed.stability_days, refreshed.access_count), (21., 1))
+        manual = self.client.put(f"/api/memory/{stored['memory_id']}", params={'user_id': 'alice'}, headers=self.auth,
+                                 json={'stability_days': 30, 'reinforce_now': True}).json()
+        self.assertEqual((manual['stability_days'], manual['access_count']), (45., 2))
+
+        report = self.client.get('/api/memory/analytics', headers=self.auth).json()
+        self.assertEqual(report['policy'], response.json()['policy'])
+        formula = report['formula']
+        self.assertEqual([formula[key] for key in ('default_prune_min_score', 'default_cooldown_hours',
+                                                 'default_boost', 'deep_boost')], [.2, 0, 1.5, 3])
+        aged = next(item for item in report['items'] if item['memory_id'] == old.memory_id)
+        self.assertEqual((aged['health_state'], aged['days_to_threshold']), ('at_risk', 0))
+        self.assertEqual(report['decay_buckets'][-1], {'min': 0, 'max': .2, 'count': 1})
+        for url in ('/api/retention/prune', '/api/memory/archive-now'):
+            with self.subTest(url=url):
+                scope = {'user_id': 'alice', 'zone': 'old'}
+                self.service.memory.upsert(old, reconcile=False)
+                self.assertEqual(self.client.post(url, headers=self.auth, json={**scope, 'min_score': 0}).json()['deleted'], [])
+                self.assertEqual(self.client.post(url, headers=self.auth, json=scope).json()['deleted'], [old.memory_id])
+
+    def test_memory_policy_limits_recall_and_auto_prunes_only_over_capacity(self):
+        principal = Principal('alice', 'Alice')
+        self.store.save_memory_policy({'mem_recall_min_score': .9, 'mem_resident_min_retention': .2,
+                                       'mem_auto_prune_on_write': True, 'mem_max_items_per_zone': 10})
+        stored = self.service.memory_remember(principal, 'Redis daemon migration', zone='context')
+        self.assertFalse(self.service.memory_recall(principal, 'Redis', zone='context')['items'])
+        resident = self.service.memory_recall(principal, '*', include_pinned=True, zone='context')
+        self.assertEqual([item['memory_id'] for item in resident['items']], [stored['memory_id']])
+        for index in range(9):
+            self.service.memory_remember(principal, f'Context note {index}', zone='context')
+        self.assertEqual(len(self.service.memory.list_items('alice', 'context')), 10)
+        self.service.distill_and_promote(principal, 'Verified capacity observation', zone='context')
+        self.assertEqual(len(self.service.memory.list_items('alice', 'context')), 10)
+        self.assertEqual(self.service.retention.archive.count_items('alice'), 1)
+
+    def test_memory_batch_actions_validation_and_epoch(self):
+        url = '/api/memory/batch'
+        first = MemoryItem.create('alice', 'context', 'Unique batch target', stability_days=14)
+        second = MemoryItem.create('bob', 'personal', 'Cross-owner batch target', stability_days=14)
+        untouched = MemoryItem.create('alice', 'personal', 'Outside batch scope', stability_days=14)
+        for item in (first, second, untouched):
+            self.service.memory.upsert(item, reconcile=False)
+
+        def apply(action, **target):
+            response = self.client.post(url, headers=self.auth, json={'action': action, **target})
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(response.headers['Cache-Control'], 'no-store')
+            self.assertEqual(set(response.json()), {'updated', 'deleted', 'promoted', 'failed'})
+            return response.json()
+
+        for payload in ({'action': 'unknown', 'user_id': 'alice'}, {'action': 'pin', 'memory_ids': ['../x']},
+                        {'action': 'pin', 'zone': 'context'}, {'action': 'pin', 'memory_ids': []},
+                        {'action': 'pin', 'user_id': 'alice', 'zone': '../x'},
+                        {'action': 'set_stability', 'user_id': 'alice'},
+                        {'action': 'set_stability', 'user_id': 'alice', 'stability_days': 366}):
+            self.assertEqual(self.client.post(url, headers=self.auth, json=payload).status_code, 422)
+        self.assertEqual(self.store.get_config()['kb_epoch'], 0)
+
+        scope = {'user_id': 'alice', 'zone': 'context'}
+        ids = [first.memory_id, second.memory_id]
+        self.assertEqual(apply('set_stability', **scope, stability_days=30)['updated'], [first.memory_id])
+        self.assertEqual(self.service.memory.list_items('alice', 'context')[0].stability_days, 30.)
+        self.assertEqual(self.service.memory.list_items('alice', 'personal')[0].stability_days, 14.)
+        pinned = apply('pin', memory_ids=[*ids, first.memory_id, 'missing'])
+        self.assertEqual(pinned['updated'], ids)
+        self.assertEqual(pinned['failed'], [{'memory_id': 'missing', 'reason': 'not_found'}])
+        self.assertTrue(self.service.memory.list_items('alice', 'context')[0].is_pinned)
+        self.assertEqual(apply('unpin', **scope)['updated'], [first.memory_id])
+        self.assertFalse(self.service.memory.list_items('alice', 'context')[0].is_pinned)
+        self.assertEqual(apply('archive', memory_ids=ids)['promoted'], ids)
+        self.assertEqual(apply('archive', memory_ids=ids)['promoted'], [])
+        self.assertEqual(self.service.retention.archive.count_items(), 2)
+        self.assertEqual(apply('delete', memory_ids=ids)['deleted'], ids)
+        self.assertEqual(self.service.memory.list_items('alice'), [untouched])
+        self.assertEqual(self.store.get_config()['kb_epoch'], 5)
+
     def test_memory_index_requires_admin(self):
         client = TestClient(create_app(self.store, self.service, admin_token='test-only', gateway_token='test-gateway'))
         for path in ('/api/memory/summary', '/api/memory/all'):

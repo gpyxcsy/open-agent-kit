@@ -1034,6 +1034,25 @@ progress.combined::-moz-progress-bar { background: linear-gradient(90deg, var(--
 
 .probe-bar output { text-align: right; color: var(--text); font-size: 11.5px; font-weight: 600; }
 
+.policy-sheet { padding: 22px 24px; }
+.policy-controls { min-width: 0; margin: 0; padding: 0; border: 0; display: grid; gap: 16px; }
+.policy-controls legend { padding: 0 0 10px; font-weight: 700; }
+.policy-controls .form-error:empty { display: none; }
+.policy-presets, .policy-fields { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.policy-presets button { display: grid; white-space: normal; text-align: left; justify-content: start; }
+.policy-presets small { color: var(--muted); font-family: var(--mono); font-weight: 500; }
+.policy-actions, .batch-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.batch-toolbar { padding: 12px 0; border-top: 1px solid var(--line); }
+.batch-toolbar input[type="number"] { width: 7em; }
+.batch-toolbar output { color: var(--muted); font-size: 12px; margin-right: auto; }
+.record-check { margin: 0 8px 0 0; vertical-align: middle; accent-color: var(--primary); }
+@media (max-width: 920px) {
+  .policy-presets, .policy-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 480px) {
+  .policy-presets, .policy-fields { grid-template-columns: 1fr; }
+}
+
 /* Workbench Sheet */
 .workbench-sheet {
   background: var(--surface);
@@ -1265,7 +1284,7 @@ dialog::backdrop {
 
 @media (max-width: 780px) {
   .shell { padding: 12px 14px 48px; }
-  .guide-grid, .sim-grid, .filters-row, .probe-form, .probe-result, .dialog-grid { grid-template-columns: 1fr; }
+  .guide-grid, .sim-grid:not(.policy-fields), .filters-row, .probe-form, .probe-result, .dialog-grid { grid-template-columns: 1fr; }
   .ring-wrap { flex-direction: column; align-items: stretch; }
   #ring { margin: 0 auto; }
 }
@@ -1298,6 +1317,7 @@ dialog::backdrop {
       <a class="nav-pill" href="/channels">多端接入</a>
       <a class="nav-pill" href="#analysis">衰减动力学</a>
       <a class="nav-pill" href="#probe">召回探针</a>
+      <a class="nav-pill" href="#policy">策略调参</a>
       <a class="nav-pill" href="#workbench">记忆工作台</a>
     </nav>
 
@@ -1355,11 +1375,11 @@ dialog::backdrop {
           </article>
           <article class="guide-card">
             <h3>02 · 五重混合召回</h3>
-            <p>串联 <code>TF-IDF</code> + <code>Mem0 向量</code> + <code>RRF 融合</code> + <code>BGE 精排</code> + 常驻置顶底座（<code>retention ≥ 0.7</code> 或人工置顶）。</p>
+            <p>串联 <code>TF-IDF</code> + <code>Mem0 向量</code> + <code>RRF 融合</code> + <code>BGE 精排</code> + 常驻置顶底座（满足策略中的常驻唤醒阈值或人工置顶）。</p>
           </article>
           <article class="guide-card">
             <h3>03 · FSRS 生命周期</h3>
-            <p>初始权重：<code>verified_case 1.0</code> / <code>user_explicit 0.8</code> / <code>auto_distilled 0.3</code> / <code>chitchat 0.02</code>。强化半衰期 <code>×1.6</code>，低于 <code>0.12</code> 淘汰。</p>
+            <p>初始权重：<code>verified_case 1.0</code> / <code>user_explicit 0.8</code> / <code>auto_distilled 0.3</code> / <code>chitchat 0.02</code>。强化倍率与淘汰线由当前全局策略决定。</p>
           </article>
           <article class="guide-card">
             <h3>04 · 观测与主动归档</h3>
@@ -1497,6 +1517,47 @@ dialog::backdrop {
       </div>
     </section>
 
+    <section id="policy">
+      <div class="editorial-head">
+        <div>
+          <h2 class="editorial-title">策略引擎 · 记忆自定义参数</h2>
+        </div>
+        <p class="editorial-sub">保存后全局生效。调整已有记忆的半衰期可使用工作台的批量操作。</p>
+      </div>
+      <form id="policy-form" class="hairline-sheet policy-sheet">
+        <fieldset id="policy-controls" class="policy-controls" disabled>
+          <legend>一键场景模板</legend>
+          <div class="sim-grid policy-presets" aria-label="场景模板">
+            <button type="button" data-preset="balanced">均衡科研（默认 30d）<small>30d / 90d · 0.12 · ×1.6 · 500 条</small></button>
+            <button type="button" data-preset="fast_decay">敏捷运维 / 短效排障（14d）<small>14d / 45d · 0.18 · ×1.4 · 300 条 · 写入后整理</small></button>
+            <button type="button" data-preset="compact_ops">高频降噪 / 省 Token（7d）<small>7d / 30d · 0.25 · ×1.3 · 200 条 · 800 tokens</small></button>
+            <button type="button" data-preset="high_retention">长期归档 / 知识沉淀（60d）<small>60d / 180d · 0.08 · ×1.8 · 2000 条</small></button>
+          </div>
+          <div class="sim-grid policy-fields">
+            <label>普通记忆半衰期（天）<input name="mem_default_stability_days" type="number" min="1" max="365" step="any" required></label>
+            <label>深度 / 置顶记忆半衰期（天）<input name="mem_deep_stability_days" type="number" min="1" max="365" step="any" required></label>
+            <label>淘汰阈值（0.01–0.80）<input name="mem_prune_min_score" type="number" min="0.01" max="0.80" step="any" required></label>
+            <label>常驻唤醒阈值（0.20–0.99）<input name="mem_resident_min_retention" type="number" min="0.20" max="0.99" step="any" required></label>
+            <label>语义召回门槛（0.01–0.90）<input name="mem_recall_min_score" type="number" min="0.01" max="0.90" step="any" required></label>
+            <label>强化倍率（×1.0–5.0）<input name="mem_boost_factor" type="number" min="1" max="5" step="any" required></label>
+            <label>深度强化倍率（×1.0–5.0）<input name="mem_deep_boost_factor" type="number" min="1" max="5" step="any" required></label>
+            <label>强化冷却时间（小时）<input name="mem_cooldown_hours" type="number" min="0" max="168" step="any" required></label>
+            <label>单作用域活跃条数上限<input name="mem_max_items_per_zone" type="number" min="10" max="50000" step="1" required></label>
+            <label>默认召回 Token 预算<input name="mem_default_recall_tokens" type="number" min="200" max="4000" step="1" required></label>
+          </div>
+          <div class="checks-row">
+            <label><input name="mem_auto_prune_on_write" type="checkbox"> 写入后超限自动淘汰</label>
+          </div>
+          <div class="policy-actions">
+            <button type="submit" class="primary">保存全局记忆策略</button>
+            <button id="policy-reset" type="button">恢复默认（30d）</button>
+            <output id="policy-status" class="muted" role="status"></output>
+          </div>
+          <div id="policy-error" class="form-error" role="alert"></div>
+        </fieldset>
+      </form>
+    </section>
+
     <section id="workbench">
       <div class="editorial-head">
         <div>
@@ -1504,6 +1565,7 @@ dialog::backdrop {
           <h2 class="editorial-title">记忆生命周期工作台</h2>
         </div>
         <div class="topbar-actions">
+          <button id="export-memory" type="button">导出 JSON 快照</button>
           <button id="archive-scope" type="button">立即归档当前范围</button>
           <button id="open-prune" type="button" class="danger">淘汰扫描</button>
           <button id="new-item" type="button" class="primary">新增记忆</button>
@@ -1532,6 +1594,17 @@ dialog::backdrop {
           </div>
         </div>
 
+        <div class="batch-toolbar" role="group" aria-label="批量记忆操作">
+          <button id="check-page" type="button">全选当前页</button>
+          <button id="clear-checks" type="button">清除勾选</button>
+          <output id="batch-target" aria-live="polite"></output>
+          <input id="batch-stability" type="number" min="0.1" max="365" step="any" value="30" required aria-label="批量半衰期（天）">
+          <button type="button" data-batch-action="set_stability">批量改半衰期</button>
+          <button type="button" data-batch-action="pin">批量置顶</button>
+          <button type="button" data-batch-action="unpin">批量取消置顶</button>
+          <button type="button" data-batch-action="archive">批量归档</button>
+          <button type="button" data-batch-action="delete" class="danger">批量删除</button>
+        </div>
         <div class="table-wrap">
           <table>
             <thead>
@@ -1543,7 +1616,7 @@ dialog::backdrop {
                 <th>访问</th>
                 <th>闲置</th>
                 <th>当前保留分</th>
-                <th>距淘汰线</th>
+                <th id="record-threshold">距淘汰线</th>
                 <th>操作</th>
               </tr>
             </thead>
@@ -1595,7 +1668,7 @@ dialog::backdrop {
     </div>
     <label>
       半衰期（天）
-      <input name="stability_days" type="number" min="0.1" step="0.1" required>
+      <input name="stability_days" type="number" min="0.1" step="any" required>
       <input id="stability-slider" type="range" min="1" max="365" step="0.5" aria-label="半衰期滑块">
     </label>
     <div class="checks-row">
@@ -1616,7 +1689,7 @@ dialog::backdrop {
     <button id="close-prune" type="button" class="ghost">✕</button>
   </div>
   <form id="prune-form" class="dialog-body">
-    <p class="muted" style="margin:0;font-size:12.5px">扫描指定所有者与分区中低于淘汰阈值（0.12）的非置顶记忆，并将其自动晋升至 Markdown 冷归档。</p>
+    <p id="prune-description" class="muted" style="margin:0;font-size:12.5px"></p>
     <div class="dialog-grid">
       <label>
         所有者 ID
@@ -1661,10 +1734,18 @@ const sources = {
   auto_distilled: ['自动蒸馏', 30, 0.85, palette.violet],
   chitchat: ['闲聊', 30, 0, palette.amber]
 };
-const bucketNames = ['≥0.80', '0.50–0.80', '0.25–0.50', '0.12–0.25', '<0.12'];
+const bucketLabel = ({ min, max }) => max === null ? `≥${fixed(min)}`
+  : min === 0 ? `<${fixed(max)}` : `${fixed(min)}–${fixed(max)}`;
 const bucketColors = [palette.green, palette.blue, palette.violet, palette.amber, palette.red];
 const editForm = $('edit-form');
+const policyForm = $('policy-form');
+const batchButtons = Array.from(document.querySelectorAll('[data-batch-action]'));
+const checkedMemories = new Set();
 const pageSize = 10;
+let policyPresets;
+let policyDirty = false;
+let policySaving = false;
+let batchRunning = false;
 let credential = '';
 let snapshot;
 let selectedId;
@@ -1723,6 +1804,13 @@ function setConnection(state, label) {
 function signIn() {
   credential = '';
   snapshot = undefined;
+  policyPresets = undefined;
+  policyDirty = false;
+  policyForm.reset();
+  $('policy-controls').disabled = true;
+  $('policy-status').textContent = '';
+  $('policy-error').textContent = '';
+  checkedMemories.clear();
   selectedId = previousItem = editingItem = undefined;
   scopeData = undefined;
   chartSeries = [];
@@ -1809,6 +1897,7 @@ const num = value => Number(value).toLocaleString('zh-CN');
 const owner = () => $('owner-filter').value;
 const itemPath = item => `/api/memory/${encodeURIComponent(item.memory_id)}?${new URLSearchParams({ user_id: item.user_id })}`;
 const currentRows = () => (snapshot?.items || []).filter(item => !owner() || item.user_id === owner());
+const memoryKey = item => `${item.user_id}\0${item.memory_id}`;
 
 function animateValue(element, target, formatter, duration = 460) {
   if (reducedMotion.matches || !Number.isFinite(target)) {
@@ -1871,7 +1960,7 @@ function renderMetrics(rows, scoped) {
     ['冷归档快照', summary.archive_count, v => num(Math.round(v)), 'Markdown 持久化'],
     ['置顶永固', summary.pinned, v => num(Math.round(v)), '人工置顶豁免'],
     ['活跃健康率', healthRate, v => `${fixed(v, 1)}%`, '健康与淘汰豁免'],
-    ['低保留分记忆', summary.decaying_count, v => num(Math.round(v)), '低于 0.25 风险区'],
+    ['低保留分记忆', summary.decaying_count, v => num(Math.round(v)), `低于 ${fixed((scoped || snapshot).decay_buckets[3].max)} · 淘汰线 ${fixed((scoped || snapshot).formula.default_prune_min_score)}`],
     ['平均半衰期', summary.avg_stability_days, v => `${fixed(v, 1)} d`, '指数衰减时间尺度'],
     ['平均保留分', summary.avg_score, v => fixed(v, 3), '当前快照均值'],
     ['后端同步', null, () => snapshot.backend === 'mem0' ? 'Mem0 已配置' : 'SQLite 本地', snapshot.collection]
@@ -1885,7 +1974,7 @@ function renderMetrics(rows, scoped) {
   }));
 }
 
-function renderTable() {
+function filteredRows() {
   const key = $('keyword').value.trim().toLowerCase();
   const filter = $('state-filter').value;
   const sort = {
@@ -1894,10 +1983,16 @@ function renderTable() {
     stability_desc: (a, b) => b.stability_days - a.stability_days,
     recent: (a, b) => Date.parse(b.last_accessed_at) - Date.parse(a.last_accessed_at)
   }[$('sort').value];
-  const rows = currentRows()
+  return currentRows()
     .filter(item => (!filter || item.health_state === filter) &&
       (!key || [item.content, item.memory_id, item.zone, item.source_type].some(text => text.toLowerCase().includes(key))))
     .sort(sort);
+}
+
+function renderTable() {
+  const rows = filteredRows();
+  const available = new Set(rows.map(memoryKey));
+  for (const key of checkedMemories) if (!available.has(key)) checkedMemories.delete(key);
   page = Math.max(0, Math.min(page, Math.ceil(rows.length / pageSize) - 1));
   const start = page * pageSize;
   const visible = rows.slice(start, start + pageSize);
@@ -1912,20 +2007,42 @@ function renderTable() {
   $('table-count').textContent = visible.length ? `${start + 1}–${start + visible.length} / ${num(rows.length)} 条` : '当前筛选无记录';
   $('previous').disabled = page === 0;
   $('next').disabled = start + visible.length >= rows.length;
+  renderBatchControls(rows, visible);
+}
+
+function renderBatchControls(rows = filteredRows(), visible = rows.slice(page * pageSize, (page + 1) * pageSize)) {
+  $('batch-target').textContent = checkedMemories.size
+    ? `已勾选 ${num(checkedMemories.size)} 条`
+    : `未勾选 · 当前筛选 ${num(rows.length)} 条`;
+  $('check-page').disabled = batchRunning || !visible.some(item => !checkedMemories.has(memoryKey(item)));
+  $('clear-checks').disabled = batchRunning || !checkedMemories.size;
+  $('export-memory').disabled = !rows.length;
+  $('batch-stability').disabled = batchRunning || !rows.length;
+  for (const control of batchButtons) control.disabled = batchRunning || !rows.length;
+  for (const check of $('records').querySelectorAll('.record-check')) check.disabled = batchRunning;
 }
 
 function renderRow(item) {
   const row = node('tr');
   row.dataset.selected = String(selectedId === item.memory_id);
   row.addEventListener('click', event => {
-    if (event.target.closest('button')) return;
+    if (event.target.closest('button, input')) return;
     selectItem(item.memory_id, true);
   });
   const identity = node('td');
   const id = button(item.memory_id.slice(0, 10), () => selectItem(item.memory_id, true), 'record-id mono');
   id.title = item.memory_id;
   id.setAttribute('aria-label', `观测记忆 ${item.memory_id}`);
-  identity.append(id, node('small', `${item.user_id} · ${item.zone}`, 'mono'));
+  const check = node('input', undefined, 'record-check');
+  check.type = 'checkbox';
+  check.checked = checkedMemories.has(memoryKey(item));
+  check.setAttribute('aria-label', `勾选记忆 ${item.user_id} / ${item.memory_id}`);
+  check.addEventListener('change', () => {
+    if (check.checked) checkedMemories.add(memoryKey(item));
+    else checkedMemories.delete(memoryKey(item));
+    renderBatchControls();
+  });
+  identity.append(check, id, node('small', `${item.user_id} · ${item.zone}`, 'mono'));
 
   const content = node('td', undefined, 'content');
   content.append(node('div', item.content.length > 64 ? item.content.slice(0, 64) + '…' : item.content, 'preview'));
@@ -2067,9 +2184,12 @@ function sampleSeries(name, color, models) {
 
 function renderModelData() {
   const formula = snapshot.formula;
+  $('record-threshold').textContent = `距淘汰线 ${fixed(formula.default_prune_min_score)}`;
+  $('prune-description').textContent = `淘汰低于 ${fixed(formula.default_prune_min_score)} 的非豁免记忆，并对每个作用域应用 ${num(snapshot.policy.mem_max_items_per_zone)} 条上限。符合晋升条件的记忆将保存到 Markdown 冷归档。`;
   const values = [
     ['淘汰线', fixed(formula.default_prune_min_score)],
     ['强化倍率', `×${formula.default_boost}`],
+    ['深度强化倍率', `×${formula.deep_boost}`],
     ['冷却窗口', `${formula.default_cooldown_hours} 小时`],
     ['半衰期上限', `${formula.max_stability_days} 天`],
     ['快照时刻', new Date(snapshot.as_of).toLocaleTimeString('zh-CN', { hour12: false })],
@@ -2083,8 +2203,14 @@ function renderModelData() {
   editForm.elements.stability_days.max = $('stability-slider').max = $('sim-half').max = $('sim-slider').max = formula.max_stability_days;
 }
 
+function initialHalfLife(source) {
+  return snapshot.policy[source === 'verified_case' ? 'mem_deep_stability_days' : 'mem_default_stability_days'];
+}
+
 function resetSimulation() {
-  const [, half, utility] = sources[$('sim-source').value];
+  const source = $('sim-source').value;
+  const [, , utility] = sources[source];
+  const half = initialHalfLife(source);
   $('sim-half').value = $('sim-slider').value = half;
   $('sim-utility').value = utility;
   $('sim-visits').value = 0;
@@ -2139,7 +2265,8 @@ function buildCurves(animate = true) {
     }
     $('curve-caption').textContent = `${item.user_id} / ${item.zone} · ${item.memory_id}（点击下方工作台任意行可切换对比样本）`;
   } else {
-    for (const [source, [label, half, utility, color]] of Object.entries(sources)) {
+    for (const [source, [label, , utility, color]] of Object.entries(sources)) {
+      const half = initialHalfLife(source);
       chartSeries.push(sampleSeries(`${label} ${half} d`, color, [{ half, age: 0, base: scoreBase(source, utility, 0), exempt: source === 'verified_case' }]));
     }
     const fields = ['sim-half', 'sim-utility', 'sim-visits'].map($);
@@ -2276,8 +2403,9 @@ function showBucket(index, description) {
   tip.hidden = index === null;
   if (tip.hidden) return;
   const width = $('histogram').clientWidth;
-  tip.replaceChildren(node('strong', bucketNames[index]), node('span', description));
-  tip.style.left = `${Math.max(6, Math.min(width * (index + 0.5) / bucketNames.length - tip.offsetWidth / 2, width - tip.offsetWidth - 6))}px`;
+  const buckets = scopeData.decay_buckets;
+  tip.replaceChildren(node('strong', bucketLabel(buckets[index])), node('span', description));
+  tip.style.left = `${Math.max(6, Math.min(width * (index + 0.5) / buckets.length - tip.offsetWidth / 2, width - tip.offsetWidth - 6))}px`;
 }
 
 function drawHistogramOnly(data) {
@@ -2317,7 +2445,7 @@ function drawHistogramOnly(data) {
     ctx.fillStyle = active ? bucketColors[i] : palette.ink;
     ctx.fillText(num(count), (i + 0.5) * step, y0 - 8);
     ctx.fillStyle = active ? bucketColors[i] : palette.muted;
-    ctx.fillText(bucketNames[i], (i + 0.5) * step, height - 9, step - 4);
+    ctx.fillText(bucketLabel(data.decay_buckets[i]), (i + 0.5) * step, height - 9, step - 4);
   });
 }
 
@@ -2380,8 +2508,9 @@ function drawDistribution(data, animate = false) {
   $('bucket-legend').replaceChildren(...counts.map((count, i) => {
     const detail = `${num(count)} 条 · ${fixed(100 * count / total, 1)}%`;
     const control = button('', () => showBucket(i, detail));
-    control.setAttribute('aria-label', `${bucketNames[i]}：${detail}`);
-    control.append(node('strong', bucketNames[i]), node('span', `${fixed(100 * count / total, 1)}%`));
+    const label = bucketLabel(data.decay_buckets[i]);
+    control.setAttribute('aria-label', `${label}：${detail}`);
+    control.append(node('strong', label), node('span', `${fixed(100 * count / total, 1)}%`));
     control.addEventListener('focus', () => showBucket(i, detail));
     control.addEventListener('blur', () => showBucket(null));
     return control;
@@ -2416,7 +2545,10 @@ function drawDistribution(data, animate = false) {
 
 let scopeData;
 async function renderScope(resetPage = true) {
-  if (resetPage) page = 0;
+  if (resetPage) {
+    checkedMemories.clear();
+    page = 0;
+  }
   const userId = owner();
   renderOwnerPills();
   if (selectedId && !currentRows().some(item => item.memory_id === selectedId)) selectedId = previousItem = undefined;
@@ -2432,15 +2564,116 @@ async function renderScope(resetPage = true) {
 
 async function refresh() {
   const version = ++loadVersion;
-  const data = await api('/api/memory/analytics');
+  const [data, policyData] = await Promise.all([api('/api/memory/analytics'), api('/api/memory/policy')]);
   if (version !== loadVersion) return;
+  const previousPolicy = snapshot?.policy;
   snapshot = data;
+  policyPresets = policyData.presets;
+  if (!policyDirty) fillPolicy(policyData.policy);
+  $('policy-controls').disabled = policySaving;
+  if (previousPolicy?.mem_default_stability_days !== data.policy.mem_default_stability_days ||
+      previousPolicy?.mem_deep_stability_days !== data.policy.mem_deep_stability_days) resetSimulation();
   $('login').hidden = true;
   $('dashboard').hidden = false;
   triggerTelemetryStrip();
   renderModelData();
   renderOwners();
   await renderScope(false);
+}
+
+function fillPolicy(policy) {
+  for (const [name, value] of Object.entries(policy)) {
+    const input = policyForm.elements.namedItem(name);
+    if (input.type === 'checkbox') input.checked = value;
+    else input.value = value;
+  }
+}
+
+function applyPreset(preset) {
+  fillPolicy(policyPresets[preset]);
+  policyDirty = true;
+  $('policy-error').textContent = '';
+  $('policy-status').textContent = '模板已填入，保存后生效。';
+}
+
+async function savePolicy() {
+  if (policySaving) return;
+  const updates = {};
+  for (const input of policyForm.querySelectorAll('input[name]')) {
+    const value = input.type === 'checkbox' ? input.checked : input.valueAsNumber;
+    if (value !== snapshot.policy[input.name]) updates[input.name] = value;
+  }
+  policySaving = true;
+  $('policy-controls').disabled = true;
+  try {
+    const result = await api('/api/memory/policy', 'PUT', updates);
+    policyDirty = false;
+    fillPolicy(result.policy);
+    $('policy-status').textContent = '全局策略已保存。';
+    await refresh();
+  } finally {
+    policySaving = false;
+    $('policy-controls').disabled = !snapshot;
+  }
+}
+
+async function runBatch(control) {
+  if (batchRunning) return;
+  const action = control.dataset.batchAction;
+  const rows = filteredRows().filter(item => !checkedMemories.size || checkedMemories.has(memoryKey(item)));
+  if (!rows.length) return;
+  const input = $('batch-stability');
+  if (action === 'set_stability' && !input.reportValidity()) return;
+  const range = checkedMemories.size ? '已勾选' : '当前筛选范围内的全部';
+  const note = action === 'delete' ? '。此操作将永久删除活跃记忆' : '';
+  if (!window.confirm(`${control.textContent} ${range} ${num(rows.length)} 条记忆${note}？`)) return;
+  const body = { action };
+  if (action === 'set_stability') body.stability_days = input.valueAsNumber;
+  const owners = new Map();
+  for (const item of rows) {
+    if (!owners.has(item.user_id)) owners.set(item.user_id, []);
+    owners.get(item.user_id).push(item.memory_id);
+  }
+  const counts = { updated: 0, deleted: 0, promoted: 0, failed: 0 };
+  const resultText = () => `修改 ${counts.updated} · 删除 ${counts.deleted} · 新增归档 ${counts.promoted} · 失败 ${counts.failed}`;
+  batchRunning = true;
+  renderBatchControls();
+  try {
+    for (const [user_id, ids] of owners) {
+      for (let offset = 0; offset < ids.length; offset += 1000) {
+        const result = await api('/api/memory/batch', 'POST', { ...body, user_id, memory_ids: ids.slice(offset, offset + 1000) });
+        for (const key of Object.keys(counts)) counts[key] += result[key].length;
+      }
+    }
+    checkedMemories.clear();
+    await refresh();
+    status(resultText(), counts.failed > 0);
+  } catch (error) {
+    if (snapshot) await refresh().catch(() => {});
+    throw new Error(`${error.message} · 已返回结果 ${resultText()}`);
+  } finally {
+    batchRunning = false;
+    if (snapshot) renderTable();
+  }
+}
+
+function exportMemories() {
+  const data = {
+    as_of: snapshot.as_of,
+    collection: snapshot.collection,
+    policy: snapshot.policy,
+    formula: snapshot.formula,
+    projection_days: snapshot.projection_days,
+    filters: { user_id: owner() || null, health_state: $('state-filter').value || null, keyword: $('keyword').value.trim() },
+    items: filteredRows()
+  };
+  const link = node('a');
+  link.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
+  link.download = `oak-memory-${snapshot.as_of.slice(0, 10)}.json`;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 }
 
 function openEditor(item) {
@@ -2453,7 +2686,7 @@ function openEditor(item) {
     content: '',
     source_type: 'auto_distilled',
     utility_score: 0.5,
-    stability_days: 30,
+    stability_days: snapshot.policy.mem_default_stability_days,
     ...item
   })) {
     const field = fields.namedItem(name);
@@ -2626,7 +2859,6 @@ async function probe() {
 $('source-options').replaceChildren(...Object.entries(sources).map(([key, [label]]) => option(`${label} · ${key}`, key)));
 $('sim-source').replaceChildren(...Object.entries(sources).map(([key, [label]]) => option(label, key)));
 $('sim-source').value = 'auto_distilled';
-resetSimulation();
 
 $('login-form').addEventListener('submit', run(async () => {
   credential = $('secret').value.trim();
@@ -2639,6 +2871,25 @@ $('refresh').addEventListener('click', run(async () => {
   status('已刷新观测快照。');
 }));
 $('owner-filter').addEventListener('change', run(() => renderScope()));
+policyForm.addEventListener('submit', run(savePolicy, 'policy-error'));
+policyForm.addEventListener('input', () => {
+  policyDirty = true;
+  $('policy-status').textContent = '有未保存的修改。';
+});
+for (const control of policyForm.querySelectorAll('[data-preset]')) {
+  control.addEventListener('click', () => applyPreset(control.dataset.preset));
+}
+$('policy-reset').addEventListener('click', () => applyPreset('balanced'));
+$('check-page').addEventListener('click', () => {
+  for (const item of filteredRows().slice(page * pageSize, (page + 1) * pageSize)) checkedMemories.add(memoryKey(item));
+  renderTable();
+});
+$('clear-checks').addEventListener('click', () => {
+  checkedMemories.clear();
+  renderTable();
+});
+for (const control of batchButtons) control.addEventListener('click', run(() => runBatch(control)));
+$('export-memory').addEventListener('click', run(exportMemories));
 for (const id of ['sort', 'state-filter', 'keyword']) {
   $(id).addEventListener('input', () => {
     page = 0;
@@ -2698,9 +2949,10 @@ $('trajectory').addEventListener('pointermove', event => {
 });
 $('trajectory').addEventListener('pointerleave', () => { hoverDay = null; drawTrajectory(); });
 $('histogram').addEventListener('pointermove', event => {
-  const box = $('histogram').getBoundingClientRect();
-  const index = Math.max(0, Math.min(bucketNames.length - 1, Math.floor((event.clientX - box.left) / box.width * bucketNames.length)));
   if (!scopeData?.summary.total) return;
+  const box = $('histogram').getBoundingClientRect();
+  const length = scopeData.decay_buckets.length;
+  const index = Math.max(0, Math.min(length - 1, Math.floor((event.clientX - box.left) / box.width * length)));
   const count = scopeData.decay_buckets[index].count;
   showBucket(index, `${num(count)} 条 · ${fixed(100 * count / scopeData.summary.total, 1)}%`);
 });

@@ -2,15 +2,20 @@
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from hashlib import sha256
+from inspect import signature
 from itertools import groupby
 import json
+import logging
 import math
 import os
 import re
 from threading import RLock
 
 from .context_cache import ContextManager, Evidence, HotCache, Turn, estimate_tokens, should_refresh_rag
-from .retention import DEEP_BOOST, MemoryItem, retention_score
+from .retention import (
+    DEEP_BOOST, DEFAULT_BOOST, DEFAULT_COOLDOWN_HOURS, DEFAULT_PRUNE_MIN_SCORE, MAX_STABILITY_DAYS,
+    MemoryItem, retention_score,
+)
 from .security import canonical, redact, safe_identifier, sanitize_comments, unsafe_reason
 
 DOCS_COLLECTION = 'kb_docs_v1'
@@ -20,8 +25,45 @@ PHILOSOPHY_EVIDENCE_TOKENS = 6200
 _DEFAULT_EVIDENCE_BUDGET = object()
 _MAX_RECALL_TOKENS = 4000
 _BRIEF_ITEM_TOKENS = 120
-_RECALL_MIN_SCORE = .25
-_RESIDENT_MIN_RETENTION = .7
+MEMORY_POLICY_DEFAULTS = {
+    'mem_default_stability_days': 30.0,
+    'mem_deep_stability_days': 90.0,
+    'mem_prune_min_score': DEFAULT_PRUNE_MIN_SCORE,
+    'mem_resident_min_retention': .70,
+    'mem_recall_min_score': .25,
+    'mem_boost_factor': DEFAULT_BOOST,
+    'mem_deep_boost_factor': DEEP_BOOST,
+    'mem_cooldown_hours': DEFAULT_COOLDOWN_HOURS,
+    'mem_max_items_per_zone': 500,
+    'mem_auto_prune_on_write': False,
+    'mem_default_recall_tokens': 1200,
+}
+MEMORY_POLICY_RANGES = {
+    'mem_default_stability_days': (1.0, MAX_STABILITY_DAYS),
+    'mem_deep_stability_days': (1.0, MAX_STABILITY_DAYS),
+    'mem_prune_min_score': (.01, .80),
+    'mem_resident_min_retention': (.20, .99),
+    'mem_recall_min_score': (.01, .90),
+    'mem_boost_factor': (1.0, 5.0),
+    'mem_deep_boost_factor': (1.0, 5.0),
+    'mem_cooldown_hours': (0.0, 168.0),
+    'mem_max_items_per_zone': (10, 50000),
+    'mem_default_recall_tokens': (200, _MAX_RECALL_TOKENS),
+}
+_LOG = logging.getLogger(__name__)
+
+
+def normalize_memory_policy_value(key, value):
+    expected = type(MEMORY_POLICY_DEFAULTS[key])
+    valid_types = (int, float) if expected is float else (expected,)
+    if type(value) not in valid_types:
+        raise ValueError(f'{key} must be {expected.__name__}')
+    if key in MEMORY_POLICY_RANGES:
+        minimum, maximum = MEMORY_POLICY_RANGES[key]
+        if not minimum <= value <= maximum:
+            raise ValueError(f'{key} must be between {minimum} and {maximum}')
+    return expected(value)
+
 _PHILOSOPHY_AUTHOR_PLACEHOLDER = re.compile(
     r'作者未标|未知|kingsoft[- ]pdf|microsoft(?:\s*(?:帐户|账户))?|'
     r'lenovo|kdc|mvehu|weidong|user|admin|administrator|owner|wps|adobe|ssreader|unknown|none|'
@@ -207,6 +249,16 @@ class RAGMemoryService:
         except ValueError:
             return _memory_owner('personal', principal.user_id)
 
+    def memory_policy(self, settings=None):
+        incoming = self.settings() if settings is None else settings
+        policy = MEMORY_POLICY_DEFAULTS.copy()
+        for key in policy.keys() & incoming.keys():
+            try:
+                policy[key] = normalize_memory_policy_value(key, incoming[key])
+            except ValueError:
+                continue
+        return policy
+
     def runtime_switches(self, principal=None, *, preset_id=None):
         incoming = self.settings()
         active_persona = incoming.get('active_persona', 'se_partner')
@@ -226,6 +278,7 @@ class RAGMemoryService:
             'read_comments': incoming.get('read_comments', False),
             'allow_base_model': incoming.get('allow_base_model', True),
             'use_memory': incoming.get('use_memory', True),
+            'memory_policy': self.memory_policy(incoming),
             'active_persona': active_persona,
             'chat_model': incoming.get('chat_model', ''),
             'compaction_threshold_ratio': float(incoming.get('compaction_threshold_ratio', 0.45)),
@@ -285,16 +338,31 @@ class RAGMemoryService:
                      math.isfinite(item.score) and self.confidence <= item.score <= 1 and
                      not unsafe_reason(f'{item.source}\n{item.text}'))
 
-    def _touch_memory(self, user, ids, *, deep=False):
+    def _touch_memory(self, user, ids, *, deep=False, policy=None):
         touch_ids = getattr(self.memory, 'touch_ids', None)
-        if ids and callable(touch_ids):
-            if deep:
-                try:
-                    touch_ids(user, ids, cooldown_hours=0.0, boost=DEEP_BOOST)
-                    return
-                except TypeError:
-                    pass
-            touch_ids(user, ids)
+        if not ids or not callable(touch_ids):
+            return
+        policy = self.memory_policy() if policy is None else policy
+        cooldown = policy['mem_cooldown_hours']
+        if deep and cooldown == DEFAULT_COOLDOWN_HOURS:
+            # Preserve the default deep-recall bypass. A tuned cooldown applies to both modes.
+            cooldown = 0.0
+        kwargs = {'cooldown_hours': cooldown,
+                  'boost': policy['mem_deep_boost_factor' if deep else 'mem_boost_factor']}
+        try:
+            touch_ids(user, ids, **kwargs)
+        except TypeError:
+            # Only retry if the adapter's signature cannot accept the policy arguments.
+            try:
+                touch_signature = signature(touch_ids)
+            except (TypeError, ValueError):
+                raise
+            try:
+                touch_signature.bind(user, ids, **kwargs)
+            except TypeError:
+                touch_ids(user, ids)
+            else:
+                raise
 
     def record_turn(self, principal, session_id, content, *, resolved=False, utility_score=0.0):
         """Trusted conversation hook. A model cannot assign ownership or resolution metadata."""
@@ -393,11 +461,14 @@ class RAGMemoryService:
             return {**self._refused('memory_disabled'), **profile}
         brief = bool(brief and memory_id is None)
         deep = bool(deep)
+        policy = switches['memory_policy']
+        default_budget = policy['mem_default_recall_tokens']
         if deep:
             limit = max(limit, 12)
-            default_budget = 500 if brief else 2400
-        else:
-            default_budget = 500 if brief else 1200
+        if brief:
+            default_budget = min(500, default_budget)
+        elif deep:
+            default_budget *= 2
         budget = min(_MAX_RECALL_TOKENS, max_tokens if max_tokens is not None else default_budget)
         now = datetime.now(UTC)
         resident_only = memory_id is None and (brief or include_pinned) and query is not None and query.strip() == '*'
@@ -421,7 +492,9 @@ class RAGMemoryService:
             matches = [(item, min(1., fsrs), fsrs) for item, fsrs in recent]
         else:
             options = {'zone': zone} if zone is not None else {}
-            min_score = 0.08 if deep else _RECALL_MIN_SCORE
+            min_score = policy['mem_recall_min_score']
+            if deep:
+                min_score *= .32  # Preserve the broader deep search (.08 at the default .25).
             matches = [(item, score, retention_score(item, now))
                        for item, score in self.memory.search(user, query, limit=25, touch=False, **options)
                        if scoped(item) and isinstance(score, (int, float)) and min_score <= score <= 1]
@@ -430,7 +503,7 @@ class RAGMemoryService:
         if memory_id is None and (include_pinned or resident_only):
             # The resident set is independent of the vector threshold, which still governs semantic matches.
             resident = [(item, retention_score(item, now)) for item in listed]
-            resident = [(item, fsrs) for item, fsrs in resident if item.is_pinned or fsrs >= _RESIDENT_MIN_RETENTION]
+            resident = [(item, fsrs) for item, fsrs in resident if item.is_pinned or fsrs >= policy['mem_resident_min_retention']]
             resident.sort(key=lambda row: (row[0].is_pinned, row[1], row[0].access_count, row[0].created_at),
                           reverse=True)
             vector_scores = {item.memory_id: score for item, score, _ in matches}
@@ -451,17 +524,17 @@ class RAGMemoryService:
         items, metrics = _fit_rows(rows, key, budget, item_budget=_BRIEF_ITEM_TOKENS if brief else None,
                                    limit=max(1, min(25, limit)))
         if not brief and not resident_only:
-            self._touch_memory(user, [item['memory_id'] for item in items], deep=deep)
+            self._touch_memory(user, [item['memory_id'] for item in items], deep=deep, policy=policy)
         return {'decision': 'recalled', 'items': items, **metrics, **profile}
 
     def memory_remember(self, principal, content, *, zone='personal', requested_user_id=None, deep=False):
         if deep:
             return self._remember(principal, content, zone, requested_user_id, 'verified_case', .95,
-                                  resolved=True, is_pinned=True, stability_days=90.0)
+                                  resolved=True, is_pinned=True)
         return self._remember(principal, content, zone, requested_user_id, 'user_explicit', .7)
 
     def _remember(self, principal, content, zone, requested_user_id, source, utility, *,
-                  resolved=False, promote=False, is_pinned=False, stability_days=30.0):
+                  resolved=False, promote=False, is_pinned=False):
         reason = self._guard(principal, content, requested_user_id)
         if reason:
             return self._refused(reason)
@@ -470,8 +543,11 @@ class RAGMemoryService:
             return self._refused('acl_write_denied')
         if promote and self.retention is None:
             return self._refused('archive_unavailable')
-        if not self.runtime_switches()['use_memory']:
+        switches = self.runtime_switches()
+        if not switches['use_memory']:
             return self._refused('memory_disabled')
+        policy = switches['memory_policy']
+        stability_days = policy['mem_deep_stability_days' if is_pinned else 'mem_default_stability_days']
         try:
             item = MemoryItem.create(user, zone, content, source_type=source,
                                      utility_score=utility, resolved=resolved,
@@ -488,6 +564,7 @@ class RAGMemoryService:
         try:
             if promote:
                 self.retention.archive.save(item, self.retention.sync_archive)
+            self.prune_after_write(user, zone, policy)
         finally:
             self.increment_epoch()
         return {'decision': 'promoted' if promote else 'stored', 'memory_id': item.memory_id,
@@ -527,7 +604,18 @@ class RAGMemoryService:
             self.context.requeue_archive(retry)
             return {'archived': archived, 'deferred': len(retry)}
 
-    def run_retention_prune(self, principal, *, zone='personal'):
+    def prune_after_write(self, user_id, zone, policy):
+        if self.retention is None or not policy['mem_auto_prune_on_write']:
+            return
+        max_items = policy['mem_max_items_per_zone']
+        try:
+            if len(self.memory.list_items(user_id, zone)) > max_items:
+                self.retention.prune_and_archive(user_id, zone, max_items=max_items,
+                                                 min_score=policy['mem_prune_min_score'])
+        except Exception:
+            _LOG.warning('Automatic retention prune failed after memory was saved', exc_info=True)
+
+    def run_retention_prune(self, principal, *, zone='personal', min_score=None, max_items=None):
         if not isinstance(principal, Principal):
             return self._refused('unauthorized_scope')
         user = self._memory_scope(principal, self.resolve_principal_acl(principal), write=True)
@@ -535,7 +623,12 @@ class RAGMemoryService:
             return self._refused('acl_write_denied')
         if self.retention is None:
             return self._refused('archive_unavailable')
-        return self.retention.prune_and_archive(user, safe_identifier(zone))
+        policy = self.memory_policy()
+        return self.retention.prune_and_archive(
+            user, safe_identifier(zone),
+            min_score=policy['mem_prune_min_score'] if min_score is None else min_score,
+            max_items=policy['mem_max_items_per_zone'] if max_items is None else max_items,
+        )
 
     def sanitize_comments(self, comments):
         return sanitize_comments(comments, self.runtime_switches()['read_comments'])

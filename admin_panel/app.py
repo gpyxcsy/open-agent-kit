@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 import hashlib
 from hmac import compare_digest
 import json
+import logging
 import math
 import os
 from pathlib import Path
@@ -19,16 +20,15 @@ from uuid import uuid4
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from mcp_hub.mcp_server import build_service
 from mcp_hub.mem0_adapter import Mem0Adapter
 from mcp_hub.milvus_backend import PHILOSOPHY_COLLECTION
 from mcp_hub.parent_store import PARENT_STORE_FILENAME, ParentStore
-from mcp_hub.rag_mem_service import MEMORY_COLLECTION, Principal
+from mcp_hub.rag_mem_service import MEMORY_COLLECTION, MEMORY_POLICY_DEFAULTS, Principal
 from mcp_hub.retention import (
-    DEFAULT_BOOST, DEFAULT_COOLDOWN_HOURS, DEFAULT_PRUNE_MIN_SCORE, DEEP_BOOST,
-    MAX_STABILITY_DAYS, SOURCE_WEIGHTS, MemoryItem, retention_score,
+    DEFAULT_BOOST, MAX_STABILITY_DAYS, SOURCE_WEIGHTS, MemoryItem, retention_score,
 )
 from mcp_hub.security import safe_identifier, unsafe_reason
 
@@ -43,6 +43,20 @@ from .channel_hub import (
     restart_system_service,
     save_compaction_policy,
 )
+
+
+_LOG = logging.getLogger(__name__)
+_MEMORY_POLICY_PRESETS = {
+    'balanced': MEMORY_POLICY_DEFAULTS.copy(),
+    'fast_decay': {**MEMORY_POLICY_DEFAULTS, 'mem_default_stability_days': 14.0, 'mem_deep_stability_days': 45.0,
+                   'mem_prune_min_score': .18, 'mem_boost_factor': 1.4, 'mem_max_items_per_zone': 300,
+                   'mem_auto_prune_on_write': True},
+    'compact_ops': {**MEMORY_POLICY_DEFAULTS, 'mem_default_stability_days': 7.0, 'mem_deep_stability_days': 30.0,
+                    'mem_prune_min_score': .25, 'mem_boost_factor': 1.3, 'mem_max_items_per_zone': 200,
+                    'mem_default_recall_tokens': 800},
+    'high_retention': {**MEMORY_POLICY_DEFAULTS, 'mem_default_stability_days': 60.0, 'mem_deep_stability_days': 180.0,
+                       'mem_prune_min_score': .08, 'mem_boost_factor': 1.8, 'mem_max_items_per_zone': 2000},
+}
 
 
 class Profile(BaseModel):
@@ -93,14 +107,35 @@ class Scope(BaseModel):
     zone: str = 'personal'
 
 
-class MemoryArchiveRequest(BaseModel):
-    model_config = ConfigDict(extra='forbid', strict=True)
-    user_id: str
+class MemoryPruneRequest(Scope):
+    min_score: float | None = Field(None, ge=0, le=1)
+    max_items: int | None = Field(None, ge=0, le=50000)
+
+
+class MemoryArchiveRequest(MemoryPruneRequest):
     zone: str = Field('personal', min_length=1, max_length=96)
     memory_id: str | None = None
     promote_all: bool = False
-    min_score: float = Field(DEFAULT_PRUNE_MIN_SCORE, ge=0, le=1)
-    max_items: int = Field(500, ge=0, le=10000)
+
+
+class MemoryBatchRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid', strict=True, allow_inf_nan=False)
+    action: Literal['set_stability', 'pin', 'unpin', 'archive', 'delete']
+    user_id: str | None = None
+    zone: str | None = None
+    memory_ids: list[str] | None = Field(None, min_length=1, max_length=1000)
+    stability_days: float | None = Field(None, gt=0, le=MAX_STABILITY_DAYS)
+
+    @model_validator(mode='after')
+    def validate_target(self):
+        if self.user_id is None and (self.memory_ids is None or self.zone is not None):
+            raise ValueError('Specify memory_ids or a user_id with an optional zone')
+        for identifier in (self.user_id, self.zone, *(self.memory_ids or ())):
+            if identifier is not None:
+                safe_identifier(identifier)
+        if (self.action == 'set_stability') != (self.stability_days is not None):
+            raise ValueError('stability_days is required for set_stability and only valid for that action')
+        return self
 
 
 class MemoryFields(BaseModel):
@@ -299,7 +334,8 @@ def create_app(store=None, service=None, *, admin_token=None, gateway_token=None
     async def memory_no_store(request, call_next):
         path = request.url.path
         acl_path = path == '/api/acl' or path.startswith('/api/acl/')
-        if acl_path and request.method in {'POST', 'PUT', 'DELETE'}:
+        protected_write = acl_path or path.rstrip('/') in {'/api/memory/policy', '/api/memory/batch'}
+        if protected_write and request.method in {'POST', 'PUT', 'DELETE'}:
             origins = request.headers.getlist('origin')
             same_origin = f'{request.url.scheme}://{request.url.netloc}'
             if 'cross-site' in request.headers.getlist('sec-fetch-site') or (origins and origins != [same_origin]):
@@ -510,8 +546,9 @@ def create_app(store=None, service=None, *, admin_token=None, gateway_token=None
         return {'kb_epoch': store.increment_epoch()}
 
     @api.post('/api/retention/prune', dependencies=admin)
-    def prune(scope: Scope):
-        return service.run_retention_prune(Principal(scope.user_id, scope.user_id), zone=scope.zone)
+    def prune(scope: MemoryPruneRequest):
+        return service.run_retention_prune(Principal(scope.user_id, scope.user_id), zone=scope.zone,
+                                           min_score=scope.min_score, max_items=scope.max_items)
 
     @api.post('/api/memory/archive-now', dependencies=admin)
     def archive_now(body: MemoryArchiveRequest):
@@ -544,7 +581,12 @@ def create_app(store=None, service=None, *, admin_token=None, gateway_token=None
             return JSONResponse({'promoted': promoted, 'already_archived': skipped, 'deleted': [], 'protected': 0,
                                  'archive_count': retention.archive.count_items(user_id),
                                  'kb_epoch': store.get_config()['kb_epoch']}, headers=_NO_STORE)
-        result = retention.prune_and_archive(user_id, zone, max_items=body.max_items, min_score=body.min_score)
+        policy = store.get_memory_policy()
+        result = retention.prune_and_archive(
+            user_id, zone,
+            max_items=policy['mem_max_items_per_zone'] if body.max_items is None else body.max_items,
+            min_score=policy['mem_prune_min_score'] if body.min_score is None else body.min_score,
+        )
         return JSONResponse({**result, 'archive_count': retention.archive.count_items(user_id),
                              'kb_epoch': store.get_config()['kb_epoch']}, headers=_NO_STORE)
 
@@ -677,6 +719,62 @@ def create_app(store=None, service=None, *, admin_token=None, gateway_token=None
             ))[offset:offset + limit]
         return JSONResponse(jsonable_encoder(memory_payload(items)), headers=_NO_STORE)
 
+    @api.get('/api/memory/policy', dependencies=admin)
+    def get_memory_policy():
+        return {'policy': store.get_memory_policy(), 'presets': _MEMORY_POLICY_PRESETS}
+
+    @api.put('/api/memory/policy', dependencies=admin)
+    def save_memory_policy(updates: dict):
+        return {'policy': store.save_memory_policy(updates), 'presets': _MEMORY_POLICY_PRESETS}
+
+    @api.post('/api/memory/batch', dependencies=admin)
+    def batch_memory(body: MemoryBatchRequest):
+        retention = getattr(service, 'retention', None)
+        if body.action == 'archive' and retention is None:
+            raise HTTPException(503, 'Retention archive unavailable')
+        candidates = (service.memory.list_items(body.user_id, body.zone) if body.user_id is not None
+                      else items_by_user())
+        result = {'updated': [], 'deleted': [], 'promoted': [], 'failed': []}
+        if body.memory_ids is not None:
+            matches = {mid: [] for mid in body.memory_ids}
+            for item in candidates:
+                if item.memory_id in matches:
+                    matches[item.memory_id].append(item)
+            targets = []
+            for mid, items in matches.items():
+                if len(items) == 1:
+                    targets.extend(items)
+                else:
+                    result['failed'].append({'memory_id': mid, 'reason': 'ambiguous_id' if items else 'not_found'})
+        else:
+            targets = candidates
+        for item in targets:
+            mid = item.memory_id
+            try:
+                if body.action == 'archive':
+                    if retention.archive.save(item, retention.sync_archive):
+                        result['promoted'].append(mid)
+                elif body.action == 'delete':
+                    removed = service.memory.delete_ids(item.user_id, [mid])
+                    if removed:
+                        result['deleted'].extend(removed)
+                    else:
+                        result['failed'].append({'memory_id': mid, 'reason': 'not_found'})
+                else:
+                    changes = ({'stability_days': body.stability_days} if body.action == 'set_stability'
+                               else {'is_pinned': body.action == 'pin'})
+                    saved = service.memory.update_item(item.user_id, mid, **changes)
+                    if saved is not None:
+                        result['updated'].append(mid)
+                    else:
+                        result['failed'].append({'memory_id': mid, 'reason': 'not_found'})
+            except Exception:
+                _LOG.warning('Failed to apply memory batch action %s to %s', body.action, mid, exc_info=True)
+                result['failed'].append({'memory_id': mid, 'reason': 'operation_failed'})
+        if any(result[key] for key in ('updated', 'deleted', 'promoted')):
+            store.increment_epoch()
+        return result
+
     @api.get('/api/memory/analytics', dependencies=admin)
     def memory_analytics(user_id: str | None = None, sort: Literal[
             'score_desc', 'score_asc', 'stability_desc', 'recent', 'created'] = 'score_desc'):
@@ -684,6 +782,12 @@ def create_app(store=None, service=None, *, admin_token=None, gateway_token=None
                  else list(items_by_user()))
         now = datetime.now(UTC)
         days = (0, 7, 15, 30, 60, 90)
+        policy = store.get_memory_policy()
+        prune_min = policy['mem_prune_min_score']
+        healthy_min = .25 if prune_min < .25 else prune_min + (1 - prune_min) * .15
+        middle = .5 if healthy_min < .5 else healthy_min + (1 - healthy_min) / 3
+        high = .8 if middle < .8 else middle + (1 - middle) / 2
+        thresholds = (high, middle, healthy_min, prune_min)
         rows, owners, zones = [], {}, {}
         sources = dict.fromkeys(SOURCE_WEIGHTS, 0)
         buckets = [0] * 5
@@ -694,15 +798,13 @@ def create_app(store=None, service=None, *, admin_token=None, gateway_token=None
             score = retention_score(item, score_time)
             idle = max(0., (now - last).total_seconds() / 86400)
             protected = item.is_pinned or item.source_type == 'verified_case'
-            thresholds = (.8, .5, .25, DEFAULT_PRUNE_MIN_SCORE)
             buckets[sum(score < boundary for boundary in thresholds)] += 1
-            state = ('pinned' if protected else 'at_risk' if score < DEFAULT_PRUNE_MIN_SCORE else
-                     'decaying' if score < .25 else 'healthy')
+            state = ('pinned' if protected else 'at_risk' if score < prune_min else
+                     'decaying' if score < healthy_min else 'healthy')
             crossing = None
             if not protected:
                 crossing = (max(0., (last - now).total_seconds() / 86400) + item.stability_days *
-                            (math.log2(score) - math.log2(DEFAULT_PRUNE_MIN_SCORE))
-                            if score >= DEFAULT_PRUNE_MIN_SCORE else 0.)
+                            (math.log2(score) - math.log2(prune_min)) if score >= prune_min else 0.)
             rows.append({**asdict(item), 'retention_score': score,
                          'age_days': max(0., (now - created).total_seconds() / 86400), 'idle_days': idle,
                          'decay_factor': math.exp(-math.log(2.) * idle / item.stability_days),
@@ -735,12 +837,12 @@ def create_app(store=None, service=None, *, admin_token=None, gateway_token=None
                         'avg_score': sum(row['retention_score'] for row in rows) / max(total, 1),
                         'avg_stability_days': sum(row['stability_days'] for row in rows) / max(total, 1),
                         'owners': [owners[key] for key in sorted(owners)]},
-            'formula': {'source_weights': SOURCE_WEIGHTS, 'default_prune_min_score': DEFAULT_PRUNE_MIN_SCORE,
-                        'default_cooldown_hours': DEFAULT_COOLDOWN_HOURS, 'default_boost': DEFAULT_BOOST,
-                        'deep_boost': DEEP_BOOST, 'max_stability_days': MAX_STABILITY_DAYS},
-            'decay_buckets': [{'min': low, 'max': high, 'count': count} for (low, high), count in zip(
-                ((.8, None), (.5, .8), (.25, .5), (DEFAULT_PRUNE_MIN_SCORE, .25), (0., DEFAULT_PRUNE_MIN_SCORE)),
-                buckets, strict=True)],
+            'policy': policy,
+            'formula': {'source_weights': SOURCE_WEIGHTS, 'default_prune_min_score': prune_min,
+                        'default_cooldown_hours': policy['mem_cooldown_hours'], 'default_boost': policy['mem_boost_factor'],
+                        'deep_boost': policy['mem_deep_boost_factor'], 'max_stability_days': MAX_STABILITY_DAYS},
+            'decay_buckets': [{'min': low, 'max': upper, 'count': count} for low, upper, count in zip(
+                (*thresholds, 0.), (None, *thresholds), buckets, strict=True)],
             'source_distribution': {'by_source': sources, 'by_zone': zones}, 'items': rows,
         }
 
@@ -784,24 +886,45 @@ def create_app(store=None, service=None, *, admin_token=None, gateway_token=None
 
     @api.post('/api/memory', dependencies=admin, status_code=201)
     def create_memory(body: MemoryCreate):
-        item = MemoryItem.create(**body.model_dump())
+        values = body.model_dump()
+        policy = store.get_memory_policy()
+        if 'stability_days' not in body.model_fields_set:
+            key = 'mem_deep_stability_days' if body.is_pinned else 'mem_default_stability_days'
+            values['stability_days'] = policy[key]
+        item = MemoryItem.create(**values)
         saved = service.memory.upsert(item, reconcile=False)
         if saved.memory_id != item.memory_id:
             raise HTTPException(409, 'Duplicate memory content in this owner and zone')
+        if policy['mem_auto_prune_on_write']:
+            service.prune_after_write(item.user_id, item.zone, policy)
         store.increment_epoch()
         return memory_payload([saved])[0]
 
     @api.put('/api/memory/{memory_id}', dependencies=admin)
     def update_memory(memory_id: str, user_id: str, body: MemoryUpdate):
+        changes = body.model_dump(exclude_unset=True)
+        boost = store.get_memory_policy()['mem_boost_factor'] if body.reinforce_now else DEFAULT_BOOST
+        custom_reinforcement = boost != DEFAULT_BOOST
+        if custom_reinforcement:
+            changes.pop('reinforce_now')
         try:
-            item = service.memory.update_item(user_id, memory_id, **body.model_dump(exclude_unset=True))
+            item = service.memory.update_item(user_id, memory_id, **changes)
         except ValueError as error:
             if str(error) == 'duplicate_memory_content':
                 raise HTTPException(409, 'Duplicate memory content in this owner and zone') from None
             raise
         if item is None:
             raise HTTPException(404, 'Memory not found')
-        store.increment_epoch()
+        try:
+            if custom_reinforcement:
+                # Manual reinforcement is immediate, including when the automatic cooldown is active.
+                now = max(datetime.now(item.last_accessed_at.tzinfo), item.last_accessed_at)
+                touched = service.memory.touch_ids(user_id, [memory_id], now=now, cooldown_hours=0.0, boost=boost)
+                if memory_id not in touched:
+                    raise HTTPException(404, 'Memory not found')
+                item = touched[memory_id]
+        finally:
+            store.increment_epoch()
         return memory_payload([item])[0]
 
     @api.delete('/api/memory/{memory_id}', dependencies=admin)
