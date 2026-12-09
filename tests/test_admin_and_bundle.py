@@ -343,6 +343,7 @@ class AdminTests(unittest.TestCase):
         self.assertEqual(body['compaction_retain_ratio'], 0.1)
         self.assertFalse(body['compaction_sync_archive'])
         self.assertTrue(body['patch_synced'])
+        self.assertEqual(body['patch_errors'], [])
         self.assertIn('thresholdRatio: 0.5', patch_file.read_text(encoding='utf-8'))
         self.assertIn('retainRatio: 0.1', patch_file.read_text(encoding='utf-8'))
         fetched = self.client.get('/api/channels/compaction', headers=self.auth).json()

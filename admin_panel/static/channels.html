@@ -273,10 +273,10 @@ details summary { cursor: pointer; font-weight: 650; padding: 4px 0; color: var(
         <h3>统一会话压缩策略（与 OAK 上下文归档、预召回联动）</h3>
         <p class="lede" id="compaction-desc">上下文到达压缩线时，自动保留最近原文并把较早历史压成摘要写入 OAK <code>zone=context</code> 冷归档及向量库，随后触发预召回供下一轮续聊使用。</p>
         <div class="field-grid">
-          <label class="field-label">压缩线 thresholdRatio（10%–90%，当前：<span id="c-thresh-val">45%</span>）
+          <label class="field-label"><span>压缩线 thresholdRatio（10%–90%，当前：<strong id="c-thresh-val">45%</strong>）</span>
             <input id="c-thresh" type="range" min="10" max="90" step="1" value="45">
           </label>
-          <label class="field-label">保留原文 retainRatio（1%–50%，当前：<span id="c-retain-val">8%</span>）
+          <label class="field-label"><span>保留原文 retainRatio（1%–50%，当前：<strong id="c-retain-val">8%</strong>）</span>
             <input id="c-retain" type="range" min="1" max="50" step="1" value="8">
           </label>
         </div>
@@ -475,7 +475,9 @@ function renderCompaction(cp) {
   $('c-thresh-val').textContent = threshPct + '%';
   $('c-retain-val').textContent = retainPct + '%';
   $('c-sync').checked = cp.compaction_sync_archive !== false;
-  $('c-status').textContent = cp.patch_synced ? '已同步至 DSH 预设（重启 DSH 生效）' : `已保存 · ${threshPct}% / ${retainPct}%`;
+  $('c-status').textContent = cp.patch_errors?.length
+    ? `已保存策略（部分预设只读：${cp.patch_errors.length}）`
+    : cp.patch_synced ? '已同步至 DSH 预设（重启 DSH 生效）' : `已保存 · ${threshPct}% / ${retainPct}%`;
 }
 function renderMeta(meta) {
   renderCompaction(meta.compaction);

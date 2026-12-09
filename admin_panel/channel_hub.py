@@ -170,13 +170,18 @@ def channel_contract():
 def _sync_compaction_patch_files(threshold_ratio, retain_ratio):
     raw_paths = os.environ.get('OAK_COMPACTION_PATCH_FILES', '').strip()
     if not raw_paths:
-        return False, 0
+        return False, 0, []
     synced = 0
+    errors = []
     for item in raw_paths.split(os.pathsep):
         path = Path(item.strip())
-        if not path.is_file():
+        try:
+            if not path.is_file():
+                continue
+            text = path.read_text(encoding='utf-8')
+        except OSError as exc:
+            errors.append(f'{path.name}: {exc.strerror or exc}')
             continue
-        text = path.read_text(encoding='utf-8')
         lines = text.splitlines(keepends=True)
         changed = False
         in_compaction = False
@@ -223,9 +228,12 @@ def _sync_compaction_patch_files(threshold_ratio, retain_ratio):
                     has_retain = True
             out.append(line)
         if changed:
-            path.write_text(''.join(out), encoding='utf-8')
-            synced += 1
-    return synced > 0, synced
+            try:
+                path.write_text(''.join(out), encoding='utf-8')
+                synced += 1
+            except OSError as exc:
+                errors.append(f'{path.name}: {exc.strerror or exc}')
+    return synced > 0, synced, errors
 
 
 def get_compaction_policy(store):
@@ -252,11 +260,12 @@ def save_compaction_policy(store, updates):
     saved = store.update_config(allowed)
     threshold = float(saved.get('compaction_threshold_ratio', 0.45))
     retain = float(saved.get('compaction_retain_ratio', 0.08))
-    synced, synced_count = _sync_compaction_patch_files(threshold, retain)
+    synced, synced_count, sync_errors = _sync_compaction_patch_files(threshold, retain)
     return {
         **get_compaction_policy(store),
         'patch_synced': synced,
         'patch_files_updated': synced_count,
+        'patch_errors': sync_errors,
         'restart_required': synced,
     }
 
