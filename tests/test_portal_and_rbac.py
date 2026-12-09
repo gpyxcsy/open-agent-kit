@@ -237,6 +237,11 @@ class PortalRBACTests(unittest.TestCase):
         self.assertEqual(self.client.put(grants, headers=ADMIN, json={**payload, 'channels': ['qq']}).status_code, 200)
         self.assertFalse(store.is_channel_authorized('alice', 'feishu'))
         self.assertTrue(store.is_channel_authorized('alice', 'qq'))
+        self.assertEqual(self.client.put(grants, headers=ADMIN, json={**payload, 'enabled': False}).status_code, 200)
+        self.assertFalse(store.is_channel_authorized('alice', 'qq'))
+        self.assertEqual(self.client.delete(grants, headers=ADMIN, params={'user_id': 'alice'}).json(), {'deleted': True})
+        self.assertEqual(self.client.get(access, headers=member).json(), disabled)
+        self.assertEqual(self.client.delete(grants, headers=ADMIN, params={'user_id': 'alice'}).json(), {'deleted': False})
 
     def test_posix_acl_roles_temp_elevation_and_mcp_gate(self):
         from datetime import UTC, datetime, timedelta
@@ -297,11 +302,6 @@ class PortalRBACTests(unittest.TestCase):
         self.assertEqual(self.client.delete('/api/acl/bob?temp_only=true', headers=ADMIN).json(), {'revoked': True})
         self.assertEqual(self.client.get('/api/acl/resolve?subject_id=bob', headers=ADMIN).json()['effective_bits'], 'r--')
         self.assertEqual(self.client.delete('/api/acl/bob', headers=ADMIN).json(), {'deleted': True})
-        self.assertEqual(self.client.put(grants, headers=ADMIN, json={**payload, 'enabled': False}).status_code, 200)
-        self.assertFalse(store.is_channel_authorized('alice', 'qq'))
-        self.assertEqual(self.client.delete(grants, headers=ADMIN, params={'user_id': 'alice'}).json(), {'deleted': True})
-        self.assertEqual(self.client.get(access, headers=member).json(), disabled)
-        self.assertEqual(self.client.delete(grants, headers=ADMIN, params={'user_id': 'alice'}).json(), {'deleted': False})
 
     def test_channel_grant_validation(self):
         payload = {'user_id': 'alice', 'enabled': True, 'channels': ['feishu']}

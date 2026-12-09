@@ -56,15 +56,17 @@ STANDARD_TOOLS = {
     'tool-schedule': {},
     'tool-todo': {'config': {'const': {'allowParallelInProgress': True}}},
 }
-COMPACTION_PLUGINS = [
-    {'id': 'compaction-basic', 'name': '@deepseek-ai/dsh-compaction-basic', 'config': {'thresholdRatio': 0.45, 'retainRatio': 0.08}},
-    {'id': 'command-compact', 'name': '@deepseek-ai/dsh-command-compact'},
-    {'id': 'tool-result-pruner', 'name': '@deepseek-ai/dsh-compaction-tool-result-pruner',
-     'config': {'thresholdChars': 8192, 'headChars': 4096, 'tailChars': 1024}},
-]
+COMPACTION_RANGE_THRESHOLD = (0.1, 0.9)
 COMPACTION = obj({'id': {'const': 'compaction'}, 'name': {'const': 'cordis:group'},
                   'group': {'const': True}, 'isolate': {'const': {'compaction': True, 'toolResultPruner': True}},
-                  'config': {'const': COMPACTION_PLUGINS}})
+                  'config': {'type': 'array', 'items': {'oneOf': [
+                      obj({'id': {'const': 'compaction-basic'}, 'name': {'const': '@deepseek-ai/dsh-compaction-basic'},
+                           'config': obj({'thresholdRatio': {'type': 'number', 'minimum': 0.1, 'maximum': 0.9}},
+                                         {'retainRatio': {'type': 'number', 'minimum': 0.01, 'maximum': 0.5}})}),
+                      {'const': {'id': 'command-compact', 'name': '@deepseek-ai/dsh-command-compact'}},
+                      {'const': {'id': 'tool-result-pruner', 'name': '@deepseek-ai/dsh-compaction-tool-result-pruner',
+                                 'config': {'thresholdChars': 8192, 'headChars': 4096, 'tailChars': 1024}}},
+                  ]}}})
 STANDARD_SCHEMAS = [obj({'id': IDENTIFIER, 'name': {'const': f'@deepseek-ai/dsh-{name}'}, **config})
                     for name, config in STANDARD_TOOLS.items()]
 PRESET = obj({'id': IDENTIFIER, 'name': {'const': '@deepseek-ai/dsh-agent-preset'}, 'config': obj({
