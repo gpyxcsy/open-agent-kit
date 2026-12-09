@@ -4,7 +4,9 @@ import importlib
 import os
 from pathlib import Path
 import shlex
+from threading import Event, Thread
 
+from mcp_hub.channel_memory import ChannelMemoryEngine, OpenAICompatModel
 from mcp_hub.mcp_server import build_service
 from .base import DSHRunner, Gateway
 from .feishu_bridge import FeishuBridge
@@ -27,14 +29,33 @@ def main():
     command.extend(['--profile', 'sdk-minimal', '--patch', str(repository / 'deploy/vm2-dsh/sdk.patch.yml'),
                     '--patch', str(bundle / 'cordis.patch.yml'), '--patch', str(bundle / 'no-web.patch.yml')])
     service = build_service(root)
+    channel_memory = None
+    stop_extract = Event()
+    extract_thread = None
     try:
         def switches():
             return {**service.config_store.get_config(), **service.runtime_switches()}
-        gateway = Gateway(switches, DSHRunner(command, provider=os.getenv('OAK_DSH_PROVIDER', 'deepseek-official'), home=root / 'sdk'))
+        if os.getenv('OAK_CHANNEL_MEMORY') == '1' and args.channel != 'tieba':
+            channel_ask = OpenAICompatModel.from_env()
+            channel_memory = ChannelMemoryEngine(root / 'channel_memory.sqlite', service, ask=channel_ask)
+            check_sec = max(5, int(os.getenv('OAK_CHANNEL_EXTRACT_CHECK_SEC', '30')))
+
+            def _extract_loop():
+                while not stop_extract.wait(check_sec):
+                    try:
+                        channel_memory.extract()
+                    except Exception:
+                        pass
+
+            extract_thread = Thread(target=_extract_loop, daemon=True)
+            extract_thread.start()
+        gateway = Gateway(switches, DSHRunner(command, provider=os.getenv('OAK_DSH_PROVIDER', 'deepseek-official'), home=root / 'sdk'),
+                          channel_memory=channel_memory)
         if args.channel == 'feishu':
             bridge = FeishuBridge(gateway, root / 'feishu', adapter.download,
                                   approve=getattr(adapter, 'approve', None),
-                                  authorizer=service.config_store.is_channel_authorized)
+                                  authorizer=service.config_store.is_channel_authorized,
+                                  channel_memory=channel_memory)
             adapter.run(bridge.handle)
         else:
             bridge = TiebaBridge(gateway, service.config_store, adapter.fetch_thread, adapter.post_reply,
@@ -42,6 +63,11 @@ def main():
                                  daily_limit=int(os.getenv('OAK_TIEBA_DAILY_LIMIT', '10')))
             adapter.run(bridge.handle, bridge.publish_approved)
     finally:
+        stop_extract.set()
+        if extract_thread is not None:
+            extract_thread.join(timeout=2)
+        if channel_memory is not None:
+            channel_memory.close()
         service.memory.close()
 
 

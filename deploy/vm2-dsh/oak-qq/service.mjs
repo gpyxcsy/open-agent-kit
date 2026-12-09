@@ -37,7 +37,8 @@ const personaBody = (raw) => raw.replace(frontMatter, '').trim();
 const versionOf = (text) => createHash('sha256').update(text).digest('hex');
 
 export async function startOakQQ({ socketPath, adminSocketPath, adminGid = process.env.OAK_QQ_ADMIN_GID,
-  dataDir, owner, settings, persona, ask, history, log = console }) {
+  dataDir, owner, settings, persona, ask, modelMode = ask ? 'independent' : 'bridge-fallback', modelId = '',
+  history, log = console }) {
   if (adminGid !== undefined && (!/^[1-9]\d{0,9}$/.test(String(adminGid)) || Number(adminGid) >= 0xFFFFFFFF)) {
     throw new Error('Invalid admin socket group');
   }
@@ -77,10 +78,10 @@ export async function startOakQQ({ socketPath, adminSocketPath, adminGid = proce
     settings: () => ({ ...engine.defaults, ...settings }),
     log,
     isOwner: (id) => String(id) === owner,
-    ask: ask ?? ((options) => {
+    ask: ask === undefined ? (options) => {
       if (!peer || !authenticated) throw new Error('QQ background model unavailable');
       return peer.call('ask', options, 90_000);
-    }),
+    } : ask,
     onebot: (action, { message_id }) => {
       if (action !== 'get_msg' || !scope.getStore()?.peer) throw new Error('Quote lookup unavailable');
       return scope.getStore().peer.call('quote', { messageId: message_id }, 5_000);
@@ -188,7 +189,8 @@ export async function startOakQQ({ socketPath, adminSocketPath, adminGid = proce
       if (!args || typeof args !== 'object' || Array.isArray(args)) throw new Error('Invalid arguments');
       if (method === 'console') {
         switch (operation) {
-          case 'overview': return { connected: authenticated, settings: publicSettings(), history: historyCounts(), ...control.overview() };
+          case 'overview': return { connected: authenticated, modelMode, modelId,
+            settings: publicSettings(), history: historyCounts(), ...control.overview() };
           case 'stats': return historyCounts();
           case 'persona': return personaResult(readPersona());
           case 'save-persona': {
@@ -255,36 +257,61 @@ export async function startOakQQ({ socketPath, adminSocketPath, adminGid = proce
 
 export function extractionModel({ baseUrl, model, apiKey }) {
   if (!baseUrl || !model || !apiKey) return undefined;
-  const url = new URL(`${baseUrl.replace(/\/+$/, '')}/chat/completions`);
-  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && ['127.0.0.1', 'localhost'].includes(url.hostname))) {
+  const url = URL.parse(`${baseUrl.replace(/\/+$/, '')}/chat/completions`);
+  if (!url || url.username || url.password || (url.protocol !== 'https:'
+      && !(url.protocol === 'http:' && ['127.0.0.1', 'localhost'].includes(url.hostname)))) {
     throw new Error('Invalid OAK QQ model URL');
   }
   return async ({ system, text, maxTokens, temperature }) => {
     const response = await fetch(url, {
       method: 'POST', redirect: 'error', signal: AbortSignal.timeout(60_000),
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
-      body: JSON.stringify({ model, max_tokens: maxTokens, temperature,
+      body: JSON.stringify({ model, max_tokens: maxTokens, ...(temperature === undefined ? {} : { temperature }),
         messages: [{ role: 'system', content: system }, { role: 'user', content: text }] }),
-    });
+    }).catch(() => { throw new Error('OAK QQ model request failed'); });
     if (!response.ok) throw new Error(`OAK QQ model HTTP ${response.status}`);
-    const result = await response.json();
-    const textResult = result.choices?.[0]?.message?.content;
-    if (typeof textResult !== 'string') throw new Error('OAK QQ model returned no text');
+    const result = await response.json().catch(() => { throw new Error('OAK QQ model returned invalid JSON'); });
+    const textResult = result?.choices?.[0]?.message?.content;
+    if (typeof textResult !== 'string' || !textResult.trim()) throw new Error('OAK QQ model returned no text');
     const usage = result.usage;
     if (usage) console.info(`OAK QQ extraction usage input=${Number(usage.prompt_tokens) || 0} cached=${Number(usage.prompt_tokens_details?.cached_tokens) || 0} output=${Number(usage.completion_tokens) || 0}`);
     return textResult;
   };
 }
 
+function readModelKey(env) {
+  const { OAK_QQ_MODEL_KEY_FILE: keyFile, OAK_QQ_MODEL_KEY_ENV: keyEnv, CREDENTIALS_DIRECTORY: directory } = env;
+  if (keyFile === undefined) return keyEnv ? env[keyEnv]?.trim() : undefined;
+  if (!keyFile || keyFile === '.' || keyFile.includes('..') || /[/\\:]/u.test(keyFile)) {
+    throw new Error('OAK_QQ_MODEL_KEY_FILE must be a plain credential filename');
+  }
+  if (!directory) throw new Error('CREDENTIALS_DIRECTORY is required with OAK_QQ_MODEL_KEY_FILE');
+  try {
+    return readFileSync(join(directory, keyFile), 'utf8').trim();
+  } catch (error) {
+    if (error.code === 'ENOENT') throw new Error('OAK_QQ_MODEL_KEY_FILE credential is missing');
+    throw new Error('Cannot read OAK_QQ_MODEL_KEY_FILE credential');
+  }
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const { OAK_QQ_DATA_DIR: dataDir, OAK_QQ_SOCKET: socketPath, OAK_QQ_MODEL_KEY_ENV: keyEnv } = process.env;
+  const { OAK_QQ_DATA_DIR: dataDir, OAK_QQ_SOCKET: socketPath, OAK_QQ_MODEL_URL: modelUrl,
+    OAK_QQ_MODEL_ID: configuredModelId } = process.env;
   if (!dataDir || !socketPath) throw new Error('OAK QQ data directory and socket are required');
+  const modelId = configuredModelId?.trim();
+  let ask;
+  if (modelUrl !== undefined || configuredModelId !== undefined) {
+    const baseUrl = modelUrl?.trim();
+    if (!baseUrl || !modelId) throw new Error('Direct OAK QQ model requires OAK_QQ_MODEL_URL and OAK_QQ_MODEL_ID');
+    const apiKey = readModelKey(process.env);
+    if (!apiKey) throw new Error('Direct OAK QQ model requires a non-empty key from OAK_QQ_MODEL_KEY_FILE or OAK_QQ_MODEL_KEY_ENV');
+    ask = extractionModel({ baseUrl, model: modelId, apiKey });
+  }
   const config = JSON.parse(readFileSync(join(dataDir, 'config.json'), 'utf8'));
   const persona = personaBody(readFileSync(join(dataDir, 'persona.md'), 'utf8'));
-  const ask = extractionModel({ baseUrl: process.env.OAK_QQ_MODEL_URL, model: process.env.OAK_QQ_MODEL_ID,
-    apiKey: keyEnv ? process.env[keyEnv] : undefined });
   const service = await startOakQQ({ socketPath, adminSocketPath: join(socketPath, '..', 'admin.sock'),
-    dataDir, owner: config.owner, settings: config.settings, history: config.history, persona, ask });
+    dataDir, owner: config.owner, settings: config.settings, history: config.history, persona, ask,
+    modelMode: ask ? 'independent' : 'bridge-fallback', modelId: modelId || '' });
   process.once('SIGTERM', () => service.close());
   process.once('SIGINT', () => service.close());
 }

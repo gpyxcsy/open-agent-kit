@@ -1,0 +1,6 @@
+# Template for /etc/systemd/system/oak-qq.service.d/30-model.conf
+[Service]
+LoadCredential=model.key:/etc/open-agent-kit/provider.key
+Environment=OAK_QQ_MODEL_URL=https://api.example.invalid/v1
+Environment=OAK_QQ_MODEL_ID=gpt-6.2-sol
+Environment=OAK_QQ_MODEL_KEY_FILE=model.key

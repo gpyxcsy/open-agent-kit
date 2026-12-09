@@ -533,6 +533,7 @@ class PortalTemplateTests(unittest.TestCase):
         self.assertNotIn('subject', deny_rule)
         for rule in (admins_rule, deny_rule):
             self.assertIn(r'^(?i:/aurabot)([/?].*)?$', rule['resources'])
+            self.assertIn(r'^(?i:/qq-admin)([/?].*)?$', rule['resources'])
 
     def test_release_tree_has_no_credentials_or_internal_endpoints(self):
         required_ignores = {'.venv/', 'data/', '*.sqlite*', '.env', '.env.*', '!.env.example', '*.pem',

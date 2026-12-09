@@ -11,11 +11,12 @@ ALLOWED_SUFFIXES = {'.png', '.jpg', '.jpeg', '.gif', '.webp', '.zip', '.tar', '.
 
 class FeishuBridge:
     def __init__(self, gateway, workspace_root, download, *, max_bytes=16 * 1024 * 1024, approve=None,
-                 authorizer=None):
+                 authorizer=None, channel_memory=None):
         if type(max_bytes) is not int or max_bytes < 1:
             raise ValueError('invalid_attachment_budget')
         self.gateway, self.download, self.max_bytes, self.approve = gateway, download, max_bytes, approve
         self.authorizer = authorizer
+        self.channel_memory = channel_memory if channel_memory is not None else getattr(gateway, 'channel_memory', None)
         self.root = Path(workspace_root).resolve()
         self._approvals, self._lock = {}, Lock()
 
@@ -113,8 +114,18 @@ class FeishuBridge:
                     self._approvals.pop(ticket, None)
 
         options = {} if self.authorizer is None else {'preset': 'channel-chat'}
-        result = self.gateway.run('feishu', user_id, text, workspace=workspace, attachments=paths,
+        prompt = text
+        if self.channel_memory is not None:
+            recalled = self.channel_memory.recall_context('feishu', user_id, text)
+            self.channel_memory.capture('feishu', user_id, kind='private', user_id=user_id,
+                                        speaker=user_id, owner=True, is_bot=False, text=text)
+            if recalled:
+                prompt = f'{recalled}\n\n{text}'
+        result = self.gateway.run('feishu', user_id, prompt, workspace=workspace, attachments=paths,
                                   approve=approve if self.approve else None, **options)
+        if self.channel_memory is not None and isinstance(result.get('text'), str) and result['text'].strip():
+            self.channel_memory.capture('feishu', user_id, kind='private', user_id=user_id,
+                                        speaker='assistant', owner=False, is_bot=True, text=result['text'])
         if 'artifacts' in result:
             result = {**result, 'artifacts': [str(self.artifact_path(user_id, path)) for path in result['artifacts']]}
         return result

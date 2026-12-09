@@ -8,7 +8,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import adapter from '../deploy/vm2-dsh/aurabot-modules/oak-philosophy/index.mjs';
-import { startOakQQ } from '../deploy/vm2-dsh/oak-qq/service.mjs';
+import { extractionModel, startOakQQ } from '../deploy/vm2-dsh/oak-qq/service.mjs';
+import { DatabaseSync } from 'node:sqlite';
 
 const owner = '10001';
 const dm = { kind: 'private', chatId: `private:${owner}`, userId: owner };
@@ -123,6 +124,8 @@ test('QQ adapter preserves behavior over a separate OAK process boundary without
   assert.match(await host.commands.get('记住').run('[人物画像] 学生(10002) 喜欢数学', group), /已深度/);
   const overview = await call('overview');
   assert.equal(overview.connected, true);
+  assert.equal(overview.modelMode, 'bridge-fallback');
+  assert.equal(overview.modelId, '');
   assert.deepEqual(overview.history, { lines: stats.lines, days: stats.days, months: stats.months });
   assert.deepEqual(await call('stats'), overview.history);
   assert.equal(overview.chats.find((row) => row.chat_id === dm.chatId).pending, 0);
@@ -165,4 +168,67 @@ test('QQ adapter preserves behavior over a separate OAK process boundary without
   adminSocket.destroy();
   assert.ok(readdirSync(dataDir).includes('state.json'));
   assert.ok(readdirSync(dataDir).includes('extract_queue.sqlite'));
+});
+
+test('independent extractionModel handles AI extraction and history compression without calling QQ ask RPC', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'oak-direct-model-'));
+  const dataDir = join(root, 'oak'); mkdirSync(dataDir);
+  const socketPath = process.platform === 'win32' ? `\\\\.\\pipe\\oak-direct-${process.pid}` : join(root, 'bridge.sock');
+  const adminSocketPath = process.platform === 'win32' ? `\\\\.\\pipe\\oak-direct-admin-${process.pid}` : join(root, 'admin.sock');
+  const previous = process.env.OAK_QQ_SOCKET;
+  process.env.OAK_QQ_SOCKET = socketPath;
+  const modelCalls = [];
+  const llm = createServer(async (req, res) => {
+    let text = ''; for await (const part of req) text += part;
+    const body = JSON.parse(text);
+    modelCalls.push({ auth: req.headers.authorization, body });
+    const isExtract = body.messages[0].content.includes('OAK 长期记忆秘书');
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({
+      choices: [{ message: { content: isExtract ? '[]' : '直接模型压缩摘要' } }],
+      usage: { prompt_tokens: 100, completion_tokens: 12 },
+    }));
+  });
+  llm.listen(0, '127.0.0.1'); await once(llm, 'listening');
+  const ask = extractionModel({ baseUrl: `http://127.0.0.1:${llm.address().port}/v1`, model: 'gpt-6.2-sol', apiKey: 'synthetic-direct-key' });
+  const service = await startOakQQ({
+    socketPath, adminSocketPath, dataDir, owner, persona: '独立人设', ask,
+    modelMode: 'independent', modelId: 'gpt-6.2-sol',
+    settings: { aiExtractEnabled: true, mcpUrl: 'http://127.0.0.1:1/mcp', mcpToken: 'unused' },
+    history: { enabled: true, compressAfterDays: 1, privateList: owner },
+    log: { info() {}, warn() {} },
+  });
+  await once(service.server, 'listening');
+  const host = fakeHost();
+  let rpcAskCalled = false;
+  host.api.ask = async () => { rpcAskCalled = true; throw new Error('Must not call QQ ask RPC'); };
+  t.after(async () => {
+    const closed = once(service.server, 'close');
+    host.close(); service.close(); llm.closeAllConnections();
+    await new Promise((resolve) => llm.close(resolve));
+    await closed;
+    if (previous === undefined) delete process.env.OAK_QQ_SOCKET; else process.env.OAK_QQ_SOCKET = previous;
+    rmSync(root, { force: true, recursive: true });
+  });
+  await adapter.setup(host.api);
+  host.hooks.get('message')({ ...dm, text: '独立模型提炼测试：我喜欢用独立模型', messageId: 'direct-1' });
+  const oldDay = new Date(Date.now() - 2 * 86_400_000).toISOString().slice(0, 10);
+  const vault = new DatabaseSync(join(dataDir, 'history', 'vault.sqlite'));
+  try {
+    vault.prepare('INSERT INTO vault_lines(t,chatId,day,dir,who,uid,text) VALUES(?,?,?,?,?,?,?)')
+      .run(Date.now() - 2 * 86_400_000, dm.chatId, oldDay, 'in', '主人', owner, '前天聊到的历史内容');
+  } finally { vault.close(); }
+  const adminSocket = createConnection(adminSocketPath);
+  const admin = connectPeer(adminSocket, () => { throw new Error('No callbacks'); });
+  await once(adminSocket, 'connect');
+  const overview = await admin.call('console', { operation: 'overview', arguments: {} });
+  assert.equal(overview.modelMode, 'independent');
+  assert.equal(overview.modelId, 'gpt-6.2-sol');
+  assert.deepEqual(await admin.call('console', { operation: 'extract', arguments: { chatId: dm.chatId } }), { state: 'done', written: 0 });
+  assert.equal((await admin.call('console', { operation: 'compress', arguments: {} })).ok, true);
+  assert.equal(rpcAskCalled, false);
+  assert.equal(modelCalls.length, 2);
+  assert.equal(modelCalls[0].auth, 'Bearer synthetic-direct-key');
+  assert.equal(modelCalls[0].body.model, 'gpt-6.2-sol');
+  adminSocket.destroy();
 });

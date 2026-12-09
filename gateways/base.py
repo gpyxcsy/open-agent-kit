@@ -18,8 +18,8 @@ def stable_session_id(platform, external_id, *, kind='user'):
 
 
 class Gateway:
-    def __init__(self, runtime_switches, runner):
-        self.runtime_switches, self.runner = runtime_switches, runner
+    def __init__(self, runtime_switches, runner, channel_memory=None):
+        self.runtime_switches, self.runner, self.channel_memory = runtime_switches, runner, channel_memory
 
     def run(self, platform, external_id, prompt, *, preset=None, kind='user', switches=None, **kwargs):
         settings = self.runtime_switches() if switches is None else switches
