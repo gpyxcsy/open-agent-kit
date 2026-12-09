@@ -302,7 +302,7 @@ test('in-chat /授权 and /撤权 synchronize temporary elevation with OAK ACL A
   assert.equal(aclCalls[0].auth, 'Bearer synthetic-acl-token');
   assert.deepEqual(aclCalls[0].body.subject_id, 'qq:10002');
   assert.equal(aclCalls[0].body.ttl_minutes, 45);
-  assert.match(await host.commands.get('权限').run('10002', group), /rw-.*剩余 45 分钟/);
+  assert.match(await host.commands.get('查权').run('10002', group), /rw-.*剩余 45 分钟/);
   assert.equal(aclCalls[1].method, 'GET');
   assert.equal(aclCalls[1].url, '/api/acl/resolve?subject_id=qq%3A10002');
   assert.match(await host.commands.get('撤权').run('10002', group), /已收回/);
