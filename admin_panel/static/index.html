@@ -1396,7 +1396,7 @@ button:disabled { opacity: .62; cursor: wait; }
             <button id="hero-dsh" class="cta primary" type="button" hidden>打开 DSH 工作台 ↗</button>
             <a id="hero-memory" class="cta ink" href="/memory-studio" hidden>打开 OAK 记忆科学观测台 ↗</a>
             <a class="cta" href="/channels">多端接入枢纽 ↗</a>
-            <a id="hero-ingest" class="cta outline" href="#philosophy-board" hidden>哲学语料一键入库 ↓</a>
+            <a id="hero-ingest" class="cta outline" href="#philosophy-board" hidden>专库语料一键入库 ↓</a>
             <a id="hero-next" class="cta outline" href="#config-board" hidden>前往运行配置 ↓</a>
           </div>
         </div>
@@ -1445,15 +1445,15 @@ button:disabled { opacity: .62; cursor: wait; }
     <div id="interlude" class="interlude reveal" hidden>
       <canvas width="320" height="54" data-stage="interlude" aria-hidden="true"></canvas>
       <div id="interlude-bubble" class="bubble" role="status" hidden></div>
-      <a class="pixel-link" href="#philosophy-board">NEXT 哲学语料库 ↓</a>
+      <a class="pixel-link" href="#philosophy-board">NEXT 专库语料入库 ↓</a>
     </div>
 
     <section id="philosophy-board" class="board full editorial-section" aria-labelledby="philosophy-title" hidden>
       <div class="block-head section-heading">
         <div>
-          <p class="eyebrow">PHILOSOPHY CORPUS</p>
-          <h2 id="philosophy-title">哲学语料一键入库</h2>
-          <p class="lede">将经典文献增量清洗并写入 <code>philosophy_chunks_v1</code>，自动联动更新语料库版本号 <code>kb_epoch</code>。</p>
+          <p class="eyebrow">KNOWLEDGE CORPUS</p>
+          <h2 id="philosophy-title">专库语料一键入库</h2>
+          <p class="lede">将任意领域文献与资料（PDF / DOCX / EPUB / MD / TXT）增量清洗并写入当前索引集合，自动联动更新版本号 <code>kb_epoch</code>。</p>
         </div>
       </div>
 
@@ -1481,12 +1481,12 @@ button:disabled { opacity: .62; cursor: wait; }
           <div class="arch-node">
             <span class="arch-node-k">04 · CROSS RERANK</span>
             <strong>BGE 精排与过滤</strong>
-            <p>交叉编码器重排序后注入提示词，确保哲学原典引用忠实可溯。</p>
+            <p>交叉编码器重排序后注入提示词，确保任意资料原典引用忠实可溯。</p>
           </div>
         </div>
         <div class="live-telemetry" id="corpus-live-telemetry">
           <span>集合：<strong id="corpus-collection-name">—</strong></span>
-          <span>已索引典籍：<strong id="corpus-work-count">—</strong> 部</span>
+          <span>已索引资料：<strong id="corpus-work-count">—</strong> 部</span>
           <span>实时子卡：<strong id="corpus-child-exact">—</strong></span>
           <span>实时父文：<strong id="corpus-parent-exact">—</strong></span>
         </div>
@@ -1502,11 +1502,11 @@ button:disabled { opacity: .62; cursor: wait; }
             <input id="philosophy-file" type="file" name="file" required accept=".docx,.epub,.pdf,.md,.txt" aria-describedby="philosophy-file-name">
           </label>
           <fieldset class="checks stack">
-            <legend>TXT / MD 可选书目元数据</legend>
+            <legend>TXT / MD 可选资料元数据</legend>
             <div class="fields ingest-meta">
-              <label for="philosophy-title-input">书名<input id="philosophy-title-input" name="title" maxlength="120" placeholder="留空自动推断"></label>
-              <label for="philosophy-author">作者<input id="philosophy-author" name="author" maxlength="80" placeholder="如：马克思 / 列宁"></label>
-              <label for="philosophy-edition">版次<input id="philosophy-edition" name="edition" maxlength="80" placeholder="如：人民出版社版"></label>
+              <label for="philosophy-title-input">文档名称<input id="philosophy-title-input" name="title" maxlength="120" placeholder="留空自动推断"></label>
+              <label for="philosophy-author">作者 / 来源<input id="philosophy-author" name="author" maxlength="80" placeholder="如：作者 / 机构名称"></label>
+              <label for="philosophy-edition">版次 / 版本<input id="philosophy-edition" name="edition" maxlength="80" placeholder="如：内部手册 v2 / 出版版次"></label>
             </div>
           </fieldset>
           <div class="actions">
@@ -1705,7 +1705,7 @@ button:disabled { opacity: .62; cursor: wait; }
         <li>
           <span class="guide-kicker">02 · WORKFLOW</span>
           <strong>双控制台协作分工</strong>
-          <p><strong>本控制台</strong>专职全局运行配置、哲学语料入库与记忆 Vault 治理；<strong>/memory-studio</strong> 专职 FSRS 保留曲线分析、混合召回探针与参数调优；<strong>DSH 工作台</strong>承载日常多模态研读与对谈。</p>
+          <p><strong>本控制台</strong>专职全局运行配置、专库语料入库与记忆 Vault 治理；<strong>/memory-studio</strong> 专职 FSRS 保留曲线分析、混合召回探针与参数调优；<strong>DSH 工作台</strong>承载日常多模态研读与对谈。</p>
         </li>
         <li>
           <span class="guide-kicker">03 · ISOLATION</span>
@@ -1809,10 +1809,10 @@ let viewRevision = 0;
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 const sectionNames = new Map([
   ['guide', '使用指引'], ['config', '运行配置'], ['grants', '渠道授权'], ['profiles', '用户档案'],
-  ['vault', '记忆库'], ['philosophy', '哲学入库'], ['drafts', '外部草稿'], ['access', '个人授权'],
+  ['vault', '记忆库'], ['philosophy', '语料入库'], ['drafts', '外部草稿'], ['access', '个人授权'],
 ]);
 const stageDescriptions = new Map([
-  ['admin', '查看 Agent 运行参数、导入哲学语料并管理长期记忆。'],
+  ['admin', '查看 Agent 运行参数、导入专库语料并管理长期记忆。'],
   ['reviewer', '集中审阅准备发送的草稿，检查内容后再决定是否放行。'],
   ['member', '查看已授权的对话渠道和管理员备注，了解当前账号的使用范围。'],
 ]);
@@ -2403,7 +2403,7 @@ async function loadConfig() {
   if (revision !== viewRevision) return;
   const fields = byId('config').elements;
   if (Array.isArray(presets) && presets.length) {
-    fields.active_persona.replaceChildren(...presets.map(p => new Option(p.readonly ? p.name : `${p.name}（自定义）`, p.config_key || p.id)));
+    fields.active_persona.replaceChildren(...presets.map(p => new Option(p.overridden ? `${p.name}（已改）` : (p.builtin ? p.name : `${p.name}（自定义）`), p.config_key || p.id)));
   }
   fields.chat_model.replaceChildren(...models.map(model => new Option(model, model)));
   for (const [key, value] of Object.entries(settings)) {

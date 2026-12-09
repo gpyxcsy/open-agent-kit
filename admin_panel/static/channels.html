@@ -152,18 +152,22 @@ button.danger:hover:not(:disabled) { background: #fff1f2; }
 button.copy-btn { padding: 4px 9px; font-size: 11.5px; background: var(--term-2); color: var(--term-green); border-color: rgba(110, 231, 200, 0.25); }
 button.sm { padding: 5px 10px; font-size: 12px; }
 button:disabled { opacity: 0.55; cursor: wait; }
-.preset-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.preset-grid { display: flex; flex-direction: column; gap: 10px; }
 .preset-card {
   background: var(--surface-tint); border: 1px solid var(--line); border-radius: var(--radius);
-  padding: 18px; display: flex; flex-direction: column; gap: 9px;
+  padding: 13px 16px; display: flex; flex-direction: column; gap: 7px;
+  transition: border-color .16s ease, background .16s ease;
 }
-.preset-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
-.preset-title { font-size: 15px; font-weight: 720; color: var(--text); }
+.preset-card:hover { border-color: var(--line-strong); background: var(--surface); }
+.preset-row-top { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+.preset-row-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; color: var(--muted); }
+.preset-title { font-size: 14.5px; font-weight: 720; color: var(--text); }
 .badge {
   display: inline-block; padding: 2px 8px; border-radius: 999px; font: 600 11px var(--mono);
   background: var(--soft); color: var(--primary-deep); border: 1px solid rgba(11, 135, 120, 0.2);
 }
 .badge.custom { background: #eff6ff; color: #1d4ed8; border-color: rgba(29, 78, 216, 0.2); }
+.badge.override { background: #fef3c7; color: #92400e; border-color: rgba(180, 83, 9, 0.22); }
 .preset-prefix {
   margin-top: 6px; padding: 11px 12px; border-radius: 9px; background: var(--surface);
   border: 1px solid var(--line); font-size: 12px; white-space: pre-wrap; max-height: 220px; overflow: auto;
@@ -289,21 +293,21 @@ details summary { cursor: pointer; font-weight: 650; padding: 4px 0; color: var(
 
     <section id="presets" class="sheet">
       <p class="eyebrow">PROMPT ARCHITECTURE &amp; PRESETS</p>
-      <h2>提示词控制架构与自定义预设管理</h2>
-      <p class="lede">明确每一条渠道的提示词是谁在控制；除内置只读模板外，你可以随时新建、修改或删除自定义预设，并在主控制台「运行配置」中选中生效。</p>
+      <h2>提示词控制架构与全部预设管理</h2>
+      <p class="lede">明确每一条渠道的提示词是谁在控制；列表中的每一个预设（含内置默认预设）都可以直接点「编辑」在右侧改名、改介绍、改提示词并保存，或新建自己的企业预设，主控制台「运行配置」同步生效。</p>
       <div id="prompt-arch" class="split-2" style="margin-bottom:16px"></div>
       <div id="rag-modes" class="hero-grid"></div>
       <div class="split-2" style="margin-top:16px; align-items:start">
         <div id="preset-grid" class="preset-grid"></div>
         <form id="preset-form" class="sub-card">
-          <h3 id="preset-form-title">新建 / 编辑自定义预设</h3>
+          <h3 id="preset-form-title">新建 / 编辑预设</h3>
           <div class="field-grid">
             <label class="field-label">预设 ID（小写字母/数字/连字符）<input id="p-id" pattern="[a-z0-9-]{2,48}" placeholder="enterprise-analyst" required></label>
             <label class="field-label">预设名称<input id="p-name" maxlength="80" placeholder="企业研报助手" required></label>
             <label class="field-label">适用范围<input id="p-scope" maxlength="120" placeholder="Web / 飞书 / 企业内部 Agent" required></label>
             <label class="field-label">绑定 MCP 服务<select id="p-mcp">
               <option value="private">私有通用 MCP (:8071 · 个人+文档)</option>
-              <option value="philosophy">哲学专库 MCP (:8073)</option>
+              <option value="philosophy">专库检索 MCP (:8073 · Parent-Child 专库)</option>
               <option value="public">公开只读 MCP (:8072 · 禁私密记忆)</option>
             </select></label>
           </div>
@@ -311,7 +315,7 @@ details summary { cursor: pointer; font-weight: 650; padding: 4px 0; color: var(
           <label class="field-label" style="margin-top:10px">系统提示词正文<textarea id="p-prefix" maxlength="8000" placeholder="填写该预设的系统提示词规则…" required></textarea></label>
           <div class="actions">
             <button class="primary" type="submit">保存预设</button>
-            <button id="p-reset" type="button">清空重置</button>
+            <button id="p-reset" type="button">清空新建</button>
           </div>
         </form>
       </div>
@@ -453,7 +457,7 @@ function renderSettings(values) {
   }
 }
 function fillPresetForm(p) {
-  $('preset-form-title').textContent = p ? `编辑自定义预设 · ${p.id}` : '新建 / 编辑自定义预设';
+  $('preset-form-title').textContent = p ? `编辑预设 · ${p.name} (${p.id})` : '新建预设';
   $('p-id').value = p ? p.id : '';
   $('p-id').readOnly = Boolean(p);
   $('p-name').value = p ? p.name : '';
@@ -500,28 +504,39 @@ function renderMeta(meta) {
   }));
   $('preset-grid').replaceChildren(...(meta.presets || []).map(p => {
     const card = el('div', undefined, 'preset-card');
-    const head = el('div', undefined, 'preset-head');
-    head.append(el('span', p.name, 'preset-title'), el('span', p.readonly ? `${p.id} · 内置` : `${p.id} · 自定义`, p.readonly ? 'badge' : 'badge custom'));
-    card.append(head, el('p', p.description || '无说明', 'lede'), el('span', '适用范围：' + p.scope, 'brand-sub'), el('span', '绑定服务：' + (p.mcp_target_label || p.mcp_target), 'brand-sub'));
-    const det = el('details');
-    det.append(el('summary', '查看系统提示词'));
-    det.append(el('pre', p.prefix, 'preset-prefix'));
-    card.append(det);
-    if (!p.readonly) {
-      const act = el('div', undefined, 'actions');
-      const editBtn = el('button', '编辑', 'sm');
-      editBtn.onclick = () => fillPresetForm(p);
-      const delBtn = el('button', '删除', 'sm danger');
+    const top = el('div', undefined, 'preset-row-top');
+    const titleGroup = el('div', undefined, 'preset-row-meta');
+    const badgeCls = p.overridden ? 'badge override' : (p.builtin ? 'badge' : 'badge custom');
+    const badgeTxt = p.overridden ? `${p.id} · 已修改` : (p.builtin ? `${p.id} · 内置` : `${p.id} · 自定义`);
+    titleGroup.append(el('span', p.name, 'preset-title'), el('span', badgeTxt, badgeCls));
+    const act = el('div', undefined, 'preset-row-meta');
+    const editBtn = el('button', '编辑', 'sm');
+    editBtn.onclick = () => {
+      fillPresetForm(p);
+      $('preset-form').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      $('p-name').focus();
+    };
+    act.append(editBtn);
+    if (!p.builtin || p.overridden) {
+      const label = p.builtin ? '恢复默认' : '删除';
+      const delBtn = el('button', label, p.builtin ? 'sm' : 'sm danger');
       delBtn.onclick = e => run(e, async () => {
-        if (!confirm(`删除自定义预设 ${p.id}？`)) return;
+        const promptText = p.builtin ? `将预设 ${p.id} 恢复为系统默认内容？` : `删除自定义预设 ${p.id}？`;
+        if (!confirm(promptText)) return;
         await api('/api/presets/' + encodeURIComponent(p.id), undefined, 'DELETE');
         fillPresetForm(null);
         await refresh();
-        msg('已删除自定义预设');
+        msg(p.builtin ? '已恢复内置默认预设' : '已删除自定义预设');
       });
-      act.append(editBtn, delBtn);
-      card.append(act);
+      act.append(delBtn);
     }
+    top.append(titleGroup, act);
+    const metaRow = el('div', undefined, 'preset-row-meta');
+    metaRow.append(el('span', p.description || '无说明'), el('span', '·'), el('span', p.scope), el('span', '·'), el('span', p.mcp_target_label || p.mcp_target));
+    const det = el('details');
+    det.append(el('summary', '展开系统提示词'));
+    det.append(el('pre', p.prefix, 'preset-prefix'));
+    card.append(top, metaRow, det);
     return card;
   }));
 }
@@ -650,7 +665,7 @@ $('preset-form').onsubmit = e => run(e, async () => {
   });
   fillPresetForm(null);
   await refresh();
-  msg('自定义预设已保存');
+  msg('预设已保存并同步');
 });
 bind('p-reset', async () => { fillPresetForm(null); });
 $('settings').onsubmit = e => run(e, async () => {

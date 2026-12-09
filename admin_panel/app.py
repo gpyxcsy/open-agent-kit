@@ -33,7 +33,6 @@ from mcp_hub.retention import (
 from mcp_hub.security import safe_identifier, unsafe_reason
 
 from .channel_hub import (
-    MCP_TARGET_LABELS,
     channel_console_call,
     channel_contract,
     get_compaction_policy,
@@ -323,12 +322,7 @@ def create_app(store=None, service=None, *, admin_token=None, gateway_token=None
     def save_preset(preset: Preset, request: Request):
         if request.headers.get('sec-fetch-site') == 'cross-site':
             raise HTTPException(403, 'Cross-site request refused')
-        try:
-            saved = store.upsert_custom_preset(**preset.model_dump())
-        except PermissionError as error:
-            raise HTTPException(409, str(error)) from None
-        return {**saved, 'config_key': saved['id'], 'readonly': False,
-                'mcp_target_label': MCP_TARGET_LABELS[saved['mcp_target']]}
+        return store.upsert_custom_preset(**preset.model_dump())
 
     @api.delete('/api/presets/{preset_id}', dependencies=admin)
     def delete_preset(preset_id: str, request: Request):
@@ -340,7 +334,7 @@ def create_app(store=None, service=None, *, admin_token=None, gateway_token=None
             raise HTTPException(409, str(error)) from None
         if not deleted:
             raise HTTPException(404, 'Custom preset not found')
-        return {'deleted': True}
+        return deleted
 
     @api.post('/api/channels/{operation}', dependencies=admin)
     def channel_operation(operation: str, body: dict, request: Request):

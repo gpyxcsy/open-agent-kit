@@ -11,7 +11,7 @@ from uuid import uuid4
 from mcp_hub.rag_mem_service import Principal
 from mcp_hub.security import safe_identifier, unsafe_reason
 
-from .channel_hub import MCP_TARGET_LABELS, load_builtin_presets
+from .channel_hub import MCP_TARGET_LABELS, load_builtin_presets, preset_catalog_entry
 
 DEFAULTS = {
     'active_persona': 'se_partner', 'custom_persona_prompt': '', 'chat_model': 'gpt-6.2-sol',
@@ -38,6 +38,10 @@ def _validate_preset_id(preset_id):
 
 def _builtin_personas():
     return PERSONAS | {key for row in load_builtin_presets() for key in (row['id'], row['config_key'])}
+
+
+def _builtin_preset(preset_id):
+    return next((row for row in load_builtin_presets() if preset_id in (row['id'], row['config_key'])), None)
 
 
 
@@ -118,10 +122,10 @@ class ConfigStore:
             return [presets[preset_id] for preset_id in sorted(presets)]
 
     def upsert_custom_preset(self, id, name, description='', scope='', mcp_target='private', prefix=''):
-        _validate_preset_id(id)
-        if id in _builtin_personas():
-            raise PermissionError('Built-in presets are read-only')
-        preset = {'id': id, 'name': name, 'description': description, 'scope': scope,
+        builtin = _builtin_preset(id)
+        preset_id = builtin['id'] if builtin is not None else id
+        _validate_preset_id(preset_id)
+        preset = {'id': preset_id, 'name': name, 'description': description, 'scope': scope,
                   'mcp_target': mcp_target, 'prefix': prefix}
         if any(not isinstance(value, str) for value in preset.values()) or not name.strip():
             raise ValueError('invalid preset fields')
@@ -130,25 +134,35 @@ class ConfigStore:
         with self._connect() as db:
             db.execute('BEGIN IMMEDIATE')
             presets = self._read_config_value(db, 'custom_presets')
-            presets[id] = preset
+            if builtin is not None:
+                presets.pop(builtin['config_key'], None)
+            presets[preset_id] = preset
             db.execute("UPDATE config SET value=? WHERE key='custom_presets'", (json.dumps(presets),))
-        return preset
+        return preset_catalog_entry(preset, builtin)
 
     def delete_custom_preset(self, preset_id):
-        _validate_preset_id(preset_id)
-        if preset_id in _builtin_personas():
-            raise PermissionError('Built-in presets are read-only')
+        builtin = _builtin_preset(preset_id)
+        if builtin is None:
+            _validate_preset_id(preset_id)
+            keys = (preset_id,)
+        else:
+            keys = (builtin['id'], builtin['config_key'])
         with self._connect() as db:
             db.execute('BEGIN IMMEDIATE')
             presets = self._read_config_value(db, 'custom_presets')
-            if preset_id not in presets:
-                return False
-            del presets[preset_id]
+            if not any(key in presets for key in keys):
+                if builtin is not None:
+                    raise PermissionError('内置默认预设不可删除，仅可恢复已修改的预设')
+                return None
+            for key in keys:
+                presets.pop(key, None)
             db.execute("UPDATE config SET value=? WHERE key='custom_presets'", (json.dumps(presets),))
+            if builtin is not None:
+                return {'deleted': True, 'restored_default': True}
             if self._read_config_value(db, 'active_persona') == preset_id:
                 db.execute("UPDATE config SET value=? WHERE key='active_persona'",
                            (json.dumps(DEFAULTS['active_persona']),))
-            return True
+            return {'deleted': True}
 
     def increment_epoch(self):
         with self._connect() as db:

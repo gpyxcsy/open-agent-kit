@@ -173,7 +173,8 @@ class RAGMemoryService:
     def runtime_switches(self):
         incoming = self.settings()
         active_persona = incoming.get('active_persona', 'se_partner')
-        preset = incoming.get('custom_presets', {}).get(active_persona, {})
+        presets = incoming.get('custom_presets', {})
+        preset = presets.get(active_persona.replace('_', '-'), presets.get(active_persona.replace('-', '_'), {}))
         persona_prompt = '\n\n'.join(filter(None, (preset.get('prefix', ''), incoming.get('custom_persona_prompt', ''))))
         return {
             'kb_epoch': incoming.get('kb_epoch', 0) + self._local_epoch,

@@ -18,7 +18,7 @@ _PRESETS_DIR = Path(__file__).resolve().parents[1] / 'dsh-bundle' / 'open-agent-
 MCP_TARGET_LABELS = {
     'private': '私有通用 MCP (:8071 · 个人+文档)',
     'public': '公开只读 MCP (:8072 · 禁私密记忆)',
-    'philosophy': '哲学专库 MCP (:8073 · philosophy_chunks_v1)',
+    'philosophy': '专库检索 MCP (:8073 · Parent-Child 专库)',
 }
 _COMPACTION_BLOCK = re.compile(
     r"(name:\s*['\"]?@deepseek-ai/dsh-compaction-basic['\"]?\s*\r?\n"
@@ -60,7 +60,7 @@ def load_builtin_presets():
                     scope_note = {
                         'se-partner': 'DSH Web / 飞书私聊（工程排障与方案协作）',
                         'sister': 'DSH Web / 飞书私聊（温柔俏皮日常陪伴）',
-                        'orthodox-marxist': 'DSH Web / 学术渠道（严谨马克思主义哲学论证）',
+                        'orthodox-marxist': 'DSH Web / 学术渠道（严谨马克思主义论证）',
                         'tieba-readonly': '贴吧公开帖（只读公开库 + 草稿审批出站）',
                     }.get(pid, 'DSH / SDK 渠道会话')
                     presets.append({
@@ -84,13 +84,25 @@ def load_builtin_presets():
     return presets
 
 
+def preset_catalog_entry(preset, builtin=None):
+    row = {**(builtin or {}), **(preset or {})}
+    if builtin is not None:
+        row.update(id=builtin['id'], config_key=builtin['config_key'])
+    else:
+        row['config_key'] = row['id']
+    return {**row, 'source': 'builtin' if builtin is not None else 'custom',
+            'builtin': builtin is not None, 'overridden': builtin is not None and preset is not None,
+            'readonly': False, 'editable': True, 'mcp_target_label': MCP_TARGET_LABELS[row['mcp_target']]}
+
+
 def load_preset_catalog(store=None):
-    presets = [{**row, 'readonly': True} for row in load_builtin_presets()]
-    if store is not None:
-        presets.extend({**row, 'config_key': row['id'], 'readonly': False}
-                       for row in store.list_custom_presets())
-    for row in presets:
-        row['mcp_target_label'] = MCP_TARGET_LABELS[row['mcp_target']]
+    custom = store.get_config()['custom_presets'].copy() if store is not None else {}
+    presets = []
+    for builtin in load_builtin_presets():
+        override = custom.pop(builtin['id'], None)
+        alias_override = custom.pop(builtin['config_key'], None)
+        presets.append(preset_catalog_entry(override if override is not None else alias_override, builtin))
+    presets.extend(preset_catalog_entry(custom[preset_id]) for preset_id in sorted(custom))
     return presets
 
 
@@ -136,7 +148,7 @@ def channel_contract():
             {'layer': 'L3 · FSRS 衰减与混合召回', 'summary': 'SQLite 存权威正文与半衰期（30–365 天），Mem0/Milvus 提供向量召回与 BGE 精排，高价值条目晋升 Markdown 冷归档。'},
         ],
         'mcp_endpoints': [
-            {'name': '私有记忆 + 哲学专库', 'url': 'http://127.0.0.1:8073/mcp', 'headers': 'Authorization: Bearer <OAK_PHILOSOPHY_MCP_TOKEN>\nX-User-Id: <trusted_principal_id>', 'tools': 'smart_rag_query / memory_recall / memory_remember'},
+            {'name': '私有记忆 + Parent-Child 专库', 'url': 'http://127.0.0.1:8073/mcp', 'headers': 'Authorization: Bearer <OAK_PHILOSOPHY_MCP_TOKEN>\nX-User-Id: <trusted_principal_id>', 'tools': 'smart_rag_query / memory_recall / memory_remember'},
             {'name': '私有记忆 + 通用文档', 'url': 'http://127.0.0.1:8071/mcp', 'headers': 'Authorization: Bearer <OAK_MCP_TOKEN>\nX-User-Id: <trusted_principal_id>', 'tools': 'smart_rag_query / memory_recall / memory_remember / distill_and_promote'},
             {'name': '公开只读（贴吧/访客）', 'url': 'http://127.0.0.1:8072/mcp', 'headers': '无需私有身份头（严禁读写个人记忆）', 'tools': 'smart_rag_query / runtime_switches / ping'},
         ],

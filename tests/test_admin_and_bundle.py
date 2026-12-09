@@ -292,8 +292,14 @@ class AdminTests(unittest.TestCase):
         meta = self.client.get('/api/channels/meta', headers=self.auth)
         self.assertEqual(meta.status_code, 200)
         payload = meta.json()
-        preset_ids = {row['id'] for row in payload['presets']}
-        self.assertLessEqual({'se-partner', 'sister', 'orthodox-marxist', 'tieba-readonly', 'strict-ops'}, preset_ids)
+        presets = {row['id']: row for row in payload['presets']}
+        self.assertLessEqual({'se-partner', 'sister', 'orthodox-marxist', 'tieba-readonly', 'strict-ops'}, presets.keys())
+        self.assertEqual(presets['orthodox-marxist']['mcp_target_label'], '专库检索 MCP (:8073 · Parent-Child 专库)')
+        self.assertEqual({ep['url']: ep['name'] for ep in payload['contract']['mcp_endpoints']}, {
+            'http://127.0.0.1:8073/mcp': '私有记忆 + Parent-Child 专库',
+            'http://127.0.0.1:8071/mcp': '私有记忆 + 通用文档',
+            'http://127.0.0.1:8072/mcp': '公开只读（贴吧/访客）',
+        })
         self.assertEqual([m['id'] for m in payload['contract']['rag_modes']], ['auto', 'strict', 'off'])
         architecture = {entry['id']: entry for entry in payload['prompt_architecture']}
         self.assertIn('@deepseek-ai/dsh-persona', architecture['dsh-presets']['sources'])
@@ -354,9 +360,36 @@ class AdminTests(unittest.TestCase):
 
         builtins = self.client.get(url, headers=self.auth)
         self.assertEqual(builtins.headers['Cache-Control'], 'no-store')
-        self.assertTrue(all(row['readonly'] for row in builtins.json()))
-        self.assertEqual(self.client.post(url, headers=self.auth, json={**preset, 'id': 'se-partner'}).status_code, 409)
-        self.assertEqual(self.client.delete(f'{url}/se-partner', headers=self.auth).status_code, 409)
+        self.assertEqual(builtins.status_code, 200)
+        default_presets = {row['id']: row for row in builtins.json()}
+        for row in default_presets.values():
+            self.assertEqual({key: row[key] for key in ('source', 'builtin', 'overridden', 'readonly', 'editable')},
+                             {'source': 'builtin', 'builtin': True, 'overridden': False, 'readonly': False,
+                              'editable': True})
+
+        for edit_id, active in (('se-partner', 'se_partner'), ('se_partner', 'se-partner')):
+            with self.subTest(edit_id=edit_id, active=active):
+                self.assertEqual(self.client.put('/api/config', headers=self.auth,
+                                                json={'active_persona': active}).status_code, 200)
+                override = {'id': 'se-partner', 'name': 'Edited partner', 'description': 'Edited description',
+                            'scope': 'Edited scope', 'mcp_target': 'public', 'prefix': 'Use the updated workflow.'}
+                edited = self.client.post(url, headers=self.auth, json={**override, 'id': edit_id})
+                self.assertEqual(edited.status_code, 200)
+                edited_row = {**default_presets['se-partner'], **override, 'overridden': True,
+                              'mcp_target_label': '公开只读 MCP (:8072 · 禁私密记忆)'}
+                self.assertEqual(edited.json(), edited_row)
+                self.assertEqual(self.client.get(url, headers=self.auth).json(), [
+                    edited_row if row['id'] == 'se-partner' else row for row in builtins.json()])
+                self.assertEqual(ConfigStore(self.store.path).get_config()['custom_presets'], {'se-partner': override})
+                self.assertEqual(self.service.runtime_switches()['custom_persona_prompt'], override['prefix'])
+
+                restored = self.client.delete(f'{url}/{edit_id}', headers=self.auth)
+                self.assertEqual(restored.status_code, 200)
+                self.assertEqual(restored.json(), {'deleted': True, 'restored_default': True})
+                self.assertEqual(self.client.get(url, headers=self.auth).json(), builtins.json())
+                self.assertEqual(self.store.get_config()['active_persona'], active)
+                self.assertEqual(self.service.runtime_switches()['custom_persona_prompt'], '')
+                self.assertEqual(self.client.delete(f'{url}/se-partner', headers=self.auth).status_code, 409)
         for invalid in ({'id': 'NOT-valid'}, {'id': 'abc\n'}, {'mcp_target': 'unknown'},
                         {'prefix': 'x' * 8001}, {'readonly': True}):
             self.assertEqual(self.client.post(url, headers=self.auth, json={**preset, **invalid}).status_code, 422)
@@ -367,6 +400,8 @@ class AdminTests(unittest.TestCase):
         self.assertEqual(created.status_code, 200)
         self.assertEqual(created.headers['Cache-Control'], 'no-store')
         self.assertFalse(created.json()['readonly'])
+        self.assertFalse(created.json()['builtin'])
+        self.assertFalse(created.json()['overridden'])
         self.assertEqual(ConfigStore(self.store.path).get_config()['custom_presets'], {preset['id']: preset})
         self.assertEqual(self.client.put('/api/config', headers=self.auth,
                                         json={'active_persona': 'tieba-readonly'}).status_code, 200)
@@ -379,7 +414,7 @@ class AdminTests(unittest.TestCase):
 
         preset['prefix'] = 'Escalate unresolved incidents.'
         self.assertEqual(self.client.post(url, headers=self.auth, json=preset).status_code, 200)
-        updated_row, = [row for row in self.client.get(url, headers=self.auth).json() if not row['readonly']]
+        updated_row, = [row for row in self.client.get(url, headers=self.auth).json() if row['id'] == preset['id']]
         self.assertEqual(updated_row['prefix'], preset['prefix'])
         self.assertIn(updated_row, self.client.get('/api/channels/meta', headers=self.auth).json()['presets'])
         self.assertEqual(self.service.runtime_switches()['custom_persona_prompt'],
