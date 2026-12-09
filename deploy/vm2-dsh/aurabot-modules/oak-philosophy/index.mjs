@@ -24,7 +24,7 @@ export default {
     let socket, peer, manifest, retry;
     let disposed = false;
     const turnOf = (sessionId) => ({ sessionId, chatId: hub.chatOfSession(sessionId),
-      ownerTurn: hub.turnSendersAllOwner(sessionId) === true });
+      ownerTurn: hub.turnSendersAllOwner(sessionId) === true, senders: hub.turnSenders?.(sessionId) });
     const request = async (method, data, timeout) => {
       if (!peer) throw new Error('OAK QQ unavailable');
       return peer.call(method, { ...data, owner: api.core.identity.owner() }, timeout);
@@ -128,8 +128,7 @@ export default {
           render: (_args, value) => [{ type: 'text', text: value?.ok === false ? value.message : JSON.stringify(value ?? {}) }],
           async execute(args) {
             const turn = turnOf(sessionId);
-            if (turn.chatId !== chat.chatId || (tool.name !== 'oak_philosophy_search' &&
-                !(chat.kind === 'group' ? (tool.name === 'recall_history' || turn.ownerTurn) : api.isOwner(chat.userId)))) {
+            if (turn.chatId !== chat.chatId) {
               return { ok: false, message: '此轮无权访问 OAK。' };
             }
             try {

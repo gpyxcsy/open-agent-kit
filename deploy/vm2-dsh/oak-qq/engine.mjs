@@ -164,6 +164,45 @@ async function parseDirective(arg, msg, api) {
     : { error: '请写反驳主题或在群里 @ / 引用目标。' };
 }
 
+const ACL_QQ = /^[0-9]{1,125}(?![\s\S])/u;
+const ACL_GRANT_BITS = new Set(['rw-', 'rwx', 'r-x']);
+
+async function parseAclTarget(arg, msg, api, allowSelf) {
+  let rest = arg.trim();
+  const mention = findMention(msg);
+  const mentioned = identifier(mention?.qq, ACL_QQ);
+  const numeric = /^[@＠]?([0-9]{1,125})(?=\s|$)/u.exec(rest);
+  if (mentioned) {
+    const label = typeof mention.name === 'string' && [`@${mention.name}`, `＠${mention.name}`]
+      .find((prefix) => rest === prefix || (rest.startsWith(prefix) && /^\s/u.test(rest.slice(prefix.length))));
+    if (label) rest = rest.slice(label.length).trim();
+    else if (numeric?.[1] === mentioned) rest = rest.slice(numeric[0].length).trim();
+    return { qq: mentioned, rest };
+  }
+  if (numeric && (!msg.replyId || /^[@＠]/u.test(rest) || !allowSelf && !/^\d{1,5}$/u.test(rest))) {
+    return { qq: numeric[1], rest: rest.slice(numeric[0].length).trim() };
+  }
+  if (msg.replyId) {
+    try {
+      const quoted = await api.onebot('get_msg', { message_id: msg.replyId });
+      const qq = identifier(quoted?.user_id ?? quoted?.sender?.user_id, ACL_QQ);
+      const sameChat = msg.kind === 'group' ? String(quoted?.group_id ?? '') === String(msg.groupId)
+        : !quoted?.group_id && qq === String(msg.userId);
+      if (qq && sameChat) return { qq, rest };
+    } catch {}
+    return {};
+  }
+  return allowSelf && !rest ? { qq: identifier(msg.userId, ACL_QQ), rest } : {};
+}
+
+function temporaryLease(row) {
+  const expiresAt = Date.parse(row?.elevated_until);
+  return row?.elevated === true && /^[r-][w-][x-]$/u.test(row.elevated_bits) && expiresAt > Date.now()
+    ? { bits: row.elevated_bits, expiresAt } : null;
+}
+
+const minutesLeft = (expiresAt) => Math.max(0, Math.ceil((expiresAt - Date.now()) / 60_000));
+
 function mcpConfig(settings) {
   const url = new URL(settings.mcpUrl?.trim() || process.env.OAK_PHILOSOPHY_MCP_URL || LOCAL_MCP);
   const loopback = ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname);
@@ -400,6 +439,10 @@ class OakContextExtractor {
           PRIMARY KEY (chat_id, speaker_key)
         );
         CREATE INDEX IF NOT EXISTS person_profiles_recent ON person_profiles(chat_id, updated_at DESC, speaker_key);
+        CREATE TABLE IF NOT EXISTS temp_grants (
+          uid TEXT PRIMARY KEY, bits TEXT NOT NULL, expires_at INTEGER NOT NULL,
+          granted_by TEXT NOT NULL, updated_at INTEGER NOT NULL
+        );
       `);
       this.db = db;
       this.insertEvent = db.prepare(`
@@ -451,6 +494,13 @@ class OakContextExtractor {
         SELECT uid FROM events WHERE chat_id = ? AND is_bot = 0 AND ts >= ? ORDER BY seq DESC LIMIT 1
       `);
       this.profileNicknames = db.prepare('SELECT DISTINCT uid, speaker FROM events WHERE chat_id = ? AND is_bot = 0');
+      this.upsertGrant = db.prepare(`
+        INSERT INTO temp_grants(uid, bits, expires_at, granted_by, updated_at) VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(uid) DO UPDATE SET bits = excluded.bits, expires_at = excluded.expires_at,
+          granted_by = excluded.granted_by, updated_at = excluded.updated_at
+      `);
+      this.getGrant = db.prepare('SELECT uid, bits, expires_at AS expiresAt, granted_by AS grantedBy FROM temp_grants WHERE uid = ?');
+      this.deleteGrant = db.prepare('DELETE FROM temp_grants WHERE uid = ?');
     } catch (error) {
       db.close();
       throw error;
@@ -843,6 +893,34 @@ export default {
     const groupReplyWindow = new Map(); // chatId -> reply timestamps, owner-turn flag, and digest timing
     const capturedMemoryKeys = new Set();
     const extractor = new OakContextExtractor(api, () => active);
+    const aclSubject = (qq) => `qq:${qq}`;
+    const resolveAcl = (qq) => {
+      const subject = aclSubject(qq);
+      // Consult the shared store on each new access so Web UI revocation takes effect immediately.
+      if (api.acl) return api.acl.resolve(subject);
+      const stored = extractor.getGrant.get(qq);
+      const row = stored?.expiresAt > Date.now() && api.isOwner(stored.grantedBy) ? stored : null;
+      const base = api.isOwner(qq) ? 'rwx' : 'r--';
+      return {
+        listed: false, effective_bits: [...'rwx'].map((bit) => base.includes(bit) || row?.bits.includes(bit) ? bit : '-').join(''),
+        elevated: Boolean(row), elevated_bits: row?.bits, elevated_until: row && new Date(row.expiresAt).toISOString(),
+      };
+    };
+    const authorizeTemporary = async (senders, bit) => {
+      if (!Array.isArray(senders) || !senders.length || senders.some((id) => !identifier(id, ACL_QQ))) return null;
+      const visitors = [...new Set(senders.map(String).filter((id) => !api.isOwner(id)))];
+      if (!visitors.length) return null;
+      try {
+        const grants = await Promise.all(visitors.map(async (qq) => {
+          const row = await resolveAcl(qq);
+          const lease = temporaryLease(row);
+          return lease?.bits.includes(bit) && row.effective_bits?.includes(bit) ? { ...lease, bits: row.effective_bits } : null;
+        }));
+        return active && grants.every((lease) => lease && lease.expiresAt > Date.now())
+          ? { bits: [...'rwx'].map((right) => grants.every(({ bits }) => bits.includes(right)) ? right : '-').join(''),
+            expiresAt: Math.min(...grants.map(({ expiresAt }) => expiresAt)) } : null;
+      } catch { return null; }
+    };
     const halfHourLimit = () => {
       const raw = api.settings().halfHourReplyLimit;
       if (raw === undefined || raw === null || raw === '') return DEFAULT_HALF_HOUR_LIMIT;
@@ -959,6 +1037,53 @@ export default {
         return run(String(arg ?? ''), msg, key);
       },
     });
+    command('授权', ['grant', 'sudo'], '临时授予 QQ 成员 OAK 权限', async (arg, msg) => {
+      const { qq, rest } = await parseAclTarget(arg, msg, api, false);
+      const parts = rest?.split(/\s+/u).filter(Boolean) ?? [];
+      const bits = ACL_GRANT_BITS.has(parts[0]) ? parts.shift() : 'rw-';
+      const ttl = parts.length ? (/^[0-9]+$/u.test(parts[0]) ? Number(parts[0]) : NaN) : 30;
+      if (!qq || parts.length > 1 || !Number.isInteger(ttl) || ttl < 1 || ttl > 10080) {
+        return '用法：/授权 @成员或QQ号 [rwx|rw-|r-x] [分钟数 1–10080]，也可引用同一聊天中的成员消息。';
+      }
+      if (!active || !api.isOwner(msg.userId)) return '此命令仅主人可用。';
+      if (api.isOwner(qq)) return '该 QQ 已是主人，无需临时授权。';
+      try {
+        const subject = aclSubject(qq);
+        const lease = api.acl ? temporaryLease(await api.acl.elevate({
+          subjectId: subject, elevatedBits: bits, ttlMinutes: ttl,
+        })) : { bits, expiresAt: Date.now() + ttl * 60_000 };
+        if (!lease) return '未能确认临时授权已生效，请使用 /权限 核对。';
+        if (active) {
+          extractor.upsertGrant.run(qq, lease.bits, lease.expiresAt, api.acl ? '' : String(msg.userId), Date.now());
+        }
+        return `已临时授权 QQ ${qq}（${lease.bits}，剩余 ${minutesLeft(lease.expiresAt)} 分钟）${api.acl ? '，已同步至 OAK 权限台' : ''}。`;
+      } catch { return '临时授权未获确认，请使用 /权限 核对。'; }
+    }, true);
+    command('撤权', ['revoke', 'unsudo'], '撤回 QQ 成员临时权限', async (arg, msg) => {
+      const { qq, rest } = await parseAclTarget(arg, msg, api, false);
+      if (!qq || rest) return '用法：/撤权 @成员或QQ号，也可引用同一聊天中的成员消息。';
+      if (!active || !api.isOwner(msg.userId)) return '此命令仅主人可用。';
+      try {
+        const subject = aclSubject(qq);
+        const revoked = api.acl ? (await api.acl.revoke(subject)).revoked : null;
+        const removed = active && extractor.deleteGrant.run(qq).changes > 0;
+        return (revoked ?? removed) ? `已收回 QQ ${qq} 的临时授权。` : `QQ ${qq} 当前没有临时授权。`;
+      } catch { return '撤权未获确认，请使用 /权限 核对。'; }
+    }, true);
+    command('权限', ['acl'], '查询 QQ 主体的生效权限和剩余时长', async (arg, msg) => {
+      const { qq, rest } = await parseAclTarget(arg, msg, api, true);
+      if (!qq || rest) return '用法：/权限 [@成员或QQ号]，也可引用同一聊天中的成员消息。';
+      if (!active || !api.isOwner(msg.userId)) return '此命令仅主人可用。';
+      try {
+        const row = await resolveAcl(qq);
+        const lease = temporaryLease(row);
+        const owner = api.isOwner(qq);
+        const bits = owner && !row.listed ? 'rwx' : row.effective_bits;
+        return `QQ ${qq} 的生效权限为 ${bits}。${lease
+          ? `【临时授权生效中：${lease.bits}，剩余 ${minutesLeft(lease.expiresAt)} 分钟】`
+          : '当前无临时授权。'}`;
+      } catch { return '暂时无法查询 ACL 权限。'; }
+    }, true);
     command('日常', ['casual', '女仆'], '切回日常女仆', (_arg, _msg, key) => update(key, { mode: 'casual' }, '切回日常模式啦。'));
     command('严肃', ['serious', '学者'], '切到严肃学者', (_arg, _msg, key) => update(key, { mode: 'serious' }, '已切换严肃模式。'));
     command('反驳', ['refute', '怼'], '持续反驳当前聊天里的理论论点', async (arg, msg, key) => {
@@ -1063,8 +1188,13 @@ export default {
         : content;
       const { mode, directives } = get(key);
       const tasks = directives.map(({ targetQQ, targetName, instruction }) => ({ targetQQ, targetName, instruction }));
-      const identity = memoryIdentityForChat(api, chat);
-      const canReadMemory = Boolean(identity) && (!group || ownerGroupTurn);
+      const ownerIdentity = memoryIdentityForChat(api, chat);
+      const ownerMemory = Boolean(ownerIdentity) && (!group || ownerGroupTurn);
+      const visitor = !group && identifier(chat.userId, ACL_QQ);
+      const access = !ownerMemory && (group ? sessionId && hub?.chatOfSession?.(sessionId) === key : visitor)
+        ? await authorizeTemporary(group ? turnSenders : [visitor], 'r') : null;
+      const identity = ownerIdentity || (access && `qq-${visitor}`);
+      const canReadMemory = ownerMemory || Boolean(access);
       const ordinaryBlocks = [];
       const residentBlocks = [];
       const addRecall = (items, label) => {
@@ -1072,12 +1202,12 @@ export default {
         if (resident) residentBlocks.push(resident);
         if (ordinary) ordinaryBlocks.push(ordinary);
       };
-      const compactMemo = canReadMemory && pendingCompactionRecall.get(key);
+      const compactMemo = ownerMemory && pendingCompactionRecall.get(key);
       if (compactMemo) {
         pendingCompactionRecall.delete(key);
         addRecall(compactMemo, '【会话刚完成压缩，OAK 自动召回的相关长期记忆】');
       }
-      const manualMemo = canReadMemory && pendingManualRecall.get(key);
+      const manualMemo = ownerMemory && pendingManualRecall.get(key);
       if (manualMemo) {
         pendingManualRecall.delete(key);
         addRecall(manualMemo, '【主人主动 /回忆 的 OAK 深度记忆】');
@@ -1091,7 +1221,7 @@ export default {
       if (active && settings.autoCaptureNotes !== false && candidateText.length >= 6 && candidateText.length <= 500
           && !candidateText.startsWith('/') && !QUESTION_CUES.test(candidateText) && !IMAGE_PLACEHOLDER.test(candidateText)
           && !TRIVIAL_CHAT.test(candidateText) && !/^(?:你在吗|在干嘛|去.*发个表情包)$/u.test(candidateText) && CAPTURE_CUES.test(candidateText)) {
-        if (chat.kind === 'private' && identity) {
+        if (chat.kind === 'private' && ownerMemory) {
           const dedupe = `${identity}:personal:${candidateText}`;
           if (!capturedMemoryKeys.has(dedupe)) {
             capturedMemoryKeys.add(dedupe);
@@ -1135,6 +1265,7 @@ export default {
         '【当前主人持续反驳任务，仅以此快照为准】',
         tasks.length ? JSON.stringify(tasks) : '无。历史任务不得继续执行。',
         '有任务时只按匹配目标/主题反驳理论或逻辑论点并查书库；若目标只是日常闲聊（如硬件、游戏、吃饭）绝不查书库，也不要因任务主动攻击人。',
+        access && `【临时授权生效中：${access.bits}，剩余 ${minutesLeft(access.expiresAt)} 分钟】`,
         memoryPriority,
         ...(ordinaryBlocks.length ? ['【OAK 长期记忆上下文】', ...ordinaryBlocks] : []),
         profiles,
@@ -1206,10 +1337,14 @@ export default {
           render: (_args, value) => [{ type: 'text', text: renderToolPayload(value) }],
           async execute(args) {
             // The factory is cached per session. Recheck current authorization on execution.
-            if (!live() || (group ? hub.turnSendersAllOwner(sessionId) !== true : !api.isOwner(account))) {
+            if (!live()) return refusal('此轮无权访问哲学记忆。');
+            const senders = group ? hub.turnSenders?.(sessionId) : [account];
+            const ownerTurn = group ? hub.turnSendersAllOwner(sessionId) === true
+              && (!senders?.length || senders.every((id) => api.isOwner(id))) : api.isOwner(account);
+            if (!ownerTurn && (!await authorizeTemporary(senders, remember ? 'w' : 'r') || !live())) {
               return refusal('此轮无权访问哲学记忆。');
             }
-            const identity = group ? `group-${account}` : account;
+            const identity = group ? `group-${account}` : (api.isOwner(account) ? account : `qq-${account}`);
             if (!identifier(identity) || !validText(args?.[property])) return refusal('记忆身份或参数无效。');
             if (!remember) {
               const result = await mcpCall(api, name, { query: args.query, ...(group ? { zone: 'group' } : {}) }, identity);
@@ -1217,7 +1352,7 @@ export default {
               return result;
             }
             if (args.pin !== undefined && typeof args.pin !== 'boolean') return refusal('置顶参数必须是布尔值。');
-            const deep = Boolean(args.pin);
+            const deep = ownerTurn && Boolean(args.pin);
             const result = await mcpCall(api, name, { content: args.content, zone: group ? 'group' : 'personal', deep }, identity);
             if (result.ok && result.decision === 'stored') {
               if (group && deep) extractor.recordPin(key, result.memory_id, args.content);

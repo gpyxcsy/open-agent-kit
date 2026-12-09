@@ -138,6 +138,8 @@ def acl_model():
         'resolve_path': '/api/acl/resolve',
         'runtime_field': 'runtime_switches.acl',
         'strict_acl_env': 'OAK_STRICT_ACL',
+        'commands': ['/授权', '/撤权', '/权限'],
+        'compatible_when_empty': True,
     }
 
 

@@ -52,8 +52,41 @@ function safeModelConfig(raw) {
   return out;
 }
 
+export function aclClient({ baseUrl, token } = {}) {
+  if (!baseUrl || !token) return undefined;
+  const parsed = URL.parse(baseUrl);
+  if (!parsed || parsed.username || parsed.password || parsed.pathname !== '/' || parsed.search || parsed.hash
+      || !['http:', 'https:'].includes(parsed.protocol) || !['127.0.0.1', 'localhost'].includes(parsed.hostname)) {
+    throw new Error('Invalid OAK ACL admin URL');
+  }
+  const base = parsed.origin;
+  const req = async (path, method = 'GET', body) => {
+    const response = await fetch(`${base}${path}`, {
+      method,
+      redirect: 'error',
+      signal: AbortSignal.timeout(5_000),
+      headers: {
+        Authorization: `Bearer ${token}`,
+        ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    if (!response.ok) throw new Error(`ACL HTTP ${response.status}`);
+    return response.json();
+  };
+  return {
+    elevate: ({ subjectId, elevatedBits, ttlMinutes, note = '' }) => req('/api/acl/elevate', 'POST', {
+      subject_id: subjectId, elevated_bits: elevatedBits, ttl_minutes: ttlMinutes, note,
+    }),
+    revoke: (subjectId) => req(`/api/acl/${encodeURIComponent(subjectId)}?temp_only=true`, 'DELETE'),
+    resolve: (subjectId) => req(`/api/acl/resolve?subject_id=${encodeURIComponent(subjectId)}`),
+  };
+}
+
 export async function startOakQQ({ socketPath, adminSocketPath, adminGid = process.env.OAK_QQ_ADMIN_GID,
-  dataDir, owner, settings, persona, ask, modelMode = ask ? 'independent' : 'bridge-fallback', modelId = '',
+  dataDir, owner, settings, persona, ask,
+  acl = aclClient({ baseUrl: process.env.OAK_ACL_ADMIN_URL?.trim(), token: process.env.OAK_ACL_ADMIN_TOKEN?.trim() }),
+  modelMode = ask ? 'independent' : 'bridge-fallback', modelId = '',
   modelConfig = {}, envApiKey = '', history, log = console }) {
   if (adminGid !== undefined && (!/^[1-9]\d{0,9}$/.test(String(adminGid)) || Number(adminGid) >= 0xFFFFFFFF)) {
     throw new Error('Invalid admin socket group');
@@ -148,6 +181,7 @@ export async function startOakQQ({ socketPath, adminSocketPath, adminGid = proce
     settings: () => ({ compactionSyncArchive: true, ...engine.defaults, ...settings }),
     log,
     isOwner: (id) => String(id) === owner,
+    ...(acl ? { acl } : {}),
     ask: (options) => {
       if (customAsk) {
         return customAsk({
@@ -179,6 +213,10 @@ export async function startOakQQ({ socketPath, adminSocketPath, adminGid = proce
       chatOfSession(id) {
         const turn = scope.getStore()?.turn;
         return turn?.sessionId === id ? turn.chatId : '';
+      },
+      turnSenders(id) {
+        const turn = scope.getStore()?.turn;
+        return turn?.sessionId === id && Array.isArray(turn.senders) ? turn.senders : undefined;
       },
       turnSendersAllOwner(id) {
         const turn = scope.getStore()?.turn;
@@ -246,8 +284,9 @@ export async function startOakQQ({ socketPath, adminSocketPath, adminGid = proce
         case 'tool': {
           const chat = data.where?.chat;
           const id = chat?.kind === 'group' ? chat.groupId : chat?.userId;
-          if (!validId(String(id ?? '')) || chat.chatId !== `${chat.kind}:${id}`
-              || data.turn?.chatId !== chat.chatId || (chat.kind !== 'group' && String(id) !== owner && data.name !== 'oak_philosophy_search')) {
+          if (!validId(String(id ?? '')) || !['group', 'private'].includes(chat.kind) || chat.chatId !== `${chat.kind}:${id}`
+              || data.turn?.chatId !== chat.chatId || data.turn.sessionId !== data.where.sessionId
+              || (chat.kind === 'private' && String(id) !== owner && data.name === 'recall_history')) {
             throw new Error('Invalid OAK QQ chat scope');
           }
           const tool = tools(data.where).find(({ name }) => name === data.name);

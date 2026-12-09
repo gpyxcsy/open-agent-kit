@@ -257,3 +257,62 @@ test('independent extractionModel handles AI extraction and history compression 
   assert.equal(modelCalls.at(-1).body.max_tokens, 2048);
   adminSocket.destroy();
 });
+
+test('in-chat /授权 and /撤权 synchronize temporary elevation with OAK ACL API', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'oak-acl-bridge-'));
+  const dataDir = join(root, 'oak'); mkdirSync(dataDir);
+  const socketPath = process.platform === 'win32' ? `\\\\.\\pipe\\oak-acl-${process.pid}` : join(root, 'bridge.sock');
+  const previous = process.env.OAK_QQ_SOCKET;
+  process.env.OAK_QQ_SOCKET = socketPath;
+  const aclCalls = [];
+  let lease;
+  const aclApi = createServer(async (req, res) => {
+    let text = ''; for await (const part of req) text += part;
+    const body = text ? JSON.parse(text) : null;
+    aclCalls.push({ method: req.method, url: req.url, auth: req.headers.authorization, body });
+    let row;
+    if (req.method === 'POST') {
+      lease = { listed: true, elevated: true, effective_bits: body.elevated_bits, elevated_bits: body.elevated_bits,
+        elevated_until: new Date(Date.now() + body.ttl_minutes * 60_000).toISOString() };
+    } else if (req.method === 'DELETE') {
+      row = { revoked: Boolean(lease) };
+      lease = undefined;
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(row ?? lease ?? { effective_bits: 'r--', elevated: false }));
+  });
+  aclApi.listen(0, '127.0.0.1'); await once(aclApi, 'listening');
+  const { aclClient } = await import('../deploy/vm2-dsh/oak-qq/service.mjs');
+  const acl = aclClient({ baseUrl: `http://127.0.0.1:${aclApi.address().port}`, token: 'synthetic-acl-token' });
+  let expiresIso = new Date(Date.now() + 45 * 60_000).toISOString();
+  aclApi.removeAllListeners('request');
+  aclApi.on('request', async (req, res) => {
+    let text = ''; for await (const part of req) text += part;
+    aclCalls.push({ method: req.method, url: req.url, auth: req.headers.authorization, body: text ? JSON.parse(text) : null });
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(req.method === 'DELETE' ? { revoked: true } : {
+      ok: true, effective_bits: 'rw-', elevated: true, elevated_bits: 'rw-', elevated_until: expiresIso,
+    }));
+  });
+  const service = await startOakQQ({ socketPath, dataDir, owner, persona: 'ACL 测试人设', acl, log: { info() {}, warn() {} } });
+  await once(service.server, 'listening');
+  const host = fakeHost();
+  t.after(async () => {
+    const closed = once(service.server, 'close');
+    host.close(); service.close(); aclApi.closeAllConnections();
+    await new Promise((resolve) => aclApi.close(resolve));
+    await closed;
+    if (previous === undefined) delete process.env.OAK_QQ_SOCKET; else process.env.OAK_QQ_SOCKET = previous;
+    rmSync(root, { force: true, recursive: true });
+  });
+  await adapter.setup(host.api);
+  assert.match(await host.commands.get('授权').run('10002 rw- 45', group), /已同步至 OAK 权限台/);
+  assert.equal(aclCalls[0].method, 'POST');
+  assert.equal(aclCalls[0].url, '/api/acl/elevate');
+  assert.equal(aclCalls[0].auth, 'Bearer synthetic-acl-token');
+  assert.deepEqual(aclCalls[0].body.subject_id, 'qq:10002');
+  assert.equal(aclCalls[0].body.ttl_minutes, 45);
+  assert.match(await host.commands.get('撤权').run('10002', group), /已收回/);
+  assert.equal(aclCalls[1].method, 'DELETE');
+  assert.equal(aclCalls[1].url, '/api/acl/qq%3A10002?temp_only=true');
+});

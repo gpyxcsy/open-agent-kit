@@ -69,6 +69,7 @@ function host(dir, settings = {}, ask) {
     }), tool: (fn) => { factory = fn; },
     core: { hub: {
       chatOfSession: (id) => sessions.get(id),
+      turnSenders: (id) => turns.get(id),
       turnSendersAllOwner: (id) => Boolean(turns.get(id)?.length && turns.get(id).every((qq) => qq === owner)),
     } },
   };
@@ -212,6 +213,22 @@ test('persona and rules add common boundaries and prompts add only the current m
   bot.run('严肃', group());
   assert.equal(bot.hooks.get('reply')('【通用推理】严谨推演', { chatId: group().chatId }), undefined);
   bot.run('日常', group());
+});
+
+test('slash commands /授权 /撤权 /权限 grant and revoke temporary access without breaking default isolation', async (t) => {
+  const mock = await mockMcp(t);
+  const bot = host(testDir(t), { mcpUrl: mock.url, mcpToken: 'synthetic-node-fixture' });
+  const visitorTools = bot.tools(dm(VISITOR), 'visitor-acl');
+  // By default visitor cannot use memory tools
+  assert.equal((await visitorTools.oak_memory_remember({ content: '未经授权' })).ok, false);
+  assert.match(await bot.run('授权', group(VISITOR), `@${VISITOR} rw- 10`), /仅主人/);
+  // Owner grants visitor temporary rw- access in chat
+  assert.match(await bot.run('授权', { ...group(), atTargets: [{ qq: VISITOR, name: '张三' }] }, '@张三 rw- 15'), /已临时授权.*rw-.*15 分钟/);
+  assert.match(await bot.run('权限', { ...group(), atTargets: [{ qq: VISITOR, name: '张三' }] }, '@张三'), /临时授权生效中：rw-/);
+  assert.equal((await visitorTools.oak_memory_remember({ content: '经主人临时授权写入' })).decision, 'stored');
+  // Revoke immediately drops access back to denied
+  assert.match(await bot.run('撤权', { ...group(), atTargets: [{ qq: VISITOR, name: '张三' }] }, '@张三'), /已收回/);
+  assert.equal((await visitorTools.oak_memory_remember({ content: '撤权后禁止' })).ok, false);
 });
 
 async function mockMcp(t, { beforeResponse, recallItems } = {}) {

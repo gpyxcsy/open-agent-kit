@@ -328,6 +328,9 @@ details summary { cursor: pointer; font-weight: 650; padding: 4px 0; color: var(
       <p class="eyebrow">RUNTIME + HARNESS · PRE-MODEL POSIX ACL</p>
       <h2>主体权限与临时提权（Linux 式 owner / group / other · rwx）</h2>
       <p class="lede">在消息进入大模型之前，Runtime 先按主体解析静态角色（<code>owner</code> 管理者 / <code>group</code> 所属组 / <code>other</code> 其他人）与 <code>rwx</code> 位掩码：<code>r</code> 只读知识与作用域记忆、<code>w</code> 写入记忆/文件/包、<code>x</code> 执行脚本/主动工具。未登记主体默认 <code>other (r--)</code>；管理者可随时为任意成员授予带 TTL 过期时间的临时提权（<code>sudo</code>），到期自动收回。</p>
+      <div class="note-box">
+        <strong>不填也不影响现有机器人：</strong>权限表留空时，现有 QQ / 飞书通道照常使用原有主人核验机制，零冲突。同时支持<strong>对话内快捷授权指令</strong>（无需每次打开网页）：管理者直接在会话发送 <code>/授权 @成员 [rw-|rwx] [分钟]</code>（默认 <code>rw-</code> 30 分钟）、<code>/撤权 @成员</code>、<code>/权限 [@成员]</code>，结果实时同步本表并在到期后自动收回。
+      </div>
       <div class="split-2" style="align-items:start">
         <div class="sub-card">
           <h3>静态角色与基础权限配置</h3>
@@ -369,7 +372,12 @@ details summary { cursor: pointer; font-weight: 650; padding: 4px 0; color: var(
           </form>
         </div>
       </div>
-      <div class="scroll" style="margin-top:16px">
+      <div class="actions" style="margin-top:12px">
+        <input id="acl-probe-id" placeholder="输入主体 ID 测试生效权限，如 qq:10002 或 alice" style="max-width:340px">
+        <button id="acl-probe-btn" type="button">查询有效权限 (Pre-Model)</button>
+        <span id="acl-probe-out" class="badge">待查询</span>
+      </div>
+      <div class="scroll" style="margin-top:12px">
         <table>
           <thead><tr><th>主体 ID</th><th>角色</th><th>所属组</th><th>基础位</th><th>临时提权</th><th>生效权限（Pre-Model）</th><th>操作</th></tr></thead>
           <tbody id="acl-table"></tbody>
@@ -782,6 +790,12 @@ $('elevate-form').onsubmit = e => run(e, async () => {
   });
   await loadAcl();
   msg('临时提权租约已生效');
+});
+bind('acl-probe-btn', async () => {
+  const sid = $('acl-probe-id').value.trim();
+  if (!sid) throw new Error('请输入主体 ID');
+  const r = await api('/api/acl/resolve?subject_id=' + encodeURIComponent(sid));
+  $('acl-probe-out').textContent = `${r.role} · ${r.effective_bits}${r.elevated ? ' (临时提权中)' : ''} · write=${r.can_write} exec=${r.can_exec}`;
 });
 $('c-thresh').oninput = () => { $('c-thresh-val').textContent = $('c-thresh').value + '%'; };
 $('c-retain').oninput = () => { $('c-retain-val').textContent = $('c-retain').value + '%'; };
