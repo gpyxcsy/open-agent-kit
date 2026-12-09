@@ -183,6 +183,9 @@ class MCPServer:
                 payload.pop('custom_persona_prompt', None)
             else:
                 payload.update(display_name=principal.display_name, style_note=principal.style_note)
+                store = getattr(self.service, 'config_store', None)
+                if store is not None and hasattr(store, 'resolve_acl'):
+                    payload['acl'] = store.resolve_acl(principal.user_id)
         else:
             requested = arguments.pop('requested_user_id', None)
             if self.read_only:
@@ -194,7 +197,18 @@ class MCPServer:
             elif principal is None:
                 payload = self.service._refused('unauthorized_scope')
             else:
-                payload = getattr(self.service, name)(principal, **arguments)
+                store = getattr(self.service, 'config_store', None)
+                acl = None
+                if not self.read_only and store is not None and hasattr(store, 'resolve_acl'):
+                    acl = store.resolve_acl(principal.user_id)
+                strict_acl = os.getenv('OAK_STRICT_ACL') == '1'
+                enforce = acl is not None and (acl.get('listed') or strict_acl)
+                if enforce and name in {'memory_remember', 'distill_and_promote', 'run_retention_prune'} and not acl['can_write_memory']:
+                    payload = self.service._refused('acl_write_denied')
+                elif enforce and name == 'memory_recall' and not acl['can_read']:
+                    payload = self.service._refused('acl_read_denied')
+                else:
+                    payload = getattr(self.service, name)(principal, **arguments)
         return {'content': [{'type': 'text', 'text': json.dumps(payload, ensure_ascii=False, allow_nan=False)}],
                 'structuredContent': payload}
 

@@ -33,6 +33,7 @@ from mcp_hub.retention import (
 from mcp_hub.security import safe_identifier, unsafe_reason
 
 from .channel_hub import (
+    acl_model,
     channel_console_call,
     channel_contract,
     get_compaction_policy,
@@ -64,6 +65,23 @@ class ChannelGrant(BaseModel):
     user_id: str
     enabled: bool
     channels: list[str]
+    note: str = ''
+
+
+class ACLRule(BaseModel):
+    model_config = ConfigDict(extra='forbid', strict=True)
+    subject_id: str
+    role: Literal['owner', 'group', 'other']
+    group_id: str = ''
+    mode_bits: str | None = None
+    note: str = ''
+
+
+class ACLElevation(BaseModel):
+    model_config = ConfigDict(extra='forbid', strict=True)
+    subject_id: str
+    elevated_bits: str
+    ttl_minutes: int = Field(ge=1, le=10080)
     note: str = ''
 
 
@@ -268,12 +286,18 @@ def create_app(store=None, service=None, *, admin_token=None, gateway_token=None
 
     @api.middleware('http')
     async def memory_no_store(request, call_next):
-        response = await call_next(request)
         path = request.url.path
+        acl_path = path == '/api/acl' or path.startswith('/api/acl/')
+        if acl_path and request.method in {'POST', 'PUT', 'DELETE'}:
+            origins = request.headers.getlist('origin')
+            same_origin = f'{request.url.scheme}://{request.url.netloc}'
+            if 'cross-site' in request.headers.getlist('sec-fetch-site') or (origins and origins != [same_origin]):
+                return JSONResponse({'detail': 'Cross-site request refused'}, status_code=403, headers=_NO_STORE)
+        response = await call_next(request)
         if path in studio_paths and response.status_code == 403 and request.method == 'GET':
             # Let direct browser visits render the data-free sign-in shell while preserving the 403.
             return FileResponse(studio_file, status_code=403, headers=studio_headers)
-        if (path in studio_paths or path in {'/channels', '/channels/', '/qq-admin', '/qq-admin/',
+        if (acl_path or path in studio_paths or path in {'/channels', '/channels/', '/qq-admin', '/qq-admin/',
                                              '/api/retention/prune', '/api/memory', '/api/presets', '/api/config'}
                 or path.startswith(('/api/memory/', '/api/channels/', '/api/qq/', '/api/presets/'))):
             response.headers.update(_NO_STORE)
@@ -302,7 +326,30 @@ def create_app(store=None, service=None, *, admin_token=None, gateway_token=None
             'contract': channel_contract(),
             'prompt_architecture': prompt_architecture(),
             'compaction': get_compaction_policy(store),
+            'acl_model': acl_model(),
         }, headers=_NO_STORE)
+
+    @api.get('/api/acl', dependencies=admin)
+    def get_acl():
+        return store.list_acl()
+
+    @api.get('/api/acl/resolve', dependencies=admin)
+    def resolve_acl(subject_id: str):
+        return store.resolve_acl(subject_id)
+
+    @api.put('/api/acl', dependencies=admin)
+    def put_acl(rule: ACLRule):
+        return store.upsert_acl(**rule.model_dump())
+
+    @api.post('/api/acl/elevate', dependencies=admin)
+    def elevate_acl(lease: ACLElevation):
+        return store.grant_temp_elevation(**lease.model_dump())
+
+    @api.delete('/api/acl/{subject_id}', dependencies=admin)
+    def delete_acl(subject_id: str, temp_only: bool = False):
+        if temp_only:
+            return {'revoked': store.revoke_temp_elevation(subject_id)}
+        return {'deleted': store.delete_acl(subject_id)}
 
     @api.get('/api/channels/compaction', dependencies=admin)
     def get_channels_compaction():

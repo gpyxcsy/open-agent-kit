@@ -1,9 +1,11 @@
 """RAG decision contract. Principals must originate at a trusted transport boundary."""
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from hashlib import sha256
 from itertools import groupby
 import json
 import math
+import os
 import re
 from threading import RLock
 
@@ -131,6 +133,14 @@ def _fit_rows(rows, key, budget, *, item_budget=None, limit=None, prefer_complet
                     'used_tokens': _serialized_tokens(fitted) if fitted else 0}
 
 
+_ACL_MEMORY_PREFIX = 'oak-acl-'
+
+
+def _memory_owner(scope, identifier):
+    # The existing memory and archive backends require slash-free, legacy-safe keys.
+    return f'{_ACL_MEMORY_PREFIX}{scope}-{sha256(identifier.encode()).hexdigest()}'
+
+
 @dataclass(frozen=True, slots=True)
 class Principal:
     user_id: str
@@ -138,7 +148,11 @@ class Principal:
     style_note: str = ''
 
     def __post_init__(self):
-        safe_identifier(self.user_id)
+        from admin_panel.config_store import _safe_subject_id
+
+        _safe_subject_id(self.user_id)
+        if self.user_id.startswith(_ACL_MEMORY_PREFIX):
+            raise ValueError('invalid_subject_id')
         if not (0 < len(self.display_name) <= 128 and len(self.style_note) <= 500):
             raise ValueError('invalid_profile')
         if unsafe_reason(self.display_name) or unsafe_reason(self.style_note):
@@ -170,13 +184,37 @@ class RAGMemoryService:
             self._local_epoch += 1
             return self._local_epoch
 
-    def runtime_switches(self):
+    def resolve_principal_acl(self, principal):
+        resolve = getattr(getattr(self, 'config_store', None), 'resolve_acl', None)
+        if callable(resolve) and isinstance(principal, Principal):
+            return resolve(principal.user_id)
+        return None
+
+    @staticmethod
+    def _enforce_acl(acl):
+        return os.getenv('OAK_STRICT_ACL') == '1' or bool(acl and acl['listed'])
+
+    def _memory_scope(self, principal, acl, *, write=False):
+        if self._enforce_acl(acl):
+            capability = 'can_write_memory' if write else 'can_read_memory'
+            if acl is None or not acl[capability]:
+                return None
+            if acl['role'] == 'group' and acl['group_id']:
+                return _memory_owner('group', acl['group_id'])
+        try:
+            return safe_identifier(principal.user_id)
+        except ValueError:
+            return _memory_owner('personal', principal.user_id)
+
+    def runtime_switches(self, principal=None):
         incoming = self.settings()
         active_persona = incoming.get('active_persona', 'se_partner')
         presets = incoming.get('custom_presets', {})
         preset = presets.get(active_persona.replace('_', '-'), presets.get(active_persona.replace('-', '_'), {}))
         persona_prompt = '\n\n'.join(filter(None, (preset.get('prefix', ''), incoming.get('custom_persona_prompt', ''))))
+        acl = self.resolve_principal_acl(principal)
         return {
+            **({'acl': acl} if acl is not None else {}),
             'kb_epoch': incoming.get('kb_epoch', 0) + self._local_epoch,
             'rag_mode': incoming.get('rag_mode', 'auto'),
             'read_comments': incoming.get('read_comments', False),
@@ -253,6 +291,9 @@ class RAGMemoryService:
     def record_turn(self, principal, session_id, content, *, resolved=False, utility_score=0.0):
         """Trusted conversation hook. A model cannot assign ownership or resolution metadata."""
         if self._guard(principal, content, None):
+            return False
+        acl = self.resolve_principal_acl(principal)
+        if self._memory_scope(principal, acl, write=True) is None:
             return False
         self.context.append(principal.user_id, safe_identifier(session_id), Turn(content, resolved, utility_score))
         if self.auto_flush_context:

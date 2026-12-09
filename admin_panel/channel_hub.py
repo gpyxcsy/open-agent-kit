@@ -123,6 +123,23 @@ def prompt_architecture():
     ]
 
 
+def acl_model():
+    return {
+        'summary': '按可信的渠道身份解析 POSIX 风格权限。模型运行前，网关可查询有效权限。',
+        'roles': {
+            'owner': {'default_bits': 'rwx', 'memory_scope': 'personal'},
+            'group': {'default_bits': 'r--', 'memory_scope': 'group'},
+            'other': {'default_bits': 'r--', 'memory_scope': 'public'},
+        },
+        'bits': {'r': '读取知识和范围内的记忆', 'w': '写入记忆或工作区', 'x': '执行工具'},
+        'sudo': {'min_ttl_minutes': 1, 'max_ttl_minutes': 10080, 'revoke': 'DELETE /api/acl/{subject_id}?temp_only=true'},
+        'admin_path': '/api/acl',
+        'resolve_path': '/api/acl/resolve',
+        'runtime_field': 'runtime_switches.acl',
+        'strict_acl_env': 'OAK_STRICT_ACL',
+    }
+
+
 def channel_contract():
     return {
         'rag_modes': [

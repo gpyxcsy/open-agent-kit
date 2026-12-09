@@ -217,6 +217,7 @@ details summary { cursor: pointer; font-weight: 650; padding: 4px 0; color: var(
       <a class="nav-pill" href="/memory-studio">记忆观测台</a>
       <a class="nav-pill" href="#model-config">提炼模型与密钥</a>
       <a class="nav-pill" href="#presets">预设与提示词</a>
+      <a class="nav-pill" href="#acl-board">权限与临时提权</a>
       <a class="nav-pill" href="#contract">标准接入规范</a>
       <a class="nav-pill" href="#adapter">通道记忆托管</a>
     </nav>
@@ -318,6 +319,59 @@ details summary { cursor: pointer; font-weight: 650; padding: 4px 0; color: var(
             <button id="p-reset" type="button">清空新建</button>
           </div>
         </form>
+      </div>
+    </section>
+
+    <section id="acl-board" class="sheet">
+      <p class="eyebrow">RUNTIME + HARNESS · PRE-MODEL POSIX ACL</p>
+      <h2>主体权限与临时提权（Linux 式 owner / group / other · rwx）</h2>
+      <p class="lede">在消息进入大模型之前，Runtime 先按主体解析静态角色（<code>owner</code> 管理者 / <code>group</code> 所属组 / <code>other</code> 其他人）与 <code>rwx</code> 位掩码：<code>r</code> 只读知识与作用域记忆、<code>w</code> 写入记忆/文件/包、<code>x</code> 执行脚本/主动工具。未登记主体默认 <code>other (r--)</code>；管理者可随时为任意成员授予带 TTL 过期时间的临时提权（<code>sudo</code>），到期自动收回。</p>
+      <div class="split-2" style="align-items:start">
+        <div class="sub-card">
+          <h3>静态角色与基础权限配置</h3>
+          <form id="acl-form">
+            <div class="field-grid">
+              <label class="field-label">主体标识（subject_id）<input id="a-sub" pattern="[A-Za-z0-9_.:-]{1,128}" placeholder="如 qq:3282484329 或 alice" required></label>
+              <label class="field-label">角色分类<select id="a-role">
+                <option value="owner">owner · 所属人/管理者 (默认 rwx)</option>
+                <option value="group">group · 所属组成员 (默认 r--)</option>
+                <option value="other">other · 其他人 (默认 r--)</option>
+              </select></label>
+              <label class="field-label">所属组 ID（group 时填）<input id="a-group" placeholder="如 group-1054925832"></label>
+              <label class="field-label">基础权限位 (rwx)<select id="a-bits">
+                <option value="rwx">rwx · 读 + 写文件/记忆 + 执行脚本</option>
+                <option value="rw-">rw- · 读 + 写记忆/文件</option>
+                <option value="r-x">r-x · 读 + 执行只读工具</option>
+                <option value="r--">r-- · 仅只读</option>
+                <option value="---">--- · 全部拒绝</option>
+              </select></label>
+            </div>
+            <label class="field-label" style="margin-top:8px">备注<input id="a-note" maxlength="200" placeholder="说明权限用途"></label>
+            <div class="actions"><button class="primary" type="submit">保存主体权限</button></div>
+          </form>
+        </div>
+        <div class="sub-card">
+          <h3>临时提权（sudo 租约 · 到期自动回收）</h3>
+          <form id="elevate-form">
+            <div class="field-grid">
+              <label class="field-label">目标主体<input id="e-sub" pattern="[A-Za-z0-9_.:-]{1,128}" placeholder="如 feishu:ou_xxx 或 alice" required></label>
+              <label class="field-label">临时授予位<select id="e-bits">
+                <option value="rw-">rw- · 临时允许写入</option>
+                <option value="rwx">rwx · 临时允许读写与执行脚本</option>
+                <option value="r-x">r-x · 临时允许执行工具</option>
+              </select></label>
+              <label class="field-label">有效时长（分钟，1–10080）<input id="e-ttl" type="number" min="1" max="10080" value="30" required></label>
+              <label class="field-label">提权原因<input id="e-note" maxlength="200" placeholder="临时排障 / 允许写脚本"></label>
+            </div>
+            <div class="actions"><button class="primary" type="submit">授予临时权限</button></div>
+          </form>
+        </div>
+      </div>
+      <div class="scroll" style="margin-top:16px">
+        <table>
+          <thead><tr><th>主体 ID</th><th>角色</th><th>所属组</th><th>基础位</th><th>临时提权</th><th>生效权限（Pre-Model）</th><th>操作</th></tr></thead>
+          <tbody id="acl-table"></tbody>
+        </table>
       </div>
     </section>
 
@@ -561,6 +615,40 @@ async function loadPersona() {
   $('persona-version').textContent = '版本 ' + personaVersion.slice(0, 12);
   $('persona-feedback').textContent = '已读取';
 }
+async function loadAcl() {
+  const rows = await api('/api/acl');
+  $('acl-table').replaceChildren();
+  if (!rows.length) {
+    const tr = el('tr');
+    const td = el('td', '暂无已登记主体（未登记主体在 Runtime 中默认按 other / r-- 最小只读权限处理）');
+    td.colSpan = 7;
+    tr.append(td);
+    $('acl-table').append(tr);
+    return;
+  }
+  for (const r of rows) {
+    const tr = el('tr');
+    const roleTxt = r.role === 'owner' ? '管理者 (owner)' : r.role === 'group' ? '所属组 (group)' : '其他人 (other)';
+    const elevTxt = r.elevated ? `${r.elevated_bits} (至 ${fmtTime(r.elevated_until)})` : '无';
+    tr.append(el('td', r.subject_id), el('td', roleTxt), el('td', r.group_id || '—'), el('td', r.base_bits), el('td', elevTxt), el('td', r.effective_bits));
+    const td = el('td');
+    const act = el('div', undefined, 'preset-row-meta');
+    const pick = el('button', '选用', 'sm');
+    pick.onclick = () => { $('a-sub').value = r.subject_id; $('e-sub').value = r.subject_id; $('a-role').value = r.role; $('a-group').value = r.group_id || ''; $('a-bits').value = r.base_bits; };
+    act.append(pick);
+    if (r.elevated) {
+      const rev = el('button', '撤回提权', 'sm');
+      rev.onclick = e => run(e, async () => { await api(`/api/acl/${encodeURIComponent(r.subject_id)}?temp_only=true`, undefined, 'DELETE'); await loadAcl(); msg('已撤回临时提权'); });
+      act.append(rev);
+    }
+    const del = el('button', '删除', 'sm danger');
+    del.onclick = e => run(e, async () => { if (!confirm(`删除 ${r.subject_id} 的权限规则？`)) return; await api(`/api/acl/${encodeURIComponent(r.subject_id)}`, undefined, 'DELETE'); await loadAcl(); msg('权限规则已删除'); });
+    act.append(del);
+    td.append(act);
+    tr.append(td);
+    $('acl-table').append(tr);
+  }
+}
 async function refresh() {
   msg('正在加载多端接入枢纽…');
   const [meta, integrity] = await Promise.all([api('/api/channels/meta'), api('/api/memory/integrity')]);
@@ -568,6 +656,7 @@ async function refresh() {
   $('dashboard').hidden = false;
   setConn(true, '枢纽在线');
   renderMeta(meta);
+  await loadAcl().catch(() => {});
   $('integrity').textContent = `记忆 ID 完整性：活跃库 ${integrity.active_records} 条 / 唯一 ID ${integrity.unique_memory_ids} 个（重复 ID ${integrity.duplicate_memory_ids}，同范围重复正文 ${integrity.duplicate_contents_in_scope}）；Markdown 冷归档 ${integrity.archive_snapshots} 份，其中 ${integrity.active_archive_overlap} 份保留原 ID 活跃记录。`;
   let data;
   try { data = await call('overview'); } catch {
@@ -640,6 +729,28 @@ bind('m-clear-key', async () => {
   const m = await call('save-model', { clearKey: true });
   renderModelForm(m);
   msg('已清除自定义密钥并回退系统凭据');
+});
+$('a-role').onchange = () => { $('a-bits').value = $('a-role').value === 'owner' ? 'rwx' : 'r--'; };
+$('acl-form').onsubmit = e => run(e, async () => {
+  await api('/api/acl', {
+    subject_id: $('a-sub').value.trim(),
+    role: $('a-role').value,
+    group_id: $('a-group').value.trim(),
+    mode_bits: $('a-bits').value,
+    note: $('a-note').value.trim(),
+  }, 'PUT');
+  await loadAcl();
+  msg('主体基础权限已保存');
+});
+$('elevate-form').onsubmit = e => run(e, async () => {
+  await api('/api/acl/elevate', {
+    subject_id: $('e-sub').value.trim(),
+    elevated_bits: $('e-bits').value,
+    ttl_minutes: Number($('e-ttl').value),
+    note: $('e-note').value.trim(),
+  });
+  await loadAcl();
+  msg('临时提权租约已生效');
 });
 $('c-thresh').oninput = () => { $('c-thresh-val').textContent = $('c-thresh').value + '%'; };
 $('c-retain').oninput = () => { $('c-retain-val').textContent = $('c-retain').value + '%'; };

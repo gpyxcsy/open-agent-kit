@@ -1,6 +1,6 @@
 """Shared SQLite runtime controls, profiles and draft decisions."""
 from contextlib import closing, contextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 import json
 import os
 from pathlib import Path
@@ -29,6 +29,43 @@ COMPACTION_RANGES = {
 CHANNELS = frozenset({'feishu', 'qq'})
 PERSONAS = frozenset({'se_partner', 'sister', 'strict_ops', 'orthodox_marxist', 'tieba_readonly'})
 _PRESET_ID = re.compile(r'[a-z0-9-]{2,48}')
+_SUBJECT_ID = re.compile(r'[A-Za-z0-9_.:-]{1,128}')
+_ACL_BITS = re.compile(r'[r-][w-][x-]')
+_ACL_DEFAULT_BITS = {'owner': 'rwx', 'group': 'r--', 'other': 'r--'}
+
+
+def _safe_subject_id(subject_id):
+    if not isinstance(subject_id, str) or not _SUBJECT_ID.fullmatch(subject_id) or '..' in subject_id:
+        raise ValueError('invalid_subject_id')
+    return subject_id
+
+
+def _validate_acl_bits(bits):
+    if not isinstance(bits, str) or not _ACL_BITS.fullmatch(bits):
+        raise ValueError('invalid_acl_bits')
+
+
+def _validate_acl_note(note):
+    if not isinstance(note, str) or len(note) > 500 or unsafe_reason(note):
+        raise ValueError('invalid_acl_note')
+
+
+def _effective_acl(subject_id, row, now):
+    role, group_id, base = (row['role'], row['group_id'], row['mode_bits']) if row else ('other', '', 'r--')
+    until = row['elevated_until'] if row else ''
+    elevation = row['elevated_bits'] if until and now < datetime.fromisoformat(until) else ''
+    effective = ''.join(bit if bit in base or bit in elevation else '-' for bit in 'rwx')
+    return {
+        'subject_id': subject_id, 'role': role, 'group_id': group_id, 'listed': row is not None,
+        'base_bits': base, 'effective_bits': effective,
+        'elevated': bool(elevation), 'elevated_bits': elevation, 'elevated_until': until if elevation else '',
+        'can_read': 'r' in effective, 'can_write': 'w' in effective, 'can_exec': 'x' in effective,
+        'can_manage_acl': role == 'owner',
+        'can_read_memory': 'r' in effective and (role == 'owner' or role == 'group' and bool(group_id)),
+        'can_write_memory': 'w' in effective,
+        'can_write_workspace': 'w' in effective,
+        'can_exec_scripts': 'x' in effective,
+    }
 
 
 def _validate_preset_id(preset_id):
@@ -58,6 +95,10 @@ class ConfigStore:
                 CREATE TABLE IF NOT EXISTS users_profile (user_id TEXT PRIMARY KEY, display_name TEXT NOT NULL, style_note TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS channel_grants (user_id TEXT PRIMARY KEY, enabled INTEGER NOT NULL,
                     channels TEXT NOT NULL, note TEXT NOT NULL, updated_at TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS principal_acl (
+                    subject_id TEXT PRIMARY KEY, role TEXT NOT NULL, group_id TEXT NOT NULL,
+                    mode_bits TEXT NOT NULL, elevated_bits TEXT NOT NULL, elevated_until TEXT NOT NULL,
+                    note TEXT NOT NULL, updated_at TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS pending_drafts (id TEXT PRIMARY KEY, platform TEXT NOT NULL,
                     thread_id TEXT NOT NULL, content TEXT NOT NULL, status TEXT NOT NULL,
                     created_at TEXT NOT NULL, posted_at REAL);
@@ -231,6 +272,63 @@ class ConfigStore:
         except ValueError:
             return False
         return bool(grant and grant['enabled'] and channel in grant['channels'])
+
+    def resolve_acl(self, subject_id, *, now=None):
+        subject_id = _safe_subject_id(subject_id)
+        with self._connect() as db:
+            row = db.execute('SELECT * FROM principal_acl WHERE subject_id=?', (subject_id,)).fetchone()
+        return _effective_acl(subject_id, row, now if now is not None else datetime.now(UTC))
+
+    resolve_principal_acl = resolve_acl
+
+    def list_acl(self):
+        with self._connect() as db:
+            rows = db.execute('SELECT * FROM principal_acl ORDER BY subject_id').fetchall()
+        now = datetime.now(UTC)
+        return [dict(row) | _effective_acl(row['subject_id'], row, now) for row in rows]
+
+    def upsert_acl(self, subject_id, role, *, group_id='', mode_bits=None, note=''):
+        _safe_subject_id(subject_id)
+        if not isinstance(role, str) or role not in _ACL_DEFAULT_BITS:
+            raise ValueError('invalid_acl_role')
+        if group_id != '':
+            _safe_subject_id(group_id)
+        mode_bits = _ACL_DEFAULT_BITS[role] if mode_bits is None else mode_bits
+        _validate_acl_bits(mode_bits)
+        _validate_acl_note(note)
+        with self._connect() as db:
+            now = datetime.now(UTC)
+            row = db.execute('''INSERT INTO principal_acl VALUES (?, ?, ?, ?, '', '', ?, ?)
+                ON CONFLICT(subject_id) DO UPDATE SET role=excluded.role, group_id=excluded.group_id,
+                mode_bits=excluded.mode_bits, note=excluded.note, updated_at=excluded.updated_at RETURNING *''',
+                (subject_id, role, group_id, mode_bits, note, now.isoformat())).fetchone()
+        return dict(row) | _effective_acl(subject_id, row, datetime.now(UTC))
+
+    def grant_temp_elevation(self, subject_id, elevated_bits, ttl_minutes, *, note=''):
+        _safe_subject_id(subject_id)
+        _validate_acl_bits(elevated_bits)
+        if elevated_bits == '---' or type(ttl_minutes) is not int or not 1 <= ttl_minutes <= 10080:
+            raise ValueError('invalid_acl_elevation')
+        _validate_acl_note(note)
+        with self._connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            now = datetime.now(UTC)
+            until = now + timedelta(minutes=ttl_minutes)
+            row = db.execute('''INSERT INTO principal_acl VALUES (?, 'other', '', 'r--', ?, ?, ?, ?)
+                ON CONFLICT(subject_id) DO UPDATE SET elevated_bits=excluded.elevated_bits,
+                elevated_until=excluded.elevated_until, updated_at=excluded.updated_at,
+                note=CASE WHEN excluded.note='' THEN principal_acl.note ELSE excluded.note END RETURNING *''',
+                (subject_id, elevated_bits, until.isoformat(), note, now.isoformat())).fetchone()
+        return dict(row) | _effective_acl(subject_id, row, datetime.now(UTC))
+
+    def revoke_temp_elevation(self, subject_id):
+        with self._connect() as db:
+            return bool(db.execute('''UPDATE principal_acl SET elevated_bits='', elevated_until='', updated_at=?
+                WHERE subject_id=?''', (datetime.now(UTC).isoformat(), _safe_subject_id(subject_id))).rowcount)
+
+    def delete_acl(self, subject_id):
+        with self._connect() as db:
+            return bool(db.execute('DELETE FROM principal_acl WHERE subject_id=?', (_safe_subject_id(subject_id),)).rowcount)
 
     def create_draft(self, platform, thread_id, content):
         safe_identifier(platform)

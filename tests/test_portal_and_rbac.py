@@ -237,6 +237,66 @@ class PortalRBACTests(unittest.TestCase):
         self.assertEqual(self.client.put(grants, headers=ADMIN, json={**payload, 'channels': ['qq']}).status_code, 200)
         self.assertFalse(store.is_channel_authorized('alice', 'feishu'))
         self.assertTrue(store.is_channel_authorized('alice', 'qq'))
+
+    def test_posix_acl_roles_temp_elevation_and_mcp_gate(self):
+        from datetime import UTC, datetime, timedelta
+        from mcp_hub.mcp_server import MCPServer
+        store = self.service.config_store
+        # Unlisted subject fails closed to other / r--
+        unlisted = store.resolve_acl('qq:999999')
+        self.assertEqual((unlisted['role'], unlisted['effective_bits'], unlisted['can_write'], unlisted['can_exec'], unlisted['can_manage_acl']),
+                         ('other', 'r--', False, False, False))
+
+        # Auth and CSRF boundaries on /api/acl
+        for headers in (None, identity('members'), identity('reviewers')):
+            self.assertEqual(self.client.get('/api/acl', headers=headers).status_code, 403)
+            self.assertEqual(self.client.put('/api/acl', headers=headers, json={'subject_id': 'alice', 'role': 'owner'}).status_code, 403)
+        self.assertEqual(self.client.put('/api/acl', headers={**ADMIN, 'sec-fetch-site': 'cross-site'},
+                                         json={'subject_id': 'alice', 'role': 'owner'}).status_code, 403)
+
+        # Designate owner (rwx) and group member (r--)
+        self.assertEqual(self.client.put('/api/acl', headers=ADMIN, json={
+            'subject_id': 'oak_operator', 'role': 'owner', 'note': 'primary admin',
+        }).json()['effective_bits'], 'rwx')
+        bob = self.client.put('/api/acl', headers=ADMIN, json={
+            'subject_id': 'bob', 'role': 'group', 'group_id': 'group-100', 'mode_bits': 'r--',
+        }).json()
+        self.assertEqual((bob['effective_bits'], bob['can_write'], bob['can_read_memory']), ('r--', False, True))
+
+        # Pre-model MCP deterministic write gate blocks bob before touching memory
+        mcp = MCPServer(self.service, trust_http_identity=True, http_token='synthetic')
+        denied = mcp.dispatch({
+            'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call',
+            'params': {'name': 'memory_remember', 'arguments': {'content': 'Unauthorized note'}},
+        }, principal=Principal('bob', 'Bob'), http=True)['result']['structuredContent']
+        self.assertEqual((denied['decision'], denied['reason']), ('refused', 'acl_write_denied'))
+
+        # Admin grants bob temporary sudo rw- lease; runtime_switches & memory_remember reflect it immediately
+        elevated = self.client.post('/api/acl/elevate', headers=ADMIN, json={
+            'subject_id': 'bob', 'elevated_bits': 'rw-', 'ttl_minutes': 30, 'note': 'temp fix',
+        })
+        self.assertEqual(elevated.status_code, 200)
+        ebody = elevated.json()
+        self.assertEqual((ebody['effective_bits'], ebody['can_write'], ebody['can_manage_acl']), ('rw-', True, False))
+        switches = mcp.dispatch({
+            'jsonrpc': '2.0', 'id': 2, 'method': 'tools/call',
+            'params': {'name': 'runtime_switches', 'arguments': {}},
+        }, principal=Principal('bob', 'Bob'), http=True)['result']['structuredContent']
+        self.assertEqual(switches['acl']['effective_bits'], 'rw-')
+        allowed = mcp.dispatch({
+            'jsonrpc': '2.0', 'id': 3, 'method': 'tools/call',
+            'params': {'name': 'memory_remember', 'arguments': {'content': 'Authorized temp note'}},
+        }, principal=Principal('bob', 'Bob'), http=True)['result']['structuredContent']
+        self.assertEqual(allowed['decision'], 'stored')
+
+        # Expired TTL automatically drops back to r-- without manual cleanup
+        expired = store.resolve_acl('bob', now=datetime.now(UTC) + timedelta(minutes=31))
+        self.assertEqual((expired['effective_bits'], expired['elevated'], expired['can_write']), ('r--', False, False))
+
+        # Explicit revoke & delete
+        self.assertEqual(self.client.delete('/api/acl/bob?temp_only=true', headers=ADMIN).json(), {'revoked': True})
+        self.assertEqual(self.client.get('/api/acl/resolve?subject_id=bob', headers=ADMIN).json()['effective_bits'], 'r--')
+        self.assertEqual(self.client.delete('/api/acl/bob', headers=ADMIN).json(), {'deleted': True})
         self.assertEqual(self.client.put(grants, headers=ADMIN, json={**payload, 'enabled': False}).status_code, 200)
         self.assertFalse(store.is_channel_authorized('alice', 'qq'))
         self.assertEqual(self.client.delete(grants, headers=ADMIN, params={'user_id': 'alice'}).json(), {'deleted': True})
