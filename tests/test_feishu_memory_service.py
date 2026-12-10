@@ -1,0 +1,173 @@
+from contextlib import closing
+from importlib.util import module_from_spec, spec_from_file_location
+import json
+import os
+from pathlib import Path
+import socketserver
+import sqlite3
+import tempfile
+from threading import Thread
+import unittest
+from unittest.mock import patch
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+from admin_panel.channel_hub import channel_console_call
+from mcp_hub.rag_mem_service import Principal
+
+
+SPEC = spec_from_file_location('feishu_memory_service', Path(__file__).resolve().parents[1]
+                              / 'deploy/enterprise-feishu/feishu_memory_service.py')
+feishu = module_from_spec(SPEC)
+SPEC.loader.exec_module(feishu)
+GROUP = {'channel': 'feishu', 'chatType': 'group', 'chatId': 'oc_work', 'senderId': 'ou_lin'}
+OWNER = {'channel': 'feishu', 'chatType': 'dm', 'chatId': None, 'senderId': 'ou_lin', 'senderName': '小林'}
+TOKEN = 'local-test-token'
+
+
+class FeishuMemoryTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.history = self.root / 'group-history.sqlite'
+        self.calls = []
+        with closing(sqlite3.connect(self.history)) as db, db:
+            db.executescript('''
+                PRAGMA journal_mode=WAL;
+                CREATE TABLE groups (id TEXT PRIMARY KEY, channel TEXT NOT NULL, platform_group_id TEXT NOT NULL);
+                CREATE TABLE messages (id TEXT PRIMARY KEY, group_id TEXT NOT NULL, platform_message_id TEXT NOT NULL,
+                                       sender_id TEXT NOT NULL, sender_name TEXT NOT NULL, sent_at INTEGER NOT NULL,
+                                       received_at INTEGER NOT NULL, text TEXT NOT NULL);
+                INSERT INTO groups VALUES ('uuid1', 'feishu', 'oc_work'), ('uuid2', 'qq', 'oc_other');
+            ''')
+        self.memory = self.open_memory()
+        self.addCleanup(lambda: self.memory.close())
+
+    def open_memory(self):
+        return feishu.FeishuMemory(self.root / 'oak', self.history, owners=('ou_lin',), ask=self.fake_model)
+
+    def fake_model(self, _system, prompt, **_):
+        self.calls.append(prompt)
+        source = next(row for row in map(json.loads, prompt.splitlines()[3:]) if '部署' in row['text'])
+        return json.dumps([{'sourceSeq': source['seq'], 'content': '采用蓝绿部署', 'category': 'conclusion',
+                            'importance': .9, 'pinned': False}])
+
+    def add_history(self, key, text, *, sent=1764633600000, arrived=1764633600000, group='uuid1'):
+        with closing(sqlite3.connect(self.history)) as db, db:
+            db.execute('INSERT INTO messages VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+                       (key, group, 'om_' + key, 'ou_lin', '小林', sent, arrived, text))
+
+    def start_http(self):
+        http = feishu.make_http(self.memory, TOKEN, 0)
+        Thread(target=http.serve_forever, daemon=True).start()
+        self.addCleanup(http.server_close)
+        self.addCleanup(http.shutdown)
+        return f'http://127.0.0.1:{http.server_port}'
+
+    def post(self, base, route, data, *, token=TOKEN):
+        request = Request(base + route, data=json.dumps(data).encode(), method='POST',
+                          headers={'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json'})
+        with urlopen(request, timeout=5) as response:
+            return json.load(response)
+
+    def test_wal_poll_resumes_deduplicates_and_captures_late_arrivals(self):
+        self.add_history('a', '收到')
+        self.add_history('other', '不应收录部署规则', group='uuid2')
+        self.assertEqual(self.memory.poll_history(), 1)
+        key = 'feishu:group:oc_work'
+        self.assertEqual(self.memory.extract({'chatId': key})['written'], 0)
+        self.assertEqual(self.calls, [])
+        self.assertEqual(self.memory.engine.status()[key]['committed_seq'], 1)
+        self.memory.close()
+        self.memory = self.open_memory()
+        self.assertEqual(self.memory.poll_history(), 0)
+        self.add_history('b', '蓝绿部署', sent=1764633500000)
+        self.assertEqual(self.memory.capture({**GROUP, 'text': '蓝绿部署', 'messageId': 'om_b', 'senderName': '小林'})['captured'], True)
+        self.assertEqual(self.memory.poll_history(), 0)
+        self.add_history('c', '部署完成', sent=1764633300000, arrived=1764633601000)
+        self.assertEqual(self.memory.poll_history(), 1)
+        self.assertEqual(self.memory.extract({'chatId': key})['written'], 1)
+        facts = self.memory.service.memory.list_items('group-oc_work', 'group')
+        self.assertEqual(len(facts), 1)
+        self.assertRegex(facts[0].content, r'^\[\d{4}-\d{2}-\d{2}\] 小林: 采用蓝绿部署$')
+        self.assertEqual(self.memory.engine.status()[key]['pending'], 0)
+        self.assertIn('蓝绿部署', self.memory.recall({**GROUP, 'chatType': 'thread', 'query': '部署'})['context'])
+        self.assertEqual(self.memory.recall({**GROUP, 'chatId': 'oc_other', 'query': '部署'})['context'], '')
+
+    def test_auth_http_capture_recall_compaction_restart_and_tools(self):
+        base = self.start_http()
+        with urlopen(base + '/healthz', timeout=3) as response:
+            self.assertEqual(json.load(response), {'ok': True})
+        with self.assertRaises(HTTPError) as error:
+            self.post(base, '/capture', OWNER, token='bad-token')
+        self.assertEqual(error.exception.code, 401)
+        self.assertTrue(self.post(base, '/capture', {**OWNER, 'text': '今天讨论上线', 'messageId': 'dm-1'})['captured'])
+        self.assertTrue(self.post(base, '/capture', {**OWNER, 'text': '说明已发送', 'messageId': 'dm-2', 'isBot': True})['captured'])
+        self.assertEqual(self.memory.engine.status()['feishu:private:ou_lin']['pending'], 2)
+        service = self.memory.service
+        service.memory_remember(Principal('oak_operator', 'operator'), '个人终端使用深色主题', deep=True)
+        self.assertIn('深色主题', self.post(base, '/recall', {**OWNER, 'query': '终端主题'})['context'])
+        guest = {**OWNER, 'senderId': 'ou_guest'}
+        self.assertEqual(self.post(base, '/recall', {**guest, 'query': '终端主题'})['context'], '')
+        tool_args = {'tool': 'memory_recall', 'arguments': {'query': '终端主题', 'include_pinned': True}}
+        self.assertTrue(self.post(base, '/tool', {**OWNER, **tool_args})['value']['items'])
+        self.assertEqual(self.post(base, '/tool', {**guest, **tool_args})['value']['items'], [])
+        tool_write = self.post(base, '/tool', {**GROUP, 'tool': 'memory_remember',
+                                             'arguments': {'content': '群组故障响应走工单', 'zone': 'personal'}})
+        self.assertEqual(tool_write['value']['decision'], 'stored')
+        self.assertEqual(len(service.memory.list_items('group-oc_work', 'group')), 1)
+        payload = {**GROUP, 'sessionId': 'session-a', 'compactionId': 'summary-a', 'summary': '本月发布主线采用分批回滚'}
+        self.assertTrue(self.post(base, '/compaction', payload)['queued'])
+        self.assertFalse(self.post(base, '/compaction', payload)['queued'])
+        self.memory.sync_compactions()
+        self.assertTrue(list((self.root / 'oak' / 'archive').rglob('*.md')))
+        self.memory.close()
+        self.memory = self.open_memory()
+        # Use an unrelated search to establish the session-specific pending injection.
+        with patch.object(self.memory.engine, 'recall_context', return_value=''):
+            self.assertEqual(self.memory.recall({**GROUP, 'sessionId': 'session-b', 'query': '进度'})['context'], '')
+            self.assertIn('分批回滚', self.memory.recall({**GROUP, 'sessionId': 'session-a', 'query': '进度'})['context'])
+            self.assertEqual(self.memory.recall({**GROUP, 'sessionId': 'session-a', 'query': '进度'})['context'], '')
+
+    def test_strict_acl_and_group_aliases_cannot_merge_feishu_scopes(self):
+        store = self.memory.service.config_store
+        store.update_config({'strict_acl': True})
+        self.add_history('work', '蓝绿部署')
+        self.memory.poll_history()
+        self.assertEqual(self.memory.extract({})['failures'], 1)
+        store.upsert_acl('group-oc_work', 'group', group_id='shared', mode_bits='rwx')
+        store.upsert_acl('group-oc_other', 'group', group_id='shared', mode_bits='rwx')
+        self.assertEqual(self.memory.extract({})['written'], 1)
+        self.assertIn('蓝绿部署', self.memory.recall({**GROUP, 'query': '部署'})['context'])
+        self.assertEqual(self.memory.recall({**GROUP, 'chatId': 'oc_other', 'query': '部署'})['context'], '')
+
+    @unittest.skipUnless(hasattr(socketserver, 'ThreadingUnixStreamServer'), 'Python lacks Unix stream servers')
+    def test_admin_socket_overview_extract_and_persistent_settings(self):
+        path = self.root / 'admin.sock'
+        admin = feishu.make_admin(self.memory, path)
+        Thread(target=admin.serve_forever, daemon=True).start()
+        self.addCleanup(admin.server_close)
+        self.addCleanup(admin.shutdown)
+        self.add_history('a', '蓝绿部署')
+        self.memory.poll_history()
+        with patch.dict(os.environ, {'OAK_CHANNEL_ADMIN_SOCKET': str(path)}):
+            overview = channel_console_call('overview', {})
+            self.assertEqual(overview['platform'], 'feishu')
+            self.assertEqual(overview['chats'][0]['pending'], 1)
+            self.assertEqual(channel_console_call('extract', {'chatId': overview['chats'][0]['chat_id']})['written'], 1)
+            settings = channel_console_call('save-settings', {'settings': {'aiExtractMinMessages': 3}})
+            self.assertEqual(settings['settings']['aiExtractMinMessages'], 3)
+            out = channel_console_call('save-model', {'baseUrl': 'http://127.0.0.1:8601/v1',
+                                                     'modelId': 'test-model', 'apiKey': 'sample-fixture'})
+            self.assertEqual(out['keySource'], 'console')
+            self.assertNotIn('apiKey', out)
+            self.assertEqual(channel_console_call('get-model', {})['modelId'], 'test-model')
+        self.memory.close()
+        self.memory = self.open_memory()
+        self.assertEqual(self.memory.settings_view()['aiExtractMinMessages'], 3)
+        self.assertEqual(self.memory.console('get-model', {})['modelId'], 'test-model')
+
+
+if __name__ == '__main__':
+    unittest.main()

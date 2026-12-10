@@ -35,6 +35,7 @@ _SIGNAL = re.compile(
     r'喜欢|偏好|习惯|讨厌|过敏|记住|置顶|以后|规则|约定|截止|结论|项目|日程|决定|'
     r'\b(?:prefer|favorite|favourite|allergic|deadline|schedule|project|decided|agreed|remember|always|never)\b', re.I,
 )
+_FEISHU_WORK_SIGNAL = re.compile(r'架构|运维|部署|端口|服务|脚本|报错|故障|配置|数据库|接口|版本|上线|回滚|容器|需求|方案|文档|服务器')
 _PREFERENCE = re.compile(
     r'^(?:我(?:更|一向|一直|通常)?(?:喜欢|偏好|习惯|讨厌|不喜欢|最喜欢|最常用)|'
     r'I\s+(?:really\s+|usually\s+)?(?:prefer|like|dislike|always use)\s+|my favou?rite\s+)', re.I,
@@ -151,14 +152,15 @@ def _sanitize(value):
     return text
 
 
-def _meaningful(text):
+def _meaningful(text, *, feishu=False):
     content = re.sub(r'[^\w\s’\']+', ' ', text.replace(_REDACTION, ' ')).strip()
     words = ' '.join(content.split())
     if not words or all(_SMALL_TALK.fullmatch(part.strip()) for part in re.split(r'[,.!?;，。！？；]+', text) if part.strip()):
         return False
     if _SMALL_TALK.fullmatch(words):
         return False
-    return bool(_SIGNAL.search(words) or len(words.split()) >= 4 or len(words) >= 16
+    return bool(_SIGNAL.search(words) or (feishu and _FEISHU_WORK_SIGNAL.search(words))
+                or len(words.split()) >= 4 or len(words) >= 16
                 or len(re.findall(r'[\u3400-\u9fff]', words)) >= 6)
 
 
@@ -171,11 +173,15 @@ def _fact_key(text, undated):
 
 
 class ChannelMemoryEngine:
-    def __init__(self, db_path, service, *, ask=None, interval_sec=1800, min_messages=8, silence_sec=600):
+    def __init__(self, db_path, service, *, ask=None, interval_sec=1800, min_messages=8, silence_sec=600,
+                 platform=None, feishu_owners=(), owner_identity=None):
         if (type(min_messages) is not int or min_messages < 1 or not math.isfinite(interval_sec)
                 or not math.isfinite(silence_sec) or min(interval_sec, silence_sec) < 0):
             raise ValueError('invalid_channel_memory_schedule')
         self.service, self.ask = service, ask
+        self.platform = platform
+        self.feishu_owners = frozenset(safe_identifier(owner) for owner in feishu_owners)
+        self.owner_identity = safe_identifier(owner_identity) if owner_identity is not None else None
         self.interval_sec, self.min_messages, self.silence_sec = interval_sec, min_messages, silence_sec
         self._db_lock, self._extract_lock, self._fact_lock = Lock(), Lock(), Lock()
         self._db = sqlite3.connect(db_path, timeout=10, check_same_thread=False)
@@ -206,31 +212,46 @@ class ChannelMemoryEngine:
         with self._extract_lock, self._fact_lock, self._db_lock:
             self._db.close()
 
-    @staticmethod
-    def _scope(platform, kind, external_id):
+    def _scope(self, platform, kind, external_id):
         if kind == 'user':
             kind = 'private'
-        if (platform, kind) not in {('feishu', 'private'), ('qq', 'private'), ('qq', 'group')}:
+        if platform not in ('feishu', 'qq') or kind not in ('private', 'group'):
+            return None
+        if self.platform is not None and self.platform != platform:
             return None
         try:
             external_id = safe_identifier(external_id)
-            prefix = 'feishu-' if platform == 'feishu' else ('group-' if kind == 'group' else '')
+            if platform == 'feishu' and kind == 'group' and not external_id.startswith('oc_'):
+                return None
+            prefix = 'group-' if kind == 'group' else ('feishu-' if platform == 'feishu' else '')
             # Reserved prefixes belong to scoped namespaces, including when this API receives a nonnumeric QQ ID.
             if platform == 'qq' and kind == 'private' and external_id.startswith(('feishu-', 'group-')):
                 return None
             identity = safe_identifier(prefix + external_id)
+            if platform == 'feishu' and kind == 'private' and external_id in self.feishu_owners and self.owner_identity:
+                identity = self.owner_identity
         except ValueError:
             return None
         return f'{platform}:{kind}:{external_id}', identity, 'group' if kind == 'group' else 'personal'
 
-    def capture(self, platform, chat_id, *, kind, user_id, speaker, owner, is_bot, text, message_id=None, ts=None):
+    def resolve_scope(self, platform, external_id):
+        kind = 'private'
+        if platform in ('qq', 'feishu') and isinstance(external_id, str):
+            prefix, separator, account = external_id.partition(':')
+            if separator and prefix in ('group', 'private'):
+                kind, external_id = prefix, account
+        return self._scope(platform, kind, external_id)
+
+    def capture(self, platform, chat_id, *, kind, user_id, speaker, owner, is_bot, text, message_id=None, ts=None,
+                speaker_id=None):
         if kind == 'user':
             kind = 'private'
-        scope = self._scope(platform, kind, user_id if platform == 'feishu' else chat_id)
+        scope_id = user_id if platform == 'feishu' and kind == 'private' else chat_id
+        scope = self._scope(platform, kind, scope_id)
         if scope is None or not isinstance(text, str) or type(is_bot) is not bool:
             return False
         try:
-            uid = safe_identifier(user_id)
+            uid = safe_identifier(speaker_id if platform == 'feishu' and is_bot and speaker_id is not None else user_id)
         except ValueError:
             return False
         channel_key, identity, _ = scope
@@ -326,12 +347,15 @@ class ChannelMemoryEngine:
         return items
 
     def _extract_batch(self, scope, batch, humans):
-        _, identity, zone = scope
-        principal = Principal(identity, identity)
+        channel_key, identity, zone = scope
+        feishu = channel_key.startswith('feishu:')
+        attributed = feishu and zone == 'group'
+        principal = Principal(identity, identity, fixed_memory_scope=self.platform == 'feishu')
         lines = [json.dumps({'seq': row['seq'], 'date': row['date_label'], 'time': row['time_label'],
                              'speaker': row['speaker'], 'owner': bool(row['owner']), 'is_bot': bool(row['is_bot']),
                              'text': row['text']}, ensure_ascii=False) for row in batch if not row['text'].startswith('/')]
-        items = self._parse_items(self.ask(_SYSTEM, f'Task: extract durable facts as a JSON array only (return [] if none). Never answer chat messages.\nScope: {zone}\nTimeline (JSON Lines, UTC):\n' + '\n'.join(lines),
+        system = _SYSTEM + (' For this group always cite sourceSeq. Write only the fact in content; the host adds the date and speaker.' if attributed else '')
+        items = self._parse_items(self.ask(system, f'Task: extract durable facts as a JSON array only (return [] if none). Never answer chat messages.\nScope: {zone}\nTimeline (JSON Lines, UTC):\n' + '\n'.join(lines),
                                             max_tokens=1200, temperature=0.2))
         sources = {row['seq']: row for row in humans if _REDACTION not in row['text']}
         written = 0
@@ -344,12 +368,16 @@ class ChannelMemoryEngine:
                     or type(importance) not in (int, float) or not 0 <= importance <= 1 or type(pinned) is not bool):
                 continue
             content = self._normalize_output(content)
-            if _sanitize(content) != content or _REDACTION in content or not _meaningful(_DATE_PREFIX.sub('', content)):
+            if (_sanitize(content) != content or _REDACTION in content
+                    or not _meaningful(_DATE_PREFIX.sub('', content), feishu=feishu)):
                 continue
             cited = item.get('sourceSeq')
-            if not sources or ('sourceSeq' in item and (type(cited) is not int or cited not in sources)):
+            if not sources or ((attributed or 'sourceSeq' in item) and (type(cited) is not int or cited not in sources)):
                 continue
             source = sources.get(cited)
+            if attributed:
+                fact = _DATE_PREFIX.sub('', content)
+                content = f"[{source['date_label']}] {source['speaker']}: {fact}"
             allow_pin = zone == 'personal' or (source is not None and source['owner'] and _PIN_CUE.search(source['text']))
             written += self._store_fact(principal, zone, content, undated=category in _UNDATED_CATEGORIES,
                                         pinned=bool(pinned and importance >= .85 and allow_pin))
@@ -377,7 +405,8 @@ class ChannelMemoryEngine:
                         len(humans) < self.min_messages and now - offset['last_msg_at'] < self.silence_sec
                         and len(batch) < _MAX_BATCH)):
                     continue
-                has_signal = any(_REDACTION not in row['text'] and _meaningful(row['text']) for row in humans)
+                has_signal = any(_REDACTION not in row['text'] and _meaningful(row['text'], feishu=parts[0] == 'feishu')
+                                 for row in humans)
                 if has_signal:
                     if self.ask is None:
                         continue
@@ -394,17 +423,12 @@ class ChannelMemoryEngine:
         return {'written': written, 'failures': failures}
 
     def recall_context(self, platform, external_id, query, *, prev_text='', limit=6, max_tokens=1400):
-        """Recall for a trusted channel identity. QQ group callers use `group:<id>`."""
-        kind = 'private'
-        if platform == 'qq' and isinstance(external_id, str):
-            prefix, separator, account = external_id.partition(':')
-            if separator and prefix in ('group', 'private'):
-                kind, external_id = prefix, account
-        scope = self._scope(platform, kind, external_id)
+        """Recall for a trusted channel identity. Group callers use `group:<id>`."""
+        scope = self.resolve_scope(platform, external_id)
         if scope is None or not isinstance(query, str) or type(limit) is not int or type(max_tokens) is not int:
             return ''
         key, identity, zone = scope
-        if platform == 'qq' and kind == 'private' and not self._has_qq_owner(key, identity):
+        if platform == 'qq' and zone == 'personal' and not self._has_qq_owner(key, identity):
             return ''
         current = _sanitize(query)
         if (not current or _REDACTION in current or current.startswith('/') or limit < 1 or max_tokens < 1
@@ -412,7 +436,7 @@ class ChannelMemoryEngine:
             return ''
         previous = _sanitize(prev_text) if isinstance(prev_text, str) and prev_text else ''
         search = f'{current[:600]}\n{previous[:600]}' if previous and _REDACTION not in previous else current[:600]
-        principal = Principal(identity, identity)
+        principal = Principal(identity, identity, fixed_memory_scope=self.platform == 'feishu')
         result = self.service.memory_recall(principal, search, zone=zone, include_pinned=True,
                                             limit=limit, max_tokens=max_tokens)
         if result.get('decision') != 'recalled':

@@ -1,0 +1,3 @@
+- insert:
+    - id: oak-feishu-memory
+      name: './feishu-memory.js'

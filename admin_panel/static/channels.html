@@ -431,14 +431,14 @@ details summary { cursor: pointer; font-weight: 650; padding: 4px 0; color: var(
             <div id="pins"></div>
           </div>
         </div>
-        <div class="sub-card" style="margin-top:18px">
+        <div id="adapter-persona" class="sub-card" style="margin-top:18px">
           <h3>独立通道系统提示词（由 OAK 独立通道服务控制，热推送至适配器）</h3>
           <div class="actions"><button id="load-persona" type="button">读取最新版本</button><span id="persona-version" class="badge">未读取</span></div>
           <textarea id="persona" class="tall" spellcheck="false" style="margin-top:10px"></textarea>
           <div class="actions"><button id="save-persona" class="primary" type="button">保存并热推送</button><span id="persona-feedback"></span></div>
         </div>
         <div class="sub-card" style="margin-top:18px">
-          <h3>跨会话流水历史（L0 原文 · L1 日摘要 · L2 月印象）</h3>
+          <h3 id="history-title">跨会话流水历史（L0 原文 · L1 日摘要 · L2 月印象）</h3>
           <div class="actions">
             <select id="history-chat" aria-label="历史作用域"><option value="">选择作用域</option></select>
             <input id="history-day" placeholder="日期，如 2026-12" aria-label="历史日期">
@@ -458,6 +458,7 @@ details summary { cursor: pointer; font-weight: 650; padding: 4px 0; color: var(
 const $ = id => document.getElementById(id);
 let credential = '';
 let personaVersion = '';
+let feishuAdapter = false;
 function el(tag, text, cls) {
   const n = document.createElement(tag);
   if (text !== undefined) n.textContent = String(text);
@@ -509,9 +510,14 @@ const settingDefs = [
   ['groupDigestCooldownMin', '所属组抽看间隔（分钟）', 'number'], ['groupDigestTailLines', '每次抽看消息条数', 'number'],
   ['halfHourReplyLimit', '半小时非所属人回复上限', 'number'],
 ];
+const feishuSettingDefs = [
+  ...settingDefs.filter(([key]) => key.startsWith('aiExtract') || key === 'compactionSyncArchive'),
+  ['aiExtractSilenceSec', '对话静默等待（秒）', 'number'],
+];
+function activeSettingDefs() { return feishuAdapter ? feishuSettingDefs : settingDefs; }
 function renderSettings(values) {
   $('setting-fields').replaceChildren();
-  for (const [key, label, type] of settingDefs) {
+  for (const [key, label, type] of activeSettingDefs()) {
     const row = el('label', undefined, 'setting-row');
     row.append(el('span', label));
     let input;
@@ -735,9 +741,13 @@ async function refresh() {
   renderModelForm(data.model);
   $('adapter-offline').hidden = true;
   $('adapter-body').hidden = false;
-  const modelLabel = data.modelMode === 'independent' ? (data.modelId ? `独立直连 · ${data.modelId}` : '独立直连') : '桥接回退';
+  feishuAdapter = data.platform === 'feishu';
+  $('adapter-persona').hidden = feishuAdapter;
+  $('history-title').textContent = feishuAdapter ? '飞书记忆队列历史' : '跨会话流水历史（L0 原文 · L1 日摘要 · L2 月印象）';
+  $('compress-history').hidden = $('forget-history').hidden = feishuAdapter;
+  const modelLabel = data.modelMode === 'independent' ? (data.modelId ? `独立直连 · ${data.modelId}` : '独立直连') : feishuAdapter ? '未配置' : '桥接回退';
   $('metrics').replaceChildren();
-  for (const [k, v] of [['通道连接', data.connected ? '已连接' : '未连接'], ['提炼模型', modelLabel], ['活跃记忆', integrity.active_records], ['历史原文', data.history?.lines ?? 0], ['日摘要', data.history?.days ?? 0]]) {
+  for (const [k, v] of [['通道连接', data.connected ? '已连接' : '未连接'], ['提炼模型', modelLabel], ['活跃记忆', integrity.active_records], ['历史原文', data.history?.lines ?? 0], feishuAdapter ? ['待处理消息', data.history?.pending ?? 0] : ['日摘要', data.history?.days ?? 0]]) {
     const box = el('div', undefined, 'metric-box');
     box.append(el('small', k), el('strong', v));
     $('metrics').append(box);
@@ -766,7 +776,7 @@ async function refresh() {
     $('history-chat').append(o);
   }
   $('history-chat').value = prev;
-  await loadPersona();
+  if (!feishuAdapter) await loadPersona();
   msg('已刷新最新状态');
 }
 $('login-form').onsubmit = e => run(e, async () => { credential = $('secret').value.trim(); $('secret').value = ''; await refresh(); });
@@ -872,7 +882,7 @@ bind('p-reset', async () => { fillPresetForm(null); });
 $('settings').onsubmit = e => run(e, async () => {
   const fields = $('settings').elements;
   const patch = {};
-  for (const [key, , type] of settingDefs) patch[key] = type === 'boolean' ? fields[key].checked : type === 'number' ? Number(fields[key].value) : fields[key].value;
+  for (const [key, , type] of activeSettingDefs()) patch[key] = type === 'boolean' ? fields[key].checked : type === 'number' ? Number(fields[key].value) : fields[key].value;
   await call('save-settings', { settings: patch });
   msg('通道参数已保存并生效');
 });

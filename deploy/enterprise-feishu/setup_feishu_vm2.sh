@@ -64,11 +64,18 @@ fi
 for unit in oak-mcp.service oak-mcp-public.service oak-admin.service oak-maintenance.service oak-maintenance.timer; do
   install -m 0644 "$app/deploy/vm2-dsh/systemd/$unit" "/etc/systemd/system/$unit"
 done
-install -m 0644 "$app/deploy/enterprise-feishu/oak-dsh.service" /etc/systemd/system/oak-dsh.service
+for unit in oak-dsh.service oak-feishu-mem.service; do
+  install -m 0644 "$app/deploy/enterprise-feishu/$unit" "/etc/systemd/system/$unit"
+done
+
+# Default the admin socket for existing enterprise installations as well as fresh ones.
+install -d -m 0755 /etc/systemd/system/oak-admin.service.d
+printf '%s\n' '[Service]' 'Environment=OAK_CHANNEL_ADMIN_SOCKET=/run/oak-feishu-mem/admin.sock' \
+  > /etc/systemd/system/oak-admin.service.d/feishu-memory.conf
 
 # Install @xmanrui/dsh-im (Feishu IM adapter) into DSH web profile
-sudo -u open-agent-kit env DSH_HOME="$state/dsh" dsh plugin --profile web add -w @xmanrui/dsh-im
+sudo -u open-agent-kit env DSH_HOME="$state/dsh" dsh plugin --profile web add -w @xmanrui/dsh-im@5.12.0
 
 systemctl daemon-reload
 printf '%s\n' 'Enterprise Feishu OAK environment installed. Fill /etc/open-agent-kit/open-agent-kit.env, then run:'
-printf '%s\n' 'systemctl enable --now oak-mcp oak-mcp-public oak-admin oak-dsh oak-maintenance.timer'
+printf '%s\n' 'systemctl enable --now oak-mcp oak-mcp-public oak-feishu-mem oak-admin oak-dsh oak-maintenance.timer'

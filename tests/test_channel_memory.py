@@ -133,6 +133,31 @@ class ChannelMemoryTests(unittest.TestCase):
         self.assertNotIn('深色终端主题', runner_calls[-1]['prompt'])
         self.assertNotIn('tieba:thread:thread-99', engine.status())
 
+    def test_feishu_group_work_cues_and_chitchat_remain_scoped(self):
+        calls = []
+
+        def ask(_system, text, **_):
+            source = json.loads(text.splitlines()[-1])
+            calls.append(source['speaker'])
+            return json.dumps([{'content': '蓝绿部署', 'category': 'project', 'importance': .9,
+                                'pinned': False, 'sourceSeq': source['seq']}])
+
+        engine = ChannelMemoryEngine(self.root / 'groups.sqlite', self.service, ask=ask)
+        self.addCleanup(engine.close)
+        for idx, text in enumerate(('收到', '好的，谢谢！', '哈哈')):
+            self.assertTrue(engine.capture('feishu', 'oc_work', kind='group', user_id='ou_lin', speaker='小林',
+                                           owner=False, is_bot=False, text=text, message_id=str(idx), ts=idx))
+        key = 'feishu:group:oc_work'
+        self.assertEqual(engine.extract(key, force=True)['written'], 0)
+        self.assertEqual(calls, [])
+        self.assertEqual(engine.status()[key]['committed_seq'], 3)
+        self.assertTrue(engine.capture('feishu', 'oc_work', kind='group', user_id='ou_zhou', speaker='小周',
+                                       owner=False, is_bot=False, text='蓝绿部署', message_id='3', ts=3))
+        self.assertEqual(engine.extract(key, force=True)['written'], 1)
+        self.assertEqual(calls, ['小周'])
+        self.assertIn('[1970-01-01] 小周: 蓝绿部署', engine.recall_context('feishu', 'group:oc_work', '部署'))
+        self.assertEqual(engine.recall_context('feishu', 'group:oc_else', '部署'), '')
+
     def test_openai_compat_model_http_and_env(self):
         seen = []
 
@@ -151,8 +176,8 @@ class ChannelMemoryTests(unittest.TestCase):
 
         server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
         Thread(target=server.serve_forever, daemon=True).start()
-        self.addCleanup(server.shutdown)
         self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
 
         cred_dir = self.root / 'creds'
         cred_dir.mkdir()

@@ -297,6 +297,7 @@ def save_compaction_policy(store, updates):
 RESTARTABLE_UNITS = {
     'oak-dsh': 'oak-dsh.service',
     'oak-qq': 'oak-qq.service',
+    'oak-feishu-mem': 'oak-feishu-mem.service',
     'oak-mcp': 'oak-mcp.service',
     'oak-mcp-public': 'oak-mcp-public.service',
     'oak-mcp-philosophy': 'oak-mcp-philosophy.service',

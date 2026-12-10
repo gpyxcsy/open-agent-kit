@@ -188,6 +188,7 @@ class Principal:
     user_id: str
     display_name: str
     style_note: str = ''
+    fixed_memory_scope: bool = False
 
     def __post_init__(self):
         from admin_panel.config_store import _safe_subject_id
@@ -242,7 +243,7 @@ class RAGMemoryService:
             capability = 'can_write_memory' if write else 'can_read_memory'
             if acl is None or not acl[capability]:
                 return None
-            if acl['role'] == 'group' and acl['group_id']:
+            if acl['role'] == 'group' and acl['group_id'] and not principal.fixed_memory_scope:
                 return _memory_owner('group', acl['group_id'])
         try:
             return safe_identifier(principal.user_id)

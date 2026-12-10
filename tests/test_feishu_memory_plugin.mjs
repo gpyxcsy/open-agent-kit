@@ -1,0 +1,65 @@
+import assert from 'node:assert/strict'
+import { createServer } from 'node:http'
+import { test } from 'node:test'
+import { apply } from '../dsh-bundle/open-agent-kit/feishu-memory.js'
+
+const session = { id: 'feishu-session' }
+const conversation = { channel: 'feishu', chatType: 'dm', senderId: 'ou_lin', chatId: null }
+const input = { id: 'input', role: 'user', source: { kind: 'user', rpcId: 'feishu-12345678-1234-1234-1234-123456789012' },
+  content: [{ type: 'text', text: '<dsh_im_source>{"channel":"feishu"}</dsh_im_source>\n\n部署流程？' }] }
+
+test('Feishu host prepends recall once, captures final turns and scopes MCP tools', async (t) => {
+  const requests = []
+  const server = createServer(async (req, res) => {
+    const chunks = []
+    for await (const chunk of req) chunks.push(chunk)
+    requests.push([req.url, JSON.parse(Buffer.concat(chunks).toString()), req.headers.authorization])
+    const result = req.url === '/recall' ? { context: '已知记忆' } : req.url === '/tool'
+      ? { value: { decision: 'recalled' }, content: [{ type: 'text', text: 'scoped' }] } : {}
+    res.setHeader('Content-Type', 'application/json')
+    res.end(JSON.stringify(result))
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => server.close())
+  const env = process.env
+  process.env = { ...env, OAK_FEISHU_MEM_TOKEN: 'fixture-token', OAK_FEISHU_MEM_URL: `http://127.0.0.1:${server.address().port}` }
+  t.after(() => { process.env = env })
+  const listeners = new Map()
+  const disposers = []
+  const ctx = {
+    inject(names, activate) { assert.deepEqual(names, ['dshIm']); activate(this) },
+    get() { return { describeConversationSync: sid => sid === session.id ? conversation : null } },
+    on(name, listener, options) { listeners.set(name, listener); assert.equal(options.global, true) },
+    effect(callback) { disposers.push(callback()) },
+    logger() { return { warn() {} } },
+  }
+  apply(ctx)
+  t.after(() => disposers.forEach(dispose => dispose()))
+  const signal = new AbortController().signal
+  const decision = { kind: 'enter', startsRequestSeries: true, messages: [input] }
+  const step = (step, target = session) => listeners.get('agent/pre-step')({ agent: { session: target }, step, signal }, async () => decision)
+  assert.equal(await step(2), decision)
+  assert.equal(await step(1, { id: 'web-session' }), decision)
+  const out = await step(1)
+  assert.equal(out.messages[0].source.kind, 'plugin:oak-feishu-memory')
+  assert.equal(out.messages[1], input)
+  assert.equal(out.startsRequestSeries, true)
+  const event = (type, data, surfaceOp) => listeners.get('session/event')(session, { type, data, surfaceOp, time: 100000 })
+  event('turn/start', { turn: 1 })
+  event('user/message', out.messages[0], 'append')
+  event('user/message', input, 'append')
+  event('assistant/message', { turn: 1, message: { id: 'intermediate', content: [{ type: 'tool-call' }, { type: 'text', text: '探索' }] } }, 'append')
+  event('assistant/message', { turn: 1, message: { id: 'final', content: [{ type: 'text', text: '上线说明' }] } }, 'append')
+  event('turn/end', { turn: 1, reason: { kind: 'completed' } })
+  event('compaction/summary', { compactionId: 'summary', summary: [{ type: 'text', text: '摘要' }] })
+  await step(1)
+  assert.deepEqual(requests.map(([path]) => path), ['/recall', '/capture', '/capture', '/compaction', '/recall'])
+  assert.equal(requests[0][1].query, '部署流程？')
+  assert.equal(requests[2][1].messageId, 'final')
+  assert.ok(requests.every(([, , auth]) => auth === 'Bearer fixture-token'))
+  const tool = listeners.get('tools/execute')
+  const execution = { agent: { session }, name: 'mcp__open-agent-kit__memory_recall', arguments: { query: '部署' }, signal }
+  const result = await tool(execution, () => assert.fail('Must not execute with the Web principal'))
+  assert.equal(result.value.decision, 'recalled')
+  assert.equal(await tool({ ...execution, agent: { session: { id: 'web-session' } } }, async () => 'web'), 'web')
+})

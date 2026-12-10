@@ -1,0 +1,21 @@
+[Unit]
+Description=Open Agent Kit Enterprise Feishu Memory
+After=network-online.target
+
+[Service]
+Type=simple
+User=open-agent-kit
+Group=open-agent-kit
+WorkingDirectory=/opt/open-agent-kit
+EnvironmentFile=/etc/open-agent-kit/open-agent-kit.env
+Environment=PYTHONPATH=/opt/open-agent-kit PYTHONDONTWRITEBYTECODE=1
+RuntimeDirectory=oak-feishu-mem
+RuntimeDirectoryMode=0700
+ExecStart=/opt/open-agent-kit/.venv/bin/python /opt/open-agent-kit/deploy/enterprise-feishu/feishu_memory_service.py
+Restart=on-failure
+MemoryMax=450M
+UMask=0077
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target
