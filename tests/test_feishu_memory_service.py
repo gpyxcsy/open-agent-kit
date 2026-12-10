@@ -216,7 +216,7 @@ class FeishuMemoryTests(unittest.TestCase):
                 return json.dumps([{'sourceSeq': row['seq'], 'content': 'cell 节点地址为 10.20.30.40:8090',
                                     'category': 'project', 'importance': 0.9, 'pinned': False}])
 
-            self.memory.engine.ask = ip_model
+            self.memory.ask_override = ip_model
             self.assertEqual(self.memory.extract({})['written'], 1)
             recalled = self.memory.recall({**GROUP, 'query': 'cell 节点地址'})['context']
             self.assertIn('10.20.30.40:8090', recalled)
