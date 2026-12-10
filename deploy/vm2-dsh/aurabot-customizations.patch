@@ -178,7 +178,7 @@ index 50adc56..0cb15f9 100644
            h('summary', { style: { cursor: 'pointer', fontWeight: 620 } }, '写模块的工具'),
            h('p', { className: 'ab-desc', style: { marginTop: 8 } }, '自己写模块或排查问题时才用得上。'),
 diff --git a/cordis.patch.yml b/cordis.patch.yml
-index 2e5d3ec..20b9ab2 100644
+index 2e5d3ec..e251573 100644
 --- a/cordis.patch.yml
 +++ b/cordis.patch.yml
 @@ -53,8 +53,8 @@
@@ -187,7 +187,7 @@ index 2e5d3ec..20b9ab2 100644
                  config:
 -                  thresholdRatio: 0.25
 -                  retainRatio: 0.05
-+                  thresholdRatio: 0.45
++                  thresholdRatio: 0.5
 +                  retainRatio: 0.08
                - id: command-compact
                  name: '@deepseek-ai/dsh-command-compact'
@@ -198,7 +198,7 @@ index 2e5d3ec..20b9ab2 100644
                  config:
 -                  thresholdRatio: 0.25
 -                  retainRatio: 0.05
-+                  thresholdRatio: 0.45
++                  thresholdRatio: 0.5
 +                  retainRatio: 0.08
                - id: command-compact
                  name: '@deepseek-ai/dsh-command-compact'
@@ -209,7 +209,7 @@ index 2e5d3ec..20b9ab2 100644
                  config:
 -                  thresholdRatio: 0.25
 -                  retainRatio: 0.05
-+                  thresholdRatio: 0.45
++                  thresholdRatio: 0.5
 +                  retainRatio: 0.08
                - id: command-compact
                  name: '@deepseek-ai/dsh-command-compact'
@@ -220,7 +220,7 @@ index 2e5d3ec..20b9ab2 100644
                  config:
 -                  thresholdRatio: 0.25
 -                  retainRatio: 0.05
-+                  thresholdRatio: 0.45
++                  thresholdRatio: 0.5
 +                  retainRatio: 0.08
                - id: command-compact
                  name: '@deepseek-ai/dsh-command-compact'
@@ -231,7 +231,7 @@ index 2e5d3ec..20b9ab2 100644
                  config:
 -                  thresholdRatio: 0.25
 -                  retainRatio: 0.05
-+                  thresholdRatio: 0.45
++                  thresholdRatio: 0.5
 +                  retainRatio: 0.08
                - id: command-compact
                  name: '@deepseek-ai/dsh-command-compact'
@@ -242,13 +242,13 @@ index 2e5d3ec..20b9ab2 100644
                  config:
 -                  thresholdRatio: 0.25
 -                  retainRatio: 0.05
-+                  thresholdRatio: 0.45
++                  thresholdRatio: 0.5
 +                  retainRatio: 0.08
                - id: command-compact
                  name: '@deepseek-ai/dsh-command-compact'
                - id: tool-result-pruner
 diff --git a/src/host.js b/src/host.js
-index 6f8c5d3..69946f8 100644
+index 6f8c5d3..bc63d87 100644
 --- a/src/host.js
 +++ b/src/host.js
 @@ -1111,7 +1111,7 @@ export function apply(ctx) {
@@ -260,7 +260,34 @@ index 6f8c5d3..69946f8 100644
      .then(async () => {
        // 恢复备份后把市场模块装回来；没装上的留着，下次启动再试
        const left = []
-@@ -2662,42 +2662,16 @@ export function apply(ctx) {
+@@ -1272,10 +1272,16 @@ export function apply(ctx) {
+ 
+   // ---------- 启动 / 看门狗 ----------
+   async function watchdog() {
+-    if (!cfg.enabled) {
++    if (!cfg.enabled && !cfg.setupDone) {
+       if (onebot.state !== 'stopped') onebot.stop()
+       return
+     }
++    if (!cfg.enabled) {
++      // Keep external OneBot listening when setup is already complete so the owner can wake the bot via /on in QQ.
++      if (cfg.gateway === 'onebot' && onebot.state === 'stopped' && !wrongAccount && endpoint().wsUrl) onebot.start()
++      else if (cfg.gateway !== 'onebot' && onebot.state !== 'stopped') onebot.stop()
++      return
++    }
+     const own = cfg.gateway === 'snowluma' // 接别人的 OneBot 时不启动、不注入 SnowLuma
+     const inst = snowluma.detect()
+     if (own && inst.installed && cfg.snowluma.autoStart && !(await snowluma.running())) {
+@@ -1494,7 +1500,7 @@ export function apply(ctx) {
+     if (changedConn || before.botQQ !== cfg.botQQ) wrongAccount = ''
+     if (changedConn && onebot.state !== 'stopped') onebot.restart()
+     if (!before.enabled && cfg.enabled) setTimeout(safe(watchdog, '看门狗'), 100)
+-    if (before.enabled && !cfg.enabled) onebot.stop()
++    if (before.enabled && !cfg.enabled && (!cfg.setupDone || cfg.gateway !== 'onebot')) onebot.stop()
+     log.info(`设置已保存｜总开关 ${cfg.enabled ? '开' : '关'}｜试运行 ${cfg.dryRun && !cfg.debug ? '开' : '关'}｜调试 ${cfg.debug ? '开' : '关'}`)
+     await mods.sync().catch(() => {})
+     // 模块启停 / 生图开关变化后工具清单可能变了：已挂载的会话重新挂一遍
+@@ -2662,42 +2668,16 @@ export function apply(ctx) {
    })
  
    // 「关于」页的贡献者名单：GitHub contributors（有 token 就用，1 小时缓存）；读不到就让前端回退到内置名单
@@ -306,7 +333,7 @@ index 6f8c5d3..69946f8 100644
    route('/modules/community/remove', async (req) => {
      const b = await readBody(req)
      return { ...(await community.remove(String(b.id || ''), { purge: b.purge === true })), modules: mods.status() }
-@@ -2709,7 +2683,7 @@ export function apply(ctx) {
+@@ -2709,7 +2689,7 @@ export function apply(ctx) {
    // 批量更新已安装且有可用新版的市场模块。
    route('/modules/community/update-all', async (req, res) => {
      if (req.method !== 'POST') return send(res, 405, { ok: false, message: '请使用 POST' })
