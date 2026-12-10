@@ -2730,6 +2730,9 @@ async function refresh() {
       previousPolicy?.mem_deep_stability_days !== data.policy.mem_deep_stability_days) resetSimulation();
   $('login').hidden = true;
   $('dashboard').hidden = false;
+  if (credential) {
+    await fetch('/api/session', { method: 'POST', headers: { Authorization: `Bearer ${credential}` }, credentials: 'same-origin', cache: 'no-store' }).catch(() => {});
+  }
   triggerTelemetryStrip();
   renderModelData();
   renderOwners();

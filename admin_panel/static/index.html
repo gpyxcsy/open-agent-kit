@@ -2349,7 +2349,7 @@ async function api(path, method = 'GET', body) {
   const headers = credential ? {Authorization: `Bearer ${credential}`} : {};
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   const response = await fetch(path, {
-    method, headers, cache: 'no-store', redirect: 'manual',
+    method, headers, credentials: 'same-origin', cache: 'no-store', redirect: 'manual',
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   if (!response.ok) {
@@ -2951,6 +2951,9 @@ async function connect() {
   byId('console').hidden = false;
   sectionNavigation(pages.map(([name]) => [name, !byId(`${name}-board`).hidden]));
   connection(true, '在线');
+  if (credential && me.auth_mode === 'token') {
+    await fetch('/api/session', { method: 'POST', headers: { Authorization: `Bearer ${credential}` }, credentials: 'same-origin', cache: 'no-store' }).catch(() => {});
+  }
   if (credential) report('登录成功');
   if (credential) byId('hero').focus({ preventScroll: true });
   await Promise.all(loads);
@@ -2962,8 +2965,9 @@ byId('login').onsubmit = run(async () => {
   byId('secret').value = '';
   await connect();
 });
-byId('logout').onclick = run(() => {
+byId('logout').onclick = run(async () => {
   const logout = currentIdentity?.auth_mode === 'gateway' ? navigationUrl(currentIdentity.logout_url) : null;
+  await fetch('/api/session', { method: 'DELETE', credentials: 'same-origin', cache: 'no-store' }).catch(() => {});
   credential = '';
   clearView();
   connection(false, '未连接');

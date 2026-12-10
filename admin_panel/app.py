@@ -1,10 +1,12 @@
 """Authenticated Admin API and static control panel."""
+import base64
 from collections import Counter
 from contextlib import asynccontextmanager
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime, timedelta
 import hashlib
 from hmac import compare_digest
+import hmac
 import json
 import logging
 import math
@@ -261,6 +263,31 @@ def create_app(store=None, service=None, *, admin_token=None, gateway_token=None
     def match(value, token):
         return bool(token and compare_digest(value.encode(), ('Bearer ' + token).encode()))
 
+    _session_secret = hashlib.sha256(
+        f'oak-session-v1:{admin_token or ""}:{gateway_token or ""}:{os.getpid() if not admin_token else "static"}'.encode()
+    ).digest()
+    _SESSION_COOKIE = 'oak_session'
+    _SESSION_TTL = 7 * 24 * 3600
+
+    def _sign_session(exp: int) -> str:
+        payload = base64.urlsafe_b64encode(f'admin:{exp}'.encode()).decode().rstrip('=')
+        sig = hmac.new(_session_secret, payload.encode(), hashlib.sha256).hexdigest()
+        return f'{payload}.{sig}'
+
+    def _verify_session(cookie_val: str | None) -> bool:
+        if not cookie_val or not admin_token or '.' not in cookie_val:
+            return False
+        payload, sig = cookie_val.split('.', 1)
+        expected = hmac.new(_session_secret, payload.encode(), hashlib.sha256).hexdigest()
+        if not compare_digest(sig, expected):
+            return False
+        try:
+            padded = payload + '=' * (-len(payload) % 4)
+            role, exp_str = base64.urlsafe_b64decode(padded).decode().split(':', 1)
+            return role == 'admin' and int(exp_str) > int(datetime.now(UTC).timestamp())
+        except Exception:
+            return False
+
     def gateway_user(request):
         for header in ('remote-user', 'x-user-id'):
             values = request.headers.getlist(header)
@@ -278,6 +305,15 @@ def create_app(store=None, service=None, *, admin_token=None, gateway_token=None
         value = request.headers.get('authorization', '')
         if match(value, admin_token):
             return Identity(None, ('admin',), 'token')
+        if _verify_session(request.cookies.get(_SESSION_COOKIE)):
+            if request.method in {'POST', 'PUT', 'PATCH', 'DELETE'}:
+                if request.headers.get('sec-fetch-site') == 'cross-site':
+                    raise HTTPException(403, 'Cross-site request refused')
+                origins = request.headers.getlist('origin')
+                same_origin = f'{request.url.scheme}://{request.url.netloc}'
+                if origins and origins != [same_origin]:
+                    raise HTTPException(403, 'Cross-origin request refused')
+            return Identity(None, ('admin',), 'cookie')
         if match(value, gateway_token):
             user_id = gateway_user(request)
             legacy_admin = request.headers.getlist('x-admin-role') == ['admin']
@@ -490,6 +526,26 @@ def create_app(store=None, service=None, *, admin_token=None, gateway_token=None
     @api.get('/healthz', dependencies=authenticated)
     def healthz():
         return {'status': 'ok'}
+
+    @api.post('/api/session')
+    def create_session(request: Request, identity: Identity = Depends(authorize)):
+        if identity.role != 'admin':
+            raise HTTPException(403, 'Admin required')
+        response = JSONResponse({'ok': True, 'auth_mode': identity.auth_mode}, headers=_NO_STORE)
+        if admin_token and identity.auth_mode in ('token', 'cookie'):
+            exp = int(datetime.now(UTC).timestamp()) + _SESSION_TTL
+            response.set_cookie(
+                _SESSION_COOKIE, _sign_session(exp),
+                max_age=_SESSION_TTL, httponly=True, samesite='lax',
+                secure=(request.url.scheme == 'https'), path='/',
+            )
+        return response
+
+    @api.delete('/api/session')
+    def delete_session():
+        response = JSONResponse({'ok': True}, headers=_NO_STORE)
+        response.delete_cookie(_SESSION_COOKIE, path='/')
+        return response
 
     @api.get('/api/me')
     def me(identity: Identity = Depends(authorize)):

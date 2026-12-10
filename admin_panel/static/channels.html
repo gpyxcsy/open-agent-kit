@@ -711,6 +711,9 @@ async function refresh() {
   const [meta, integrity] = await Promise.all([api('/api/channels/meta'), api('/api/memory/integrity')]);
   $('login').hidden = true;
   $('dashboard').hidden = false;
+  if (credential) {
+    await fetch('/api/session', { method: 'POST', headers: { Authorization: `Bearer ${credential}` }, credentials: 'same-origin', cache: 'no-store' }).catch(() => {});
+  }
   setConn(true, '枢纽在线');
   renderMeta(meta);
   await Promise.all([loadAcl().catch(() => {}), loadServices().catch(() => {})]);

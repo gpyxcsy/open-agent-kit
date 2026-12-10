@@ -59,6 +59,17 @@ class PortalRBACTests(unittest.TestCase):
                 self.assertEqual(response.json()['auth_mode'], mode)
                 self.assertEqual(response.json()['role'], 'admin')
                 self.assertEqual(self.client.get('/api/config', headers=headers).status_code, 200)
+        # Signed HttpOnly session cookie avoids re-entering ADMIN_TOKEN on reload while enforcing CSRF
+        session_resp = self.client.post('/api/session', headers=ADMIN)
+        self.assertEqual(session_resp.status_code, 200)
+        self.assertIn('oak_session', session_resp.cookies)
+        cookie_headers = {'Cookie': f"oak_session={session_resp.cookies['oak_session']}"}
+        me_cookie = self.client.get('/api/me', headers=cookie_headers)
+        self.assertEqual((me_cookie.status_code, me_cookie.json()['auth_mode']), (200, 'cookie'))
+        self.assertEqual(self.client.post('/api/cache/refresh', headers={**cookie_headers, 'Sec-Fetch-Site': 'cross-site'}).status_code, 403)
+        self.assertEqual(self.client.post('/api/cache/refresh', headers=cookie_headers).status_code, 200)
+        cleared = self.client.delete('/api/session', headers=cookie_headers)
+        self.assertEqual(cleared.status_code, 200)
         for host, expected in (('127.0.0.1', 200), ('::1', 200), ('192.0.2.1', 403)):
             with self.subTest(host=host):
                 client = self.make_client(admin_token='', gateway_token='', development=True, test_host=host)
