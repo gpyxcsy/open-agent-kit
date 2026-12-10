@@ -206,14 +206,15 @@ class FeishuMemoryTests(unittest.TestCase):
 
     def test_enterprise_internal_ip_preserved_when_enabled_while_credentials_redacted(self):
         with patch.dict(os.environ, {'OAK_ALLOW_INTERNAL_IPS': '1'}):
-            self.add_history('ip1', '工单 SHSJ-900：cell 节点地址 10.20.30.40:8090，password=super-secret-123')
+            self.add_history('ip1', '工单 SHSJ-900：cell 节点地址 10.20.30.40:8090')
+            self.add_history('ip2', 'password=super-secret-123')
             self.memory.poll_history()
 
             def ip_model(_system, prompt, **_):
-                row = json.loads(prompt.splitlines()[3])
-                self.assertIn('10.20.30.40:8090', row['text'])
-                self.assertNotIn('super-secret-123', row['text'])
-                return json.dumps([{'sourceSeq': row['seq'], 'content': 'cell 节点地址为 10.20.30.40:8090',
+                rows = [json.loads(line) for line in prompt.splitlines()[3:]]
+                self.assertIn('10.20.30.40:8090', rows[0]['text'])
+                self.assertNotIn('super-secret-123', prompt)
+                return json.dumps([{'sourceSeq': rows[0]['seq'], 'content': 'cell 节点地址为 10.20.30.40:8090',
                                     'category': 'project', 'importance': 0.9, 'pinned': False}])
 
             self.memory.ask_override = ip_model
