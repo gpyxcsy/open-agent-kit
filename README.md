@@ -35,6 +35,10 @@ Open Agent Kit 采用**「同一套底层内核，按环境变量与预设自动
 | **内置 Agent 预设** | `orthodox-marxist`、`se-partner`、`sister`、`tieba-readonly` | **`ops-engineer`（运维脚本）、`code-architect`（读代码/Agent）、`kb-assistant`（全员公开问答）、`se-partner`** |
 | **知识库更新机制** | `/api/philosophy/upload`（文献追加清洗入库） | **`/api/corpus/docs` + `/api/corpus/upload` + `/api/corpus/sync`（查看清单、覆盖更新、一键删旧文档、目录同步剔除已删文件）** |
 
+---
+
+## 二、OAK 独有的核心能力
+
 1. **可全量定制的三层抗遗忘记忆引擎（完全脱离具体聊天软件）**
    - **L1 · WAL 事件缓冲与零消耗跳游标**（[channel_memory.py](mcp_hub/channel_memory.py)）：对话先落盘 SQLite WAL，内置密钥/注入指令自动脱敏；纯寒暄、表情包不调用模型直接推进游标，显著节省次卡与 Token。
    - **L2 · 独立推理模型提炼与指纹去重**：由 OAK 独立进程通过 `OpenAICompatModel` / systemd `LoadCredential` 直调推理接口完成提炼与历史压缩，密钥绝不暴露给第三方插件；写前通过 SHA-256 指纹与 `ADD / UPDATE / NOOP / DELETE` 合并，消除重复记忆。
