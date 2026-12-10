@@ -12,10 +12,10 @@ Open Agent Kit 将 **三层抗遗忘记忆引擎（WAL 事件缓冲 → 独立�
 
 ```mermaid
 flowchart LR
-  Channels["外部渠道<br/>QQ 适配 / 飞书 / 贴吧 / 自研 Bot"] --> Hub["OAK 多端记忆引擎 & 渠道枢纽<br/>(channel_memory.py / oak-qq.service / /channels)"]
-  Web["DSH Web 工作台<br/>(oak-dsh + dsh-rewind-plugin + X-Oak-Preset)"] --> MCP
+  Channels["外部渠道<br/>QQ 适配 / 飞书 (dsh-im) / 贴吧 / 自研 Bot"] --> Hub["OAK 多端记忆引擎 & 渠道枢纽<br/>(channel_memory.py / oak-qq.service / /channels)"]
+  Web["DSH Web 工作台<br/>(oak-dsh + dsh-im 飞书 + dsh-rewind + X-Oak-Preset)"] --> MCP
   Hub <-->|WAL 采集 · AI 提炼 · 压缩归档| MCP["独立 MCP 平面<br/>:8071 私有 | :8072 公开只读 | :8073 专库"]
-  Admin["OAK 控制平面 :8080<br/>/ 主台 · /memory-studio · /channels"] --> Store[("SQLite 真值库<br/>配置 / ACL / 预设 / FSRS / WAL")]
+  Admin["OAK 控制平面 :8080<br/>/ 主台 · 文档生命周期 · /memory-studio · /channels"] --> Store[("SQLite 真值库<br/>配置 / ACL / 预设 / FSRS / WAL")]
   MCP -->|Pre-Model POSIX ACL 门禁| Store
   MCP --> Archive[("Markdown 冷归档")]
   MCP --> Milvus[("VM-1 数据节点<br/>Milvus 向量 + BGE 精排 + Mem0")]
@@ -23,7 +23,17 @@ flowchart LR
 
 ---
 
-## 一、OAK 独有的核心能力
+## 一、双模态独立部署架构（哲学 QQ 版 vs 企业飞书运维版）
+
+Open Agent Kit 采用**「同一套底层内核，按环境变量与预设自动分流」**的双模式设计，互相完全物理隔离、互不覆盖：
+
+| 维度 | 模式 A：哲学 / 社群 QQ 版（`deploy/vm2-dsh/`） | 模式 B：企业运维 / 研发 + 飞书版（`deploy/enterprise-feishu/`） |
+| :--- | :--- | :--- |
+| **文档集合与入库管道** | `OAK_DOCS_COLLECTION=philosophy_chunks_v1`（`philosophy_ingest.py` 专库去噪 + 2000 字父块） | `OAK_DOCS_COLLECTION=kb_docs_v1`（`ingest_pipeline.py` 支持代码围栏切片 + 增删改与目录同步） |
+| **IM 接入插件** | `dsh-aurabot-qq` + 独立进程 `oak-qq.service`（Unix socket 强隔离） | **`@xmanrui/dsh-im`（飞书长连接 + 流式过程卡 + 话题 + 30MB 文件互传）** |
+| **Web 联网策略** | 强制离线（挂载 `oak-no-web` 禁网守卫，禁止 `web_search` / `web_fetch`） | **允许联网查官方文档**（不挂 `no-web` 补丁，保留 `UnsetEnvironment` 防密钥泄露） |
+| **内置 Agent 预设** | `orthodox-marxist`、`se-partner`、`sister`、`tieba-readonly` | **`ops-engineer`（运维脚本）、`code-architect`（读代码/Agent）、`kb-assistant`（全员公开问答）、`se-partner`** |
+| **知识库更新机制** | `/api/philosophy/upload`（文献追加清洗入库） | **`/api/corpus/docs` + `/api/corpus/upload` + `/api/corpus/sync`（查看清单、覆盖更新、一键删旧文档、目录同步剔除已删文件）** |
 
 1. **可全量定制的三层抗遗忘记忆引擎（完全脱离具体聊天软件）**
    - **L1 · WAL 事件缓冲与零消耗跳游标**（[channel_memory.py](mcp_hub/channel_memory.py)）：对话先落盘 SQLite WAL，内置密钥/注入指令自动脱敏；纯寒暄、表情包不调用模型直接推进游标，显著节省次卡与 Token。
@@ -45,18 +55,19 @@ flowchart LR
    - **统一会话压缩与归档闭环**：在 `/channels` 统一调节所有预设的 **压缩触发线（默认 `45%`）**、**保留原文比例（默认 `8%`）** 与 **归档同步开关**，并一键同步写入补丁文件；压缩后自动蒸馏摘要进 `zone=context` 与冷归档，同时为下一轮续聊做一次轻量预召回。
    - **跨会话三层历史 Vault**（[history.mjs](deploy/vm2-dsh/oak-qq/history.mjs)）：`L0` 原始日志 → `L1` 东八区日摘要 → `L2` 月度印象，内容指纹幂等压缩，永不重复计费。
 
-4. **Parent-Child + Overlap 高精度知识检索（262+ 典籍实战验证）**
-   - `pipelines/philosophy_ingest.py` 与 `ingest_pipeline.py` 支持 DOCX / EPUB / PDF / MD / TXT 结构化清洗、去水印、400 BGE token 精细子卡切片（75 token 句界重叠）进 Milvus，约 2000 字完整父段落在 SSD `parent_store.sqlite` 按需还原；
-   - `BAAI/bge-small-zh-v1.5`（512 维 HNSW/IP）+ Milvus 原生 BM25（`jieba` 分词）+ `RRFRanker(k=60)` + `BAAI/bge-reranker-v2-m3` 精排，按 6200 token 证据预算回溯完整上下文并强制标注出处。
+4. **Parent-Child + 企业文档全生命周期检索（262+ 典籍 & 企业代码运维库双模式）**
+   - **哲学专库模式**（[philosophy_ingest.py](pipelines/philosophy_ingest.py)）：支持 DOCX / EPUB / PDF / MD / TXT 结构化清洗、去水印、400 BGE token 精细子卡切片（75 token 句界重叠）进 Milvus，约 2000 字完整父段落在 SSD `parent_store.sqlite` 按需还原；
+   - **企业知识生命周期模式**（[ingest_pipeline.py](pipelines/ingest_pipeline.py)）：原生支持文档与源码/配置（`.md / .docx / .pdf / .py / .js / .ts / .sh / .yml / .json / .sql / .conf`），代码块自动围栏防碎裂；通过 `/api/corpus/docs`、`/api/corpus/upload`、`DELETE /api/corpus/docs` 与 `/api/corpus/sync` 实现**查看清单、同名覆盖、一键删旧文档与目录增量剔除**；
+   - `BAAI/bge-small-zh-v1.5`（512 维 HNSW/IP）+ Milvus 原生 BM25（`jieba` 分词 + 带连字符编号十六进制别名）+ `RRFRanker(k=60)` + `BAAI/bge-reranker-v2-m3` 精排。
 
 5. **三大控制平面与服务运维（Web Console）**
-   - **`/` 主控制台**：语料一键上传入库、运行配置、用户风格档案、渠道白名单与一键进入 DSH 工作台；
+   - **`/` 主控制台**：企业知识库文档增删改与目录同步（企业库模式） / 专库语料一键上传（哲学库模式）、运行配置、用户风格档案与一键进入 DSH 工作台；
    - **`/memory-studio` 记忆科学观测台**：全局 FSRS 策略引擎与 4 套场景模板、120 天遗忘曲线推演与 What-If 沙盒、只读混合召回探针、批量管理工作台（跨页全选/分页调整/高频所有者折叠+弹窗检索/JSON 导出）；
    - **`/channels` 多端接入与记忆枢纽**：全部预设全字段编辑与恢复默认、独立提炼模型端点/参数/只写密钥热更新、统一压缩滑块、POSIX ACL 权限表与全局严格模式开关、以及 **6 大 systemd 核心服务一键在线重启**（Polkit `.pkla` 最小授权）。
 
 ---
 
-## 二、检索精度与资源开销 Benchmark
+## 三、检索精度与资源开销 Benchmark
 
 | 指标 | 约 40.4 万碎片的旧库 | Parent-Child + Overlap 25 本试点 | 262 本去重全库（350,287 子卡 / 61,219 父块） |
 | --- | ---: | ---: | ---: |
@@ -68,21 +79,22 @@ flowchart LR
 
 ---
 
-## 三、目录结构与文档导航
+## 四、目录结构与文档导航
 
 ```text
 open-agent-kit/
 ├── admin_panel/        # :8080 控制平面 (FastAPI + /, /memory-studio, /channels)
 ├── mcp_hub/            # MCP 服务端 (:8071/:8072/:8073)、FSRS 引擎、多端 WAL 提炼引擎
 ├── gateways/           # 通用多端网关 (DSHRunner, FeishuBridge, TiebaBridge, worker.py)
-├── pipelines/          # Parent-Child 文档清洗入库、会话蒸馏与检索评测脚本
-├── dsh-bundle/         # DSH 预设补丁、oak-no-web 禁网守卫与本地化清单
+├── pipelines/          # Parent-Child 专库清洗 + 企业代码/运维文档生命周期入库管道
+├── dsh-bundle/         # DSH 预设补丁 (企业运维/架构/问答 + 哲学/搭档) 与 oak-no-web
 ├── deploy/
 │   ├── single-node/    # 单机 Docker Compose 最小体验编排
 │   ├── vm1-data/       # VM-1 数据节点 (Milvus / etcd / MinIO / BGE / Mem0)
-│   └── vm2-dsh/        # VM-2 应用节点 (systemd, Caddy/Authelia, oak-qq, Polkit)
+│   ├── vm2-dsh/        # VM-2 应用节点 (哲学 QQ 版: systemd, Caddy/Authelia, oak-qq)
+│   └── enterprise-feishu/ # VM-2 企业飞书运维版 (无 QQ, 集成 @xmanrui/dsh-im, 允许联网)
 ├── docs/               # 完整手册与架构文档
-└── tests/              # 145 项 Python 单元测试 + 32 项 Node 集成/桥接测试
+└── tests/              # 147 项 Python 单元测试 + 32 项 Node 集成/桥接测试
 ```
 
 | 文档 | 适用对象 | 说明 |
@@ -96,7 +108,7 @@ open-agent-kit/
 
 ---
 
-## 四、快速开始 / Quick Start
+## 五、快速开始 / Quick Start
 
 ### 方式 A：单机本地源码运行（零外部依赖体验完整功能，Python 3.12+）
 
@@ -150,16 +162,17 @@ engine.capture(
 
 本仓库已剔除所有私有密钥（`.env` / `.key`）、数据库（`.sqlite*`）及受版权约束的原始语料。部署全新生产环境只需：
 1. 在数据节点（VM-1）运行 `deploy/vm1-data/` Compose 编排并预热 BGE 模型权重；
-2. 在应用节点（VM-2）执行 [setup_vm2.sh](deploy/vm2-dsh/setup_vm2.sh)（后续升级执行 [upgrade_vm2.sh](deploy/vm2-dsh/upgrade_vm2.sh)）安装服务单元；
-3. 按 `deploy/vm2-dsh/*.env.example` 填写服务环境变量与凭证文件（可直接在 `/channels` Web 控制台在线配置提炼模型与 API 密钥）；
-4. 通过主控制台 `/` 上传自有文档，并按需接入飞书、贴吧、`dsh-aurabot-qq` 或自研网关。
+2. 根据用途选择应用节点（VM-2）部署剧本：
+   - **企业飞书运维/研发版**：执行 [setup_feishu_vm2.sh](deploy/enterprise-feishu/setup_feishu_vm2.sh) 与 [oak-dsh.service](deploy/enterprise-feishu/oak-dsh.service)，参考 [enterprise-feishu/.env.example](deploy/enterprise-feishu/.env.example) 配置环境，并在 DSH Web 中扫码绑定 `@xmanrui/dsh-im` 飞书机器人；
+   - **哲学 / QQ 隔离版**：执行 [setup_vm2.sh](deploy/vm2-dsh/setup_vm2.sh)（后续升级执行 [upgrade_vm2.sh](deploy/vm2-dsh/upgrade_vm2.sh)），参考 `deploy/vm2-dsh/*.env.example` 配置并启用 `oak-qq` / `oak-mcp-philosophy`。
+3. 通过主控制台 `/` 上传自有文档或目录增量同步，并按需接入飞书、贴吧、`dsh-aurabot-qq` 或自研网关。
 
 ---
 
-## 五、全量自动化测试 / Test Suite
+## 六、全量自动化测试 / Test Suite
 
 ```sh
-# 1. Python 全量回归（145 项：FSRS 策略、混合检索、ACL/RBAC、预设隔离、压缩同步、多端通道）
+# 1. Python 全量回归（147 项：企业文档生命周期、FSRS 策略、混合检索、ACL/RBAC、预设隔离、压缩同步）
 python -m unittest discover -s tests -p 'test_*.py' -v
 
 # 2. Node 独立通道与斜杠授权、三层历史归档测试（32 项）
@@ -168,7 +181,7 @@ node --test tests/test_aurabot_philosophy_module.mjs tests/test_oak_qq_bridge.mj
 
 ---
 
-## 六、开源协议与安全声明
+## 七、开源协议与安全声明
 
 - 本项目采用 **[Apache License 2.0](LICENSE)** 开源协议，允许个人及企业自由使用、修改与商业分发，同时提供明确的专利授权条款。
 - 所有示例配置均使用合成占位符与本地回环地址，严禁将真实 `.env`、`*.key`、`*.sqlite*` 提交到版本库（`tests/test_portal_and_rbac.py` 已内置防泄露静态扫描）。
