@@ -764,12 +764,17 @@ h3 { font-size: .96rem; font-weight: 680; }
 .vault-controls-grid {
   display: grid;
   grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
-  gap: 24px;
-  align-items: start;
+  gap: 20px;
+  align-items: stretch;
 }
 
 .vault-lookup-pane {
+  padding: 16px 18px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: #f8fcfb;
   display: grid;
+  align-content: space-between;
   gap: 14px;
 }
 
@@ -781,17 +786,18 @@ h3 { font-size: .96rem; font-weight: 680; }
   border: 1px solid var(--line);
   border-radius: 12px;
   overflow: hidden;
+  margin-bottom: 18px;
 }
 
 .vault-stats-strip div {
-  padding: 10px 12px;
+  padding: 11px 14px;
   background: #fbfefd;
   display: grid;
   gap: 2px;
 }
 
-.vault-stats-strip small { font-size: .71rem; color: var(--muted); font-weight: 600; }
-.vault-stats-strip strong { font: 700 1.05rem/1.2 var(--mono); color: var(--action); }
+.vault-stats-strip small { font-size: .72rem; color: var(--muted); font-weight: 600; }
+.vault-stats-strip strong { font: 700 1.1rem/1.2 var(--mono); color: var(--action); }
 
 .archive-drawer {
   padding: 16px 18px;
@@ -799,6 +805,7 @@ h3 { font-size: .96rem; font-weight: 680; }
   border-radius: 14px;
   background: #f8fcfb;
   display: grid;
+  align-content: space-between;
   gap: 11px;
 }
 .archive-drawer .fields { grid-template-columns: minmax(0, 1fr); gap: 10px; }
@@ -1020,35 +1027,90 @@ button:disabled { opacity: .62; cursor: wait; }
 #philosophy-status[data-error='true'] { color: var(--danger); }
 
 .corpus-telemetry {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin: 0 0 16px;
-}
-.corpus-telemetry .tag { max-width: 100%; color: var(--muted); overflow-wrap: anywhere; }
-.corpus-telemetry dd { margin: 0; color: var(--action); font-weight: 750; }
-.corpus-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  align-items: start;
-  gap: 16px;
-}
-.corpus-card {
-  min-width: 0;
-  padding: clamp(14px, 2vw, 22px);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1px;
+  background: var(--line);
   border: 1px solid var(--line);
   border-radius: var(--radius-lg);
-  background: var(--surface);
-  box-shadow: var(--shadow-sm);
-  transition: border-color .18s ease;
+  overflow: hidden;
+  margin: 0 0 16px;
 }
-.corpus-card:hover, .corpus-card:focus-within { border-color: var(--line-strong); }
-.corpus-card form + form { padding-top: 12px; border-top: 1px solid var(--line); }
-.corpus-file-list { padding-top: 12px; border-top: 1px solid var(--line); }
-.corpus-card h3 { font-size: 1.04rem; }
+.corpus-telemetry > div {
+  min-width: 0;
+  padding: 12px 15px;
+  background: var(--surface);
+  display: grid;
+  gap: 3px;
+}
+.corpus-telemetry dt { color: var(--muted); font: 600 .72rem/1.4 var(--mono); text-transform: uppercase; letter-spacing: .04em; overflow-wrap: anywhere; }
+.corpus-telemetry dd { margin: 0; color: var(--action); font: 750 1.05rem/1.25 var(--mono); overflow-wrap: anywhere; }
+.corpus-actions-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: stretch;
+  gap: 16px;
+}
+.corpus-pane {
+  min-width: 0;
+  padding: 16px 18px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: #f8fcfb;
+  display: grid;
+  align-content: space-between;
+  gap: 12px;
+}
+.corpus-pane h3 { font-size: .96rem; }
+.corpus-file-list { padding-top: 16px; border-top: 1px solid var(--line); }
+.corpus-list-bar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: end;
+}
+#corpus-docs-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 13px;
+}
+#corpus-docs-list .corpus-doc-main { min-width: 0; flex: 1; }
+#corpus-docs-list .corpus-doc-side { display: flex; align-items: center; gap: 8px; flex: none; flex-wrap: wrap; }
+#corpus-docs-list .actions { margin-top: 0; }
 .corpus-probe-score, #corpus-probe-status { font-family: var(--mono); }
 #corpus-probe-status[data-error='true'] { color: var(--danger); }
 #corpus-probe-results .record-body { margin-top: 9px; color: var(--text); }
+.oak-modal {
+  margin: auto;
+  padding: 0;
+  width: min(760px, calc(100vw - 28px));
+  max-height: min(86vh, 820px);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-xl);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 24px 64px rgba(17, 41, 36, .24);
+}
+.oak-modal::backdrop { background: rgba(16, 36, 32, .45); backdrop-filter: blur(4px); }
+.oak-modal-inner { padding: 22px 24px; display: grid; gap: 14px; max-height: min(86vh, 820px); overflow-y: auto; }
+.oak-modal-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+.oak-modal-head h3 { font-size: 1.08rem; }
+.probe-trigger {
+  display: inline-grid;
+  gap: 2px;
+  text-align: left;
+  padding: 10px 16px;
+  border-radius: 12px;
+  background: var(--term);
+  border: 1px solid #2a4c42;
+  color: var(--term-ink);
+  box-shadow: var(--shadow-sm);
+}
+.probe-trigger:hover:not(:disabled) { background: #1e3d36; border-color: var(--primary); }
+.probe-trigger strong { font-size: .86rem; color: #ffffff; }
+.probe-trigger small { color: var(--term-green); font: 600 .72rem/1.4 var(--mono); }
 
 /* Memory Vault & Observatory CTA */
 .observatory-link {
@@ -1342,7 +1404,8 @@ button:disabled { opacity: .62; cursor: wait; }
   .hero-stage { min-height: 0; max-height: 230px; }
   .hero-stage canvas { max-height: 220px; }
   .board { --span: 12; padding: 18px; }
-  .ingest-grid, .vault-controls-grid, .corpus-grid, #config, .guide-steps { grid-template-columns: minmax(0, 1fr); }
+  .ingest-grid, .vault-controls-grid, .corpus-actions-grid, .corpus-list-bar, #config, .guide-steps { grid-template-columns: minmax(0, 1fr); }
+  .corpus-telemetry { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .pipeline { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
@@ -1569,54 +1632,83 @@ button:disabled { opacity: .62; cursor: wait; }
           <h2 id="corpus-docs-title">知识库文档管理（增删改 · 防过时）</h2>
           <p class="lede">统一管理已入库的运维手册、项目文档与代码切片；支持新增/覆盖替换、按文档一键清除旧资料，以及项目目录增量同步。</p>
         </div>
+        <button id="open-corpus-probe" type="button" class="probe-trigger">
+          <strong>打开 RAG 检索探针 ↗</strong>
+          <small>实时验证召回 · 耗时 · 原文片段</small>
+        </button>
       </div>
       <dl class="corpus-telemetry" aria-label="知识库实时指标">
-        <div class="tag"><dt>collection</dt><dd id="corpus-docs-collection">—</dd></div>
-        <div class="tag"><dt>已入库文档数</dt><dd id="corpus-docs-count">—</dd></div>
-        <div class="tag"><dt>总切片数</dt><dd id="corpus-docs-chunks">—</dd></div>
-        <div class="tag"><dt>kb_epoch</dt><dd id="corpus-docs-epoch">—</dd></div>
+        <div><dt>COLLECTION</dt><dd id="corpus-docs-collection">—</dd></div>
+        <div><dt>已入库文档数</dt><dd id="corpus-docs-count">—</dd></div>
+        <div><dt>总切片数</dt><dd id="corpus-docs-chunks">—</dd></div>
+        <div><dt>KB_EPOCH</dt><dd id="corpus-docs-epoch">—</dd></div>
       </dl>
-      <div class="corpus-grid">
-        <section class="corpus-card stack" aria-labelledby="corpus-files-title">
-          <h3 id="corpus-files-title">文档清单与同步</h3>
-          <form id="corpus-upload-form" class="stack" hidden>
-            <label>文档或代码文件（MD / DOCX / PDF / XLSX / HTML 等）
-              <input id="corpus-file" type="file" name="file" required accept=".md,.markdown,.txt,.docx,.pdf,.xlsx,.html,.htm,.py,.js,.mjs,.cjs,.ts,.tsx,.jsx,.sh,.bash,.yml,.yaml,.json,.toml,.sql,.conf,.ini">
-            </label>
-            <label>目录 / 模块分类（可选）
-              <input id="corpus-category" name="category" maxlength="48" placeholder="如 ops-runbooks 或 agent-core">
-            </label>
+      <div class="section-sheet stack">
+        <div class="corpus-actions-grid">
+          <form id="corpus-upload-form" class="corpus-pane" hidden>
+            <div class="stack">
+              <h3>单文件增量入库 / 覆盖</h3>
+              <label>文档或代码文件（MD / DOCX / PDF / XLSX / HTML 等）
+                <input id="corpus-file" type="file" name="file" required accept=".md,.markdown,.txt,.docx,.pdf,.xlsx,.html,.htm,.py,.js,.mjs,.cjs,.ts,.tsx,.jsx,.sh,.bash,.yml,.yaml,.json,.toml,.sql,.conf,.ini">
+              </label>
+              <label>目录 / 模块分类（可选）
+                <input id="corpus-category" name="category" maxlength="48" placeholder="如 ops-runbooks 或 agent-core">
+              </label>
+            </div>
             <div class="actions">
               <button id="corpus-upload-btn" type="submit">上传并增量入库</button>
               <span id="corpus-upload-status" class="record-body" role="status"></span>
             </div>
           </form>
-          <form id="corpus-sync-form" class="stack" hidden>
-            <label>项目子目录（相对 OAK_CORPUS_SYNC_ROOT，留空同步根目录）
-              <input id="corpus-sync-subdir" name="source_dir" maxlength="200" placeholder="如 company-agent-repo">
-            </label>
-            <label class="switch"><input id="corpus-sync-prune" name="prune_missing" type="checkbox" checked> 自动清理目录中已删旧文件</label>
+          <form id="corpus-sync-form" class="corpus-pane" hidden>
+            <div class="stack">
+              <h3>服务器项目目录增量同步</h3>
+              <label>项目子目录（相对 OAK_CORPUS_SYNC_ROOT，留空同步根目录）
+                <input id="corpus-sync-subdir" name="source_dir" maxlength="200" placeholder="如 enterprise_kb">
+              </label>
+              <label class="switch"><input id="corpus-sync-prune" name="prune_missing" type="checkbox" checked> 自动清理目录中已删旧文件</label>
+            </div>
             <div class="actions"><button id="corpus-sync-btn" type="submit">同步项目目录</button></div>
           </form>
-          <div class="corpus-file-list stack">
+        </div>
+        <div class="corpus-file-list stack">
+          <div class="corpus-list-bar">
             <label>筛选已入库文档
-              <input id="corpus-docs-filter" type="search" placeholder="输入文件名或模块分类">
+              <input id="corpus-docs-filter" type="search" placeholder="输入文件名、项目目录或模块分类快速定位…">
             </label>
-            <div class="actions"><button id="corpus-docs-refresh" type="button" class="secondary">刷新文档清单</button></div>
-            <ul id="corpus-docs-list" class="records archive-scroll"></ul>
+            <div class="actions">
+              <span id="corpus-docs-summary" class="tag">—</span>
+              <button id="corpus-docs-refresh" type="button" class="secondary">刷新文档清单</button>
+            </div>
           </div>
-        </section>
-        <section class="corpus-card stack" aria-labelledby="corpus-probe-title">
-          <h3 id="corpus-probe-title">RAG 检索效果实时探针</h3>
-          <form id="corpus-probe-form" class="stack">
-            <label for="corpus-probe-query">运维或项目问题</label>
-            <textarea id="corpus-probe-query" name="query" rows="3" required placeholder="例如，任务调度服务的端口和部署节点是什么？"></textarea>
-            <div class="actions"><button type="submit">探测召回效果</button></div>
-          </form>
-          <p id="corpus-probe-status" class="record-body" role="status"></p>
-          <ul id="corpus-probe-results" class="records" aria-label="召回证据"></ul>
-        </section>
+          <ul id="corpus-docs-list" class="records"></ul>
+          <div class="actions vault-pagination" id="corpus-docs-pagination" hidden>
+            <button type="button" class="secondary" id="corpus-docs-prev">上一页</button>
+            <button type="button" class="secondary" id="corpus-docs-next">下一页</button>
+            <span id="corpus-docs-page-status" role="status"></span>
+          </div>
+        </div>
       </div>
+      <dialog id="corpus-probe-modal" class="oak-modal" aria-labelledby="corpus-probe-title">
+        <div class="oak-modal-inner">
+          <div class="oak-modal-head">
+            <div>
+              <p class="eyebrow">LIVE RETRIEVAL PROBE</p>
+              <h3 id="corpus-probe-title">RAG 检索效果实时探针</h3>
+            </div>
+            <button id="close-corpus-probe" type="button" class="secondary">关闭</button>
+          </div>
+          <form id="corpus-probe-form" class="stack">
+            <label for="corpus-probe-query">输入运维、架构或项目排障问题</label>
+            <textarea id="corpus-probe-query" name="query" rows="3" required placeholder="例如，松江项目 cell IP 和端口是什么？或者市局 C92 告警上云接口怎么对接？"></textarea>
+            <div class="actions">
+              <button type="submit">探测召回效果</button>
+              <span id="corpus-probe-status" class="record-body" role="status"></span>
+            </div>
+          </form>
+          <ul id="corpus-probe-results" class="records" aria-label="召回证据"></ul>
+        </div>
+      </dialog>
     </section>
 
     <section id="vault-board" class="board full editorial-section" aria-labelledby="vault-title" hidden>
@@ -1673,8 +1765,18 @@ button:disabled { opacity: .62; cursor: wait; }
         <div id="memory-owners" class="actions" role="group" aria-label="记忆所有者"></div>
       </div>
 
+      <div class="vault-stats-strip" aria-label="记忆库实时概况">
+        <div><small>活跃身份</small><strong id="vault-owner-count">—</strong></div>
+        <div><small>总记忆数</small><strong id="vault-total-count">—</strong></div>
+        <div><small>置顶永固</small><strong id="vault-pinned-count">—</strong></div>
+      </div>
+
       <div class="vault-controls-grid">
       <div class="vault-lookup-pane">
+      <div class="archive-drawer-head">
+        <strong>按身份与分区检索治理</strong>
+        <small>支持精准查询个人、工作群组记忆及 Markdown 冷归档。</small>
+      </div>
       <form id="lookup" class="stack">
         <div class="fields">
           <label>用户 ID<input required name="user_id" value="oak_operator" placeholder="如 oak_operator、admin 或成员 user_id" pattern="[A-Za-z0-9_\-]{1,128}"></label>
@@ -1687,11 +1789,6 @@ button:disabled { opacity: .62; cursor: wait; }
           <button class="secondary" id="rebuild" type="button">重建归档索引</button>
         </div>
       </form>
-      <div class="vault-stats-strip" aria-label="记忆库实时概况">
-        <div><small>活跃身份</small><strong id="vault-owner-count">—</strong></div>
-        <div><small>总记忆数</small><strong id="vault-total-count">—</strong></div>
-        <div><small>置顶永固</small><strong id="vault-pinned-count">—</strong></div>
-      </div>
       </div>
 
       <div class="archive-drawer" aria-label="按指定 ID 主动归档测试工具">
@@ -2572,21 +2669,53 @@ function formatCompactZh(value) {
 }
 
 let corpusDocsCache = [];
+let corpusDocsOffset = 0;
+const corpusDocsPageSize = 8;
+
 function renderCorpusDocs() {
   const filter = (byId('corpus-docs-filter')?.value || '').trim().toLowerCase();
   const visible = corpusDocsCache.filter(item => !filter || item.source.toLowerCase().includes(filter));
-  render('corpus-docs-list', visible, (row, item) => {
-    const label = `${item.source} · ${item.chunk_count} 切片`;
-    const meta = item.updated_at ? `更新：${item.updated_at.slice(0, 19).replace('T', ' ')}` : '已索引文档';
-    record(row, label, meta, `${item.chunk_count} chunks`);
-    recordActions(row, ['删除旧文档', async () => {
+  const total = visible.length;
+  if (corpusDocsOffset >= total) corpusDocsOffset = 0;
+  const page = visible.slice(corpusDocsOffset, corpusDocsOffset + corpusDocsPageSize);
+  const summary = byId('corpus-docs-summary');
+  if (summary) summary.textContent = filter ? `匹配 ${total} / ${corpusDocsCache.length} 份` : `共 ${total} 份文档`;
+  render('corpus-docs-list', page, (row, item) => {
+    const main = document.createElement('div');
+    main.className = 'corpus-doc-main';
+    const title = document.createElement('strong');
+    title.textContent = item.source;
+    const meta = document.createElement('p');
+    meta.className = 'record-body';
+    meta.textContent = item.updated_at ? `更新：${item.updated_at.slice(0, 19).replace('T', ' ')}` : '已索引文档';
+    main.append(title, meta);
+    const side = document.createElement('div');
+    side.className = 'corpus-doc-side';
+    const tag = document.createElement('span');
+    tag.className = 'tag record-state';
+    tag.textContent = `${item.chunk_count} 切片`;
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.className = 'danger';
+    del.textContent = '删除';
+    del.onclick = run(async () => {
       if (!confirm(`确定从知识库删除「${item.source}」及其全部 ${item.chunk_count} 个切片？`)) return;
       const res = await api(`/api/corpus/docs?source=${encodeURIComponent(item.source)}`, 'DELETE');
       await Promise.all([loadCorpusDocs(), loadConfig()]);
       if (!byId('philosophy-board').hidden) await loadCorpusStats();
       report(`已从知识库清除 ${res.deleted.join(', ')}（移除 ${res.chunks_deleted} 个旧切片）`);
-    }, 'danger']);
+    });
+    side.append(tag, del);
+    row.append(main, side);
   });
+  const pager = byId('corpus-docs-pagination');
+  const hasPager = total > corpusDocsPageSize;
+  pager.hidden = !hasPager;
+  if (hasPager) {
+    byId('corpus-docs-prev').hidden = corpusDocsOffset === 0;
+    byId('corpus-docs-next').hidden = corpusDocsOffset + corpusDocsPageSize >= total;
+    byId('corpus-docs-page-status').textContent = `第 ${corpusDocsOffset + 1}–${corpusDocsOffset + page.length} / ${total} 份`;
+  }
 }
 
 async function loadCorpusDocs() {
@@ -2594,6 +2723,7 @@ async function loadCorpusDocs() {
   const data = await api('/api/corpus/docs');
   if (revision !== viewRevision) return;
   corpusDocsCache = data.items || [];
+  corpusDocsOffset = 0;
   byId('corpus-docs-collection').textContent = data.collection || '—';
   byId('corpus-docs-count').textContent = data.total_docs.toLocaleString('zh-CN');
   byId('corpus-docs-chunks').textContent = data.total_chunks.toLocaleString('zh-CN');
@@ -2639,6 +2769,12 @@ async function loadMemorySummary() {
     if (prev) ownerSelect.value = prev;
   }
   const tags = document.createDocumentFragment();
+  if (!owners.length) {
+    const emptyHint = document.createElement('span');
+    emptyHint.className = 'record-body';
+    emptyHint.textContent = '暂无已落盘的长期记忆所有者（在飞书或 DSH 对话沉淀记忆后，分区标签将自动显示于此）。';
+    tags.append(emptyHint);
+  }
   for (const owner of owners) {
     const button = document.createElement('button');
     button.type = 'button';
@@ -3258,7 +3394,23 @@ byId('corpus-probe-form').addEventListener('submit', run(async () => {
     status.textContent = `探测失败 · ${error.message}`;
   }
 }));
-byId('corpus-docs-filter').addEventListener('input', renderCorpusDocs);
+byId('open-corpus-probe').onclick = () => {
+  const modal = byId('corpus-probe-modal');
+  if (typeof modal.showModal === 'function') modal.showModal();
+  else modal.setAttribute('open', '');
+  byId('corpus-probe-query').focus();
+};
+byId('close-corpus-probe').onclick = () => {
+  const modal = byId('corpus-probe-modal');
+  if (typeof modal.close === 'function') modal.close();
+  else modal.removeAttribute('open');
+};
+byId('corpus-probe-modal').addEventListener('click', event => {
+  if (event.target === event.currentTarget && typeof event.currentTarget.close === 'function') event.currentTarget.close();
+});
+byId('corpus-docs-filter').addEventListener('input', () => { corpusDocsOffset = 0; renderCorpusDocs(); });
+byId('corpus-docs-prev').onclick = () => { corpusDocsOffset = Math.max(0, corpusDocsOffset - corpusDocsPageSize); renderCorpusDocs(); };
+byId('corpus-docs-next').onclick = () => { corpusDocsOffset += corpusDocsPageSize; renderCorpusDocs(); };
 byId('corpus-docs-refresh').onclick = run(async () => {
   await loadCorpusDocs();
   report('已刷新知识库文档清单');

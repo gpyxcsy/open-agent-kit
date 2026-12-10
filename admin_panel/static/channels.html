@@ -153,6 +153,11 @@ button.copy-btn { padding: 4px 9px; font-size: 11.5px; background: var(--term-2)
 button.sm { padding: 5px 10px; font-size: 12px; }
 button:disabled { opacity: 0.55; cursor: wait; }
 .preset-grid { display: flex; flex-direction: column; gap: 10px; }
+.preset-toolbar {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  flex-wrap: wrap; margin-bottom: 10px;
+}
+.preset-toolbar input { flex: 1; min-width: 180px; }
 .preset-card {
   background: var(--surface-tint); border: 1px solid var(--line); border-radius: var(--radius);
   padding: 13px 16px; display: flex; flex-direction: column; gap: 7px;
@@ -162,6 +167,14 @@ button:disabled { opacity: 0.55; cursor: wait; }
 .preset-row-top { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
 .preset-row-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; color: var(--muted); }
 .preset-title { font-size: 14.5px; font-weight: 720; color: var(--text); }
+dialog.preset-modal {
+  margin: auto; padding: 0; width: min(820px, calc(100vw - 28px)); max-height: min(86vh, 840px);
+  border: 1px solid var(--line-strong); border-radius: var(--radius-xl);
+  background: var(--surface); color: var(--text); box-shadow: 0 24px 64px rgba(17, 41, 36, .22);
+}
+dialog.preset-modal::backdrop { background: rgba(16, 36, 32, .45); backdrop-filter: blur(4px); }
+.preset-modal-inner { padding: 22px 24px; display: flex; flex-direction: column; gap: 14px; max-height: min(86vh, 840px); overflow-y: auto; }
+.preset-modal-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
 .badge {
   display: inline-block; padding: 2px 8px; border-radius: 999px; font: 600 11px var(--mono);
   background: var(--soft); color: var(--primary-deep); border: 1px solid rgba(11, 135, 120, 0.2);
@@ -301,7 +314,16 @@ details summary { cursor: pointer; font-weight: 650; padding: 4px 0; color: var(
       <div id="prompt-arch" class="split-2" style="margin-bottom:16px"></div>
       <div id="rag-modes" class="hero-grid"></div>
       <div class="split-2" style="margin-top:16px; align-items:start">
-        <div id="preset-grid" class="preset-grid"></div>
+        <div class="sub-card">
+          <div class="preset-toolbar">
+            <div>
+              <h3 style="margin:0">常用与已激活预设</h3>
+              <small id="preset-count-note" class="brand-sub">优先展示核心与自定义预设，全部预设可点击右侧展开</small>
+            </div>
+            <button id="open-all-presets" type="button" class="sm">查看全部 / 搜索预设 ↗</button>
+          </div>
+          <div id="preset-grid" class="preset-grid"></div>
+        </div>
         <form id="preset-form" class="sub-card">
           <h3 id="preset-form-title">新建 / 编辑预设</h3>
           <div class="field-grid">
@@ -322,6 +344,22 @@ details summary { cursor: pointer; font-weight: 650; padding: 4px 0; color: var(
           </div>
         </form>
       </div>
+      <dialog id="all-presets-modal" class="preset-modal" aria-labelledby="all-presets-title">
+        <div class="preset-modal-inner">
+          <div class="preset-modal-head">
+            <div>
+              <p class="eyebrow">ALL SYSTEM &amp; CUSTOM PRESETS</p>
+              <h3 id="all-presets-title" style="margin:0">全部预设目录与检索</h3>
+            </div>
+            <button id="close-all-presets" type="button" class="sm">关闭</button>
+          </div>
+          <div class="preset-toolbar">
+            <input id="preset-search" type="search" placeholder="按预设 ID、名称、适用范围或提示词关键词搜索…">
+            <span id="preset-modal-count" class="badge">0 个预设</span>
+          </div>
+          <div id="preset-modal-grid" class="preset-grid"></div>
+        </div>
+      </dialog>
     </section>
 
     <section id="acl-board" class="sheet">
@@ -561,6 +599,55 @@ function renderCompaction(cp) {
     ? `已保存策略（部分预设只读：${cp.patch_errors.length}）`
     : cp.patch_synced ? '已同步至 DSH 预设（重启 DSH 生效）' : `已保存 · ${threshPct}% / ${retainPct}%`;
 }
+let allPresetsCache = [];
+const featuredPresetIds = new Set(['ops-engineer', 'code-architect', 'kb-assistant', 'se-partner']);
+
+function buildPresetCard(p, { closeModal = false } = {}) {
+  const card = el('div', undefined, 'preset-card');
+  const top = el('div', undefined, 'preset-row-top');
+  const titleGroup = el('div', undefined, 'preset-row-meta');
+  const badgeCls = p.overridden ? 'badge override' : (p.builtin ? 'badge' : 'badge custom');
+  const badgeTxt = p.overridden ? `${p.id} · 已修改` : (p.builtin ? `${p.id} · 内置` : `${p.id} · 自定义`);
+  titleGroup.append(el('span', p.name, 'preset-title'), el('span', badgeTxt, badgeCls));
+  const act = el('div', undefined, 'preset-row-meta');
+  const editBtn = el('button', '编辑', 'sm');
+  editBtn.onclick = () => {
+    fillPresetForm(p);
+    if (closeModal && typeof $('all-presets-modal').close === 'function') $('all-presets-modal').close();
+    $('preset-form').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    $('p-name').focus();
+  };
+  act.append(editBtn);
+  if (!p.builtin || p.overridden) {
+    const label = p.builtin ? '恢复默认' : '删除';
+    const delBtn = el('button', label, p.builtin ? 'sm' : 'sm danger');
+    delBtn.onclick = e => run(e, async () => {
+      const promptText = p.builtin ? `将预设 ${p.id} 恢复为系统默认内容？` : `删除自定义预设 ${p.id}？`;
+      if (!confirm(promptText)) return;
+      await api('/api/presets/' + encodeURIComponent(p.id), undefined, 'DELETE');
+      fillPresetForm(null);
+      await refresh();
+      msg(p.builtin ? '已恢复内置默认预设' : '已删除自定义预设');
+    });
+    act.append(delBtn);
+  }
+  top.append(titleGroup, act);
+  const metaRow = el('div', undefined, 'preset-row-meta');
+  metaRow.append(el('span', p.description || '无说明'), el('span', '·'), el('span', p.scope), el('span', '·'), el('span', p.mcp_target_label || p.mcp_target));
+  const det = el('details');
+  det.append(el('summary', '展开系统提示词'));
+  det.append(el('pre', p.prefix, 'preset-prefix'));
+  card.append(top, metaRow, det);
+  return card;
+}
+
+function renderAllPresetsModal() {
+  const q = ($('preset-search')?.value || '').trim().toLowerCase();
+  const filtered = allPresetsCache.filter(p => !q || [p.id, p.name, p.scope, p.description, p.prefix].some(v => String(v || '').toLowerCase().includes(q)));
+  $('preset-modal-count').textContent = `${filtered.length} / ${allPresetsCache.length} 个预设`;
+  $('preset-modal-grid').replaceChildren(...(filtered.length ? filtered.map(p => buildPresetCard(p, { closeModal: true })) : [el('p', '没有匹配的预设', 'brand-sub')]));
+}
+
 function renderMeta(meta) {
   renderCompaction(meta.compaction);
   const c = meta.contract || {};
@@ -586,43 +673,13 @@ function renderMeta(meta) {
     card.append(el('strong', m.label), el('p', m.summary));
     return card;
   }));
-  $('preset-grid').replaceChildren(...(meta.presets || []).map(p => {
-    const card = el('div', undefined, 'preset-card');
-    const top = el('div', undefined, 'preset-row-top');
-    const titleGroup = el('div', undefined, 'preset-row-meta');
-    const badgeCls = p.overridden ? 'badge override' : (p.builtin ? 'badge' : 'badge custom');
-    const badgeTxt = p.overridden ? `${p.id} · 已修改` : (p.builtin ? `${p.id} · 内置` : `${p.id} · 自定义`);
-    titleGroup.append(el('span', p.name, 'preset-title'), el('span', badgeTxt, badgeCls));
-    const act = el('div', undefined, 'preset-row-meta');
-    const editBtn = el('button', '编辑', 'sm');
-    editBtn.onclick = () => {
-      fillPresetForm(p);
-      $('preset-form').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-      $('p-name').focus();
-    };
-    act.append(editBtn);
-    if (!p.builtin || p.overridden) {
-      const label = p.builtin ? '恢复默认' : '删除';
-      const delBtn = el('button', label, p.builtin ? 'sm' : 'sm danger');
-      delBtn.onclick = e => run(e, async () => {
-        const promptText = p.builtin ? `将预设 ${p.id} 恢复为系统默认内容？` : `删除自定义预设 ${p.id}？`;
-        if (!confirm(promptText)) return;
-        await api('/api/presets/' + encodeURIComponent(p.id), undefined, 'DELETE');
-        fillPresetForm(null);
-        await refresh();
-        msg(p.builtin ? '已恢复内置默认预设' : '已删除自定义预设');
-      });
-      act.append(delBtn);
-    }
-    top.append(titleGroup, act);
-    const metaRow = el('div', undefined, 'preset-row-meta');
-    metaRow.append(el('span', p.description || '无说明'), el('span', '·'), el('span', p.scope), el('span', '·'), el('span', p.mcp_target_label || p.mcp_target));
-    const det = el('details');
-    det.append(el('summary', '展开系统提示词'));
-    det.append(el('pre', p.prefix, 'preset-prefix'));
-    card.append(top, metaRow, det);
-    return card;
-  }));
+  allPresetsCache = meta.presets || [];
+  const featured = allPresetsCache.filter(p => !p.builtin || p.overridden || featuredPresetIds.has(p.id)).slice(0, 4);
+  const shown = featured.length ? featured : allPresetsCache.slice(0, 4);
+  $('preset-count-note').textContent = `当前精选展示 ${shown.length} / 共 ${allPresetsCache.length} 个预设`;
+  $('open-all-presets').textContent = `查看全部 (${allPresetsCache.length}) / 搜索 ↗`;
+  $('preset-grid').replaceChildren(...shown.map(p => buildPresetCard(p)));
+  renderAllPresetsModal();
 }
 function renderModelForm(m) {
   if (!m) { $('model-offline').hidden = false; $('model-form').hidden = true; return; }
@@ -920,6 +977,21 @@ bind('compress-history', async () => {
   msg('历史压缩完成');
 });
 bind('copy-py', async () => { await navigator.clipboard.writeText($('py-snippet').textContent); msg('已复制 Python 接入示例'); });
+$('open-all-presets').onclick = () => {
+  const modal = $('all-presets-modal');
+  if (typeof modal.showModal === 'function') modal.showModal();
+  else modal.setAttribute('open', '');
+  $('preset-search').focus();
+};
+$('close-all-presets').onclick = () => {
+  const modal = $('all-presets-modal');
+  if (typeof modal.close === 'function') modal.close();
+  else modal.removeAttribute('open');
+};
+$('all-presets-modal').addEventListener('click', event => {
+  if (event.target === event.currentTarget && typeof event.currentTarget.close === 'function') event.currentTarget.close();
+});
+$('preset-search').addEventListener('input', renderAllPresetsModal);
 refresh().catch(err => msg(err.message, true));
 </script>
 </body>
