@@ -427,6 +427,27 @@ class AdminTests(unittest.TestCase):
             self.assertEqual(self.client.post('/api/system/restart/unknown-unit', headers=self.auth, json={}).status_code, 404)
             with patch('admin_panel.channel_hub.subprocess.run') as mock_run:
                 mock_run.side_effect = [
+                    SimpleNamespace(returncode=0, stdout='loaded\n', stderr=''),
+                    SimpleNamespace(returncode=0, stdout='active\n', stderr=''),
+                    SimpleNamespace(returncode=0, stdout='not-found\n', stderr=''),
+                    SimpleNamespace(returncode=0, stdout='loaded\n', stderr=''),
+                    SimpleNamespace(returncode=0, stdout='active\n', stderr=''),
+                    SimpleNamespace(returncode=0, stdout='loaded\n', stderr=''),
+                    SimpleNamespace(returncode=0, stdout='active\n', stderr=''),
+                    SimpleNamespace(returncode=0, stdout='loaded\n', stderr=''),
+                    SimpleNamespace(returncode=0, stdout='active\n', stderr=''),
+                    SimpleNamespace(returncode=0, stdout='not-found\n', stderr=''),
+                    SimpleNamespace(returncode=0, stdout='loaded\n', stderr=''),
+                    SimpleNamespace(returncode=0, stdout='active\n', stderr=''),
+                ]
+                svc_list = self.client.get('/api/system/services', headers=self.auth)
+                self.assertEqual(svc_list.status_code, 200)
+                ids = [item['id'] for item in svc_list.json()['services']]
+                self.assertNotIn('oak-qq', ids)
+                self.assertNotIn('oak-mcp-philosophy', ids)
+                self.assertIn('oak-feishu-mem', ids)
+            with patch('admin_panel.channel_hub.subprocess.run') as mock_run:
+                mock_run.side_effect = [
                     SimpleNamespace(returncode=0, stdout='', stderr=''),
                     SimpleNamespace(returncode=0, stdout='active\n', stderr=''),
                 ]

@@ -318,6 +318,8 @@ class IMMemory:
         if chat_id and (not isinstance(chat_id, str) or chat_id not in self.engine.status()):
             raise ValueError('invalid_chat_scope')
         with self.jobs:
+            if force:
+                self.poll_history()
             with self.controls:
                 settings, model, info = self.settings.copy(), self.model, self.model_info.copy()
             if not force and not settings['aiExtractEnabled']:
@@ -456,6 +458,7 @@ class IMMemory:
             with self.controls:
                 return self.model_info.copy()
         if operation in ('overview', 'chats', 'stats'):
+            self.poll_history()
             chats = self.chats()
             if operation == 'chats':
                 return {'chats': chats}
@@ -480,13 +483,14 @@ class IMMemory:
         raise ValueError('unsupported_console_operation')
 
     def work(self):
+        poll_interval = max(30, int(os.environ.get('OAK_IM_POLL_INTERVAL_SEC', '1800')))
         while not self.stop.is_set():
             for task in (self.poll_history, lambda: self.extract({}, force=False)):
                 try:
                     task()
                 except Exception as exc:
                     _LOG.warning('IM memory background task deferred (%s)', type(exc).__name__)
-            self.stop.wait(30)
+            self.stop.wait(poll_interval)
 
     def work_compactions(self):
         while not self.stop.is_set():
@@ -495,7 +499,7 @@ class IMMemory:
                 self.sync_compactions()
             except Exception as exc:
                 _LOG.warning('IM compaction worker deferred (%s)', type(exc).__name__)
-            self.compaction_ready.wait(30)
+            self.compaction_ready.wait(1800)
 
 
 def make_http(memory, token, port=8074):

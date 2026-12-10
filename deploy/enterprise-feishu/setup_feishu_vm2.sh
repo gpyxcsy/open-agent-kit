@@ -73,6 +73,17 @@ install -d -m 0755 /etc/systemd/system/oak-admin.service.d
 printf '%s\n' '[Service]' 'Environment=OAK_CHANNEL_ADMIN_SOCKET=/run/oak-feishu-mem/admin.sock' \
   > /etc/systemd/system/oak-admin.service.d/feishu-memory.conf
 
+# Allow oak-admin (User=open-agent-kit) to restart OAK systemd units without interactive polkit auth.
+install -d -m 0755 /etc/polkit-1/localauthority/50-local.d
+cat <<'EOF' > /etc/polkit-1/localauthority/50-local.d/50-oak-admin-systemd.pkla
+[Allow open-agent-kit to manage OAK systemd units]
+Identity=unix-user:open-agent-kit
+Action=org.freedesktop.systemd1.manage-units
+ResultAny=yes
+ResultInactive=yes
+ResultActive=yes
+EOF
+
 # Install the multi-channel dsh-im adapter into the DSH web profile.
 sudo -u open-agent-kit env DSH_HOME="$state/dsh" dsh plugin --profile web add -w @xmanrui/dsh-im@5.12.0
 

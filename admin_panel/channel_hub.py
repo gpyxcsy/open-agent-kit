@@ -312,6 +312,12 @@ def get_system_services():
         state = 'unknown'
         if enabled:
             try:
+                load = subprocess.run(
+                    ['systemctl', 'show', '-p', 'LoadState', '--value', unit],
+                    capture_output=True, text=True, timeout=3, check=False,
+                )
+                if (load.stdout or '').strip() == 'not-found':
+                    continue
                 out = subprocess.run(
                     ['systemctl', 'is-active', unit],
                     capture_output=True, text=True, timeout=3, check=False,
