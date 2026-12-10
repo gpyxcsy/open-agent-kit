@@ -63,6 +63,9 @@ def load_builtin_presets():
                         'sister': 'DSH Web / 飞书私聊（温柔俏皮日常陪伴）',
                         'orthodox-marxist': 'DSH Web / 学术渠道（严谨马克思主义论证）',
                         'tieba-readonly': '贴吧公开帖（只读公开库 + 草稿审批出站）',
+                        'ops-engineer': '企业运维 / 飞书（允许联网 + 写脚本排障 + 私有库）',
+                        'code-architect': '企业研发 / 飞书（代码与 Agent 架构阅读 + 改代码）',
+                        'kb-assistant': '全员群 / 飞书公开问答（只读公开库 + 禁执行脚本）',
                     }.get(pid, 'DSH / SDK 渠道会话')
                     presets.append({
                         'id': pid,

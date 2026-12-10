@@ -28,7 +28,10 @@ COMPACTION_RANGES = {
 
 
 CHANNELS = frozenset({'feishu', 'qq'})
-PERSONAS = frozenset({'se_partner', 'sister', 'strict_ops', 'orthodox_marxist', 'tieba_readonly'})
+PERSONAS = frozenset({
+    'se_partner', 'sister', 'strict_ops', 'orthodox_marxist', 'tieba_readonly',
+    'ops_engineer', 'code_architect', 'kb_assistant',
+})
 _PRESET_ID = re.compile(r'[a-z0-9-]{2,48}')
 _SUBJECT_ID = re.compile(r'[A-Za-z0-9_.:-]{1,128}')
 _ACL_BITS = re.compile(r'[r-][w-][x-]')

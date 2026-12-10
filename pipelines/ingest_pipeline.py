@@ -10,11 +10,23 @@ from pathlib import Path
 import re
 import sqlite3
 from uuid import uuid4
+from xml.etree import ElementTree as ET
+from zipfile import ZipFile
 
 from mcp_hub.milvus_backend import BGE_MODEL
 
 MAX_TOKENS = 400
 CHUNKING_REVISION = 2
+DEFAULT_EXTENSIONS = frozenset({'.md'})
+CODE_FENCE_BY_SUFFIX = {
+    '.py': 'python', '.js': 'javascript', '.mjs': 'javascript', '.cjs': 'javascript',
+    '.ts': 'typescript', '.tsx': 'tsx', '.jsx': 'jsx', '.sh': 'bash', '.bash': 'bash',
+    '.yml': 'yaml', '.yaml': 'yaml', '.json': 'json', '.toml': 'toml', '.sql': 'sql',
+    '.conf': 'ini', '.ini': 'ini', '.env': 'dotenv', '.service': 'ini',
+}
+DOC_TEXT_EXTENSIONS = frozenset({'.md', '.markdown', '.txt', '.docx', '.pdf'})
+ENTERPRISE_EXTENSIONS = DOC_TEXT_EXTENSIONS | frozenset(CODE_FENCE_BY_SUFFIX)
+_WORD_NS = '{http://schemas.openxmlformats.org/wordprocessingml/2006/main}'
 HEADER = re.compile(r'^ {0,3}(#{1,6})\s+(.*\S)\s*$')
 FENCE = re.compile(r'^ {0,3}(`{3,}|~{3,})')
 TABLE_DIVIDER = re.compile(r'^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$')
@@ -246,11 +258,65 @@ def chunk_markdown(markdown, token_counter=None, *, max_tokens=MAX_TOKENS, split
     return chunks
 
 
+def decode_text_bytes(data: bytes) -> str:
+    try:
+        return data.decode('utf-8-sig')
+    except UnicodeDecodeError:
+        return data.decode('gb18030', errors='replace')
+
+
+def _extract_docx_markdown(data: bytes, title: str) -> str:
+    from io import BytesIO
+    with ZipFile(BytesIO(data)) as archive:
+        xml_bytes = archive.read('word/document.xml')
+    root = ET.fromstring(xml_bytes)
+    lines = [f'# {title}', '']
+    for para in root.iter(f'{_WORD_NS}p'):
+        text = ''.join(node.text or '' for node in para.iter(f'{_WORD_NS}t')).strip()
+        if text:
+            lines.append(text)
+            lines.append('')
+    return '\n'.join(lines)
+
+
+def _extract_pdf_markdown(data: bytes, title: str) -> str:
+    from io import BytesIO
+    from pypdf import PdfReader
+    reader = PdfReader(BytesIO(data))
+    lines = [f'# {title}', '']
+    for idx, page in enumerate(reader.pages, start=1):
+        text = (page.extract_text() or '').strip()
+        if text:
+            lines.append(f'## Page {idx}')
+            lines.append('')
+            lines.append(text)
+            lines.append('')
+    return '\n'.join(lines)
+
+
+def source_to_markdown(relative: str, data: bytes) -> str:
+    """Convert enterprise docs, plain text, or source/config files to structured Markdown."""
+    suffix = Path(relative).suffix.lower()
+    if suffix in ('.md', '.markdown'):
+        return decode_text_bytes(data)
+    if suffix == '.docx':
+        return _extract_docx_markdown(data, relative)
+    if suffix == '.pdf':
+        return _extract_pdf_markdown(data, relative)
+    text = decode_text_bytes(data).replace('\r\n', '\n').replace('\r', '\n')
+    if suffix in CODE_FENCE_BY_SUFFIX:
+        lang = CODE_FENCE_BY_SUFFIX[suffix]
+        fence = '~~~~' if '```' in text else '```'
+        return f'# {relative}\n\n{fence}{lang}\n{text.rstrip()}\n{fence}\n'
+    return f'# {relative}\n\n{text.strip()}\n'
+
+
 class IngestPipeline:
-    def __init__(self, backend, increment_epoch, manifest, *, token_counter=None):
+    def __init__(self, backend, increment_epoch, manifest, *, token_counter=None, extensions=None):
         self.backend, self.increment_epoch = backend, increment_epoch
         self.manifest = Path(manifest).resolve()
         self.token_counter = token_counter
+        self.extensions = DEFAULT_EXTENSIONS if extensions is None else frozenset(extensions)
 
     def _read(self):
         if not self.manifest.exists():
@@ -269,20 +335,91 @@ class IngestPipeline:
             temporary.unlink(missing_ok=True)
 
     def _sources(self, source):
-        for path in sorted(source.rglob('*.md')):
-            if path.is_file() and not path.is_symlink() and path.resolve().is_relative_to(source):
+        for path in sorted(source.rglob('*')):
+            if (path.is_file() and not path.is_symlink()
+                    and path.suffix.lower() in self.extensions
+                    and not any(part.startswith('.') or part in ('__pycache__', 'node_modules') for part in path.relative_to(source).parts)
+                    and path.resolve().is_relative_to(source)):
                 yield path.relative_to(source).as_posix(), path.read_bytes()
 
     def _rows(self, relative, data, digest, split_long_lines):
         try:
-            texts = chunk_markdown(data.decode('utf-8-sig'), self.token_counter, split_long_lines=split_long_lines)
-        except (UnicodeError, ValueError) as error:
+            markdown = source_to_markdown(relative, data)
+            texts = chunk_markdown(markdown, self.token_counter, split_long_lines=split_long_lines)
+        except (UnicodeError, ValueError, KeyError, ET.ParseError) as error:
             raise ValueError(f'{relative}: {error}') from error
         return [{'id': hashlib.sha256(f'{CHUNKING_REVISION}\0{relative}\0{digest}\0{i}'.encode()).hexdigest(),
                  'source': relative, 'text': text} for i, text in enumerate(texts)]
 
     def _sync_sidecar(self, upsert, delete):
         """Persist subclass-specific local metadata before committing the manifest."""
+
+    def list_sources(self):
+        manifest = self._read()
+        return [
+            {
+                'source': key,
+                'sha256': entry.get('sha256', ''),
+                'chunk_count': len(entry.get('chunk_ids', ())),
+                'updated_at': entry.get('updated_at', ''),
+            }
+            for key, entry in sorted(manifest['files'].items())
+        ]
+
+    def ingest_file(self, relative: str, data: bytes, *, split_long_lines=True):
+        relative = relative.replace('\\', '/').lstrip('/')
+        if not relative or '..' in Path(relative).parts:
+            raise ValueError('invalid_source_name')
+        self.manifest.parent.mkdir(parents=True, exist_ok=True)
+        lock_path = self.manifest.with_name(self.manifest.name + '.lock.sqlite')
+        with closing(sqlite3.connect(lock_path, timeout=60)) as lock:
+            lock.execute('BEGIN IMMEDIATE')
+            manifest = self._read()
+            files = dict(manifest['files'])
+            digest = hashlib.sha256(data).hexdigest()
+            old = files.get(relative)
+            same_chunking = manifest.get('chunking_revision') == CHUNKING_REVISION
+            if same_chunking and old and old.get('sha256') == digest:
+                return {'added': 0, 'modified': 0, 'unchanged': 1, 'chunks': len(old.get('chunk_ids', ())), 'kb_epoch': None}
+            rows = self._rows(relative, data, digest, split_long_lines)
+            if not rows:
+                raise ValueError(f'{relative}: produced no indexable chunks')
+            ids = [row['id'] for row in rows]
+            delete = [cid for cid in old.get('chunk_ids', ()) if cid not in set(ids)] if old else []
+            self.backend.upsert_docs(rows)
+            if delete:
+                self.backend.delete_docs(delete)
+            self._sync_sidecar(rows, delete)
+            from datetime import UTC, datetime
+            files[relative] = {'sha256': digest, 'chunk_ids': ids, 'updated_at': datetime.now(UTC).isoformat()}
+            epoch = self.increment_epoch()
+            self._write({'version': 1, 'chunking_revision': CHUNKING_REVISION, 'files': files})
+            return {'added': 0 if old else 1, 'modified': 1 if old else 0, 'unchanged': 0, 'chunks': len(rows), 'kb_epoch': epoch}
+
+    def delete_sources(self, sources):
+        targets = [s for s in dict.fromkeys(sources) if isinstance(s, str) and s]
+        if not targets:
+            return {'deleted': [], 'chunks_deleted': 0, 'kb_epoch': None}
+        self.manifest.parent.mkdir(parents=True, exist_ok=True)
+        lock_path = self.manifest.with_name(self.manifest.name + '.lock.sqlite')
+        with closing(sqlite3.connect(lock_path, timeout=60)) as lock:
+            lock.execute('BEGIN IMMEDIATE')
+            manifest = self._read()
+            files = dict(manifest['files'])
+            deleted, delete_ids = [], []
+            for key in targets:
+                entry = files.pop(key, None)
+                if entry is not None:
+                    deleted.append(key)
+                    delete_ids.extend(entry.get('chunk_ids', ()))
+            if not deleted:
+                return {'deleted': [], 'chunks_deleted': 0, 'kb_epoch': None}
+            if delete_ids:
+                self.backend.delete_docs(delete_ids)
+            self._sync_sidecar((), delete_ids)
+            epoch = self.increment_epoch()
+            self._write({'version': 1, 'chunking_revision': CHUNKING_REVISION, 'files': files})
+            return {'deleted': deleted, 'chunks_deleted': len(delete_ids), 'kb_epoch': epoch}
 
     def _apply(self, source, dry_run, split_long_lines, prune_missing):
         manifest = self._read()

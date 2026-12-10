@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import sqlite3
 import tempfile
 from typing import Literal
 from urllib.parse import urlsplit
@@ -24,7 +25,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from mcp_hub.mcp_server import build_service
 from mcp_hub.mem0_adapter import Mem0Adapter
-from mcp_hub.milvus_backend import PHILOSOPHY_COLLECTION
+from mcp_hub.milvus_backend import DOCS_COLLECTION, PHILOSOPHY_COLLECTION
 from mcp_hub.parent_store import PARENT_STORE_FILENAME, ParentStore
 from mcp_hub.rag_mem_service import MEMORY_COLLECTION, MEMORY_POLICY_DEFAULTS, Principal
 from mcp_hub.retention import (
@@ -180,12 +181,12 @@ _UPLOAD_EXTS = {'.docx', '.epub', '.pdf', '.md', '.txt'}
 _MAX_UPLOAD_BYTES = 128 * 1024 * 1024
 
 
-def _safe_upload_name(raw_name: str) -> str:
+def _safe_upload_name(raw_name: str, allowed_exts=_UPLOAD_EXTS) -> str:
     base = Path(str(raw_name or '').replace('\\', '/')).name.strip().lstrip('.')
     if not base:
         raise ValueError('Invalid upload filename')
     suffix = Path(base).suffix.lower()
-    if suffix not in _UPLOAD_EXTS:
+    if suffix not in allowed_exts:
         raise ValueError('Unsupported file format')
     cleaned = re.sub(r'[^\w .()（）《》\-]+', '_', base).strip(' .')
     stem = Path(cleaned).stem.strip(' .')[:120] or 'upload'
@@ -500,6 +501,9 @@ def create_app(store=None, service=None, *, admin_token=None, gateway_token=None
             'auth_mode': identity.auth_mode,
             'dsh_available': privileged and _launch_url(launch_path, public_url) is not None,
             'philosophy_upload_available': privileged and os.getenv('OAK_DOCS_COLLECTION') == PHILOSOPHY_COLLECTION,
+            'corpus_docs_available': privileged,
+            'corpus_upload_available': privileged and os.getenv('OAK_DOCS_COLLECTION') != PHILOSOPHY_COLLECTION,
+            'corpus_sync_enabled': privileged and bool(os.getenv('OAK_CORPUS_SYNC_ROOT', '').strip()),
             'logout_url': logout_url,
             'capabilities': {
                 'config': privileged,
@@ -606,7 +610,8 @@ def create_app(store=None, service=None, *, admin_token=None, gateway_token=None
                 parent_stats = parent_store.stats()
             except Exception:
                 pass
-        manifest_path = data_root / 'philosophy_manifest.json'
+        manifest_name = 'philosophy_manifest.json' if collection == PHILOSOPHY_COLLECTION else 'docs_manifest.json'
+        manifest_path = data_root / manifest_name
         manifest_works, manifest_chunks = 0, 0
         if manifest_path.is_file():
             try:
@@ -637,6 +642,113 @@ def create_app(store=None, service=None, *, admin_token=None, gateway_token=None
             'manifest_chunks': manifest_chunks,
             'kb_epoch': store.get_config().get('kb_epoch', 0),
         }, headers=_NO_STORE)
+
+    def _active_corpus_pipeline():
+        from pipelines.ingest_pipeline import ENTERPRISE_EXTENSIONS, IngestPipeline
+        data_root = Path(os.getenv('OAK_DATA_DIR', str(Path(store.path).parent))).resolve()
+        collection = os.getenv('OAK_DOCS_COLLECTION') or getattr(service, 'document_namespace', DOCS_COLLECTION)
+        manifest_name = 'philosophy_manifest.json' if collection == PHILOSOPHY_COLLECTION else 'docs_manifest.json'
+        backend = getattr(service, 'document_backend', None)
+        return data_root, collection, IngestPipeline(
+            backend, store.increment_epoch, data_root / manifest_name, extensions=ENTERPRISE_EXTENSIONS,
+        )
+
+    @api.get('/api/corpus/docs', dependencies=admin)
+    def list_corpus_docs():
+        data_root, collection, pipeline = _active_corpus_pipeline()
+        items = pipeline.list_sources()
+        return JSONResponse({
+            'collection': collection,
+            'manifest': pipeline.manifest.name,
+            'total_docs': len(items),
+            'total_chunks': sum(row['chunk_count'] for row in items),
+            'items': items,
+        }, headers=_NO_STORE)
+
+    @api.post('/api/corpus/upload', dependencies=admin)
+    async def upload_corpus_doc(request: Request, filename: str, category: str = ''):
+        if request.headers.get('sec-fetch-site') == 'cross-site':
+            raise HTTPException(403, 'Cross-site request refused')
+        from pipelines.ingest_pipeline import ENTERPRISE_EXTENSIONS
+        data_root, collection, pipeline = _active_corpus_pipeline()
+        if collection == PHILOSOPHY_COLLECTION:
+            raise HTTPException(400, 'Use /api/philosophy/upload when philosophy collection is active')
+        if pipeline.backend is None:
+            raise HTTPException(503, 'Document backend unavailable')
+        safe_name = _safe_upload_name(filename, ENTERPRISE_EXTENSIONS)
+        payload = bytearray()
+        async for chunk in request.stream():
+            payload.extend(chunk)
+            if len(payload) > _MAX_UPLOAD_BYTES:
+                raise HTTPException(413, 'File exceeds 128 MiB upload limit')
+        if not payload:
+            raise HTTPException(422, 'Empty upload payload')
+        clean_cat = re.sub(r'[^A-Za-z0-9_-]+', '-', category.strip()).strip('-')[:48]
+        relative = f'{clean_cat}/{safe_name}' if clean_cat else safe_name
+        uploads_dir = data_root / 'docs_uploads'
+        target = uploads_dir / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tmp = target.with_name(f'.{target.name}.{uuid4().hex}.tmp')
+        try:
+            tmp.write_bytes(bytes(payload))
+            tmp.replace(target)
+        finally:
+            tmp.unlink(missing_ok=True)
+        result = pipeline.ingest_file(relative, bytes(payload))
+        return JSONResponse({
+            'ok': True,
+            'file': relative,
+            'collection': collection,
+            'result': result,
+        }, headers=_NO_STORE)
+
+    @api.delete('/api/corpus/docs', dependencies=admin)
+    def delete_corpus_doc(source: str, request: Request):
+        if request.headers.get('sec-fetch-site') == 'cross-site':
+            raise HTTPException(403, 'Cross-site request refused')
+        data_root, collection, pipeline = _active_corpus_pipeline()
+        if pipeline.backend is None:
+            raise HTTPException(503, 'Document backend unavailable')
+        clean_source = source.replace('\\', '/').lstrip('/')
+        if not clean_source or '..' in Path(clean_source).parts:
+            raise ValueError('invalid_source_name')
+        result = pipeline.delete_sources([clean_source])
+        if not result['deleted']:
+            raise HTTPException(404, 'Document not found in corpus manifest')
+        if collection == PHILOSOPHY_COLLECTION:
+            parent_path = getattr(pipeline.backend, 'parent_store_path', None) or (data_root / PARENT_STORE_FILENAME)
+            if Path(parent_path).is_file():
+                # Keep philosophy parent_store consistent on explicit deletion.
+                with sqlite3.connect(parent_path, timeout=30) as pdb:
+                    pdb.execute('DELETE FROM chunks WHERE source_path=?', (clean_source,))
+        else:
+            upload_file = (data_root / 'docs_uploads' / clean_source).resolve()
+            if upload_file.is_relative_to((data_root / 'docs_uploads').resolve()) and upload_file.is_file():
+                upload_file.unlink(missing_ok=True)
+        return JSONResponse({'ok': True, 'collection': collection, **result}, headers=_NO_STORE)
+
+    @api.post('/api/corpus/sync', dependencies=admin)
+    def sync_corpus_dir(body: dict, request: Request):
+        if request.headers.get('sec-fetch-site') == 'cross-site':
+            raise HTTPException(403, 'Cross-site request refused')
+        raw_root = os.getenv('OAK_CORPUS_SYNC_ROOT', '').strip()
+        if not raw_root:
+            raise HTTPException(400, 'OAK_CORPUS_SYNC_ROOT is not configured')
+        allowed_root = Path(raw_root).resolve()
+        sub = str(body.get('source_dir') or '').strip()
+        target = (allowed_root / sub).resolve() if sub else allowed_root
+        if not target.is_relative_to(allowed_root) or not target.is_dir():
+            raise HTTPException(403, 'Target sync directory must reside inside OAK_CORPUS_SYNC_ROOT')
+        _, collection, pipeline = _active_corpus_pipeline()
+        if collection == PHILOSOPHY_COLLECTION:
+            raise HTTPException(400, 'Directory sync is only enabled for general/enterprise collections')
+        if pipeline.backend is None:
+            raise HTTPException(503, 'Document backend unavailable')
+        prune_missing = body.get('prune_missing', True)
+        if type(prune_missing) is not bool:
+            raise HTTPException(422, 'prune_missing must be boolean')
+        stats = pipeline.run(target, split_long_lines=True, prune_missing=prune_missing)
+        return JSONResponse({'ok': True, 'collection': collection, 'source_dir': str(target), 'stats': stats}, headers=_NO_STORE)
 
     @api.get('/api/my/access')
     def get_my_access(identity: Identity = Depends(require_roles('member'))):

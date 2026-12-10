@@ -37,7 +37,8 @@ STRING = {'type': 'string', 'minLength': 1}
 BOOL = {'type': 'boolean'}
 IDENTIFIER = {'type': 'string', 'pattern': '^[a-z0-9-]+$'}
 PATCHES = ['./cordis.patch.yml', './presets/se-partner.patch.yml', './presets/sister.patch.yml', './presets/tieba-readonly.patch.yml',
-           './presets/orthodox-marxist.patch.yml']
+           './presets/orthodox-marxist.patch.yml', './presets/ops-engineer.patch.yml', './presets/code-architect.patch.yml',
+           './presets/kb-assistant.patch.yml']
 NO_WEB_PATCHES = ['./no-web.patch.yml', './no-web-host.patch.yml', './no-web-presets.patch.yml']
 MCP = obj({'id': IDENTIFIER, 'name': {'const': '@deepseek-ai/dsh-mcp-client'}, 'config': obj({
     'serverName': {'const': 'open-agent-kit'}, 'transport': {'const': 'streamable-http'}, 'url': STRING,
@@ -50,7 +51,7 @@ STANDARD_TOOLS = {
     'time-context': {},
     'tool-bash': {'disabled': {'const': "process.platform === 'win32'"}},
     'tool-pwsh': {'disabled': {'const': "process.platform !== 'win32'"}},
-    'tool-fs': {'config': {'const': {'applyPatch': False}}},
+    'tool-fs': {'config': obj({'applyPatch': BOOL})},
     'tool-fs-search': {'config': {'const': {'sampleOverCapGlobResults': False}}},
     'tool-jobs': {},
     'tool-schedule': {},
@@ -92,9 +93,18 @@ class BundleTests(unittest.TestCase):
             text = path.read_text(encoding='utf-8')
             data = yaml.load(text, Loader=Loader)
             validate(data, rows(MCP if patch == PATCHES[0] else PRESET))
-            if 'tieba' in patch:
+            if 'tieba' in patch or 'kb-assistant' in patch:
                 self.assertNotRegex(text, r'tool-(?:bash|pwsh|fs)')
                 self.assertIn('OAK_PUBLIC_MCP_URL', text)
+            if 'sister' in patch or 'se-partner' in patch:
+                plugins = data[0]['insert'][0]['config']['plugins']
+                fs_plugin = next(p for p in plugins if p['id'] == 'tool-fs')
+                self.assertFalse(fs_plugin['config']['applyPatch'])
+            if 'ops-engineer' in patch or 'code-architect' in patch:
+                plugins = data[0]['insert'][0]['config']['plugins']
+                fs_plugin = next(p for p in plugins if p['id'] == 'tool-fs')
+                self.assertTrue(fs_plugin['config']['applyPatch'])
+                self.assertNotIn('禁止联网搜索', text)
             if 'sister' in patch or 'se-partner' in patch:
                 self.assertIn('【通用推理】', text)
                 plugins = data[0]['insert'][0]['config']['plugins']
@@ -905,6 +915,39 @@ class AdminTests(unittest.TestCase):
         self.assertEqual(sdata['parent_count'], 2)
         self.assertEqual(sdata['child_chunks'], 3)
         self.assertEqual(sdata['work_count'], 2)
+
+    def test_enterprise_corpus_upload_list_delete_and_sync(self):
+        from unittest.mock import patch
+        up = self.client.post(
+            '/api/corpus/upload?filename=deploy.py&category=sre-scripts',
+            headers={**self.auth, 'Content-Type': 'application/octet-stream'},
+            content=b'def restart_all():\n    return True\n',
+        )
+        self.assertEqual(up.status_code, 200)
+        self.assertEqual(up.json()['file'], 'sre-scripts/deploy.py')
+        listed = self.client.get('/api/corpus/docs', headers=self.auth).json()
+        self.assertEqual(listed['total_docs'], 1)
+        self.assertEqual(listed['items'][0]['source'], 'sre-scripts/deploy.py')
+        # Deleting removes the document from manifest and backend
+        deleted = self.client.delete('/api/corpus/docs?source=sre-scripts/deploy.py', headers=self.auth)
+        self.assertEqual(deleted.status_code, 200)
+        self.assertEqual(deleted.json()['deleted'], ['sre-scripts/deploy.py'])
+        self.assertEqual(self.client.get('/api/corpus/docs', headers=self.auth).json()['total_docs'], 0)
+        # Directory sync rejects unconfigured root and traversal, and prunes missing files
+        self.assertEqual(self.client.post('/api/corpus/sync', headers=self.auth, json={}).status_code, 400)
+        with tempfile.TemporaryDirectory() as sync_root:
+            repo = Path(sync_root) / 'agent-repo'
+            repo.mkdir()
+            doc = repo / 'README.md'
+            doc.write_text('# Agent Repo\n\nArchitecture notes.', encoding='utf-8')
+            with patch.dict('os.environ', {'OAK_CORPUS_SYNC_ROOT': sync_root}):
+                self.assertEqual(self.client.post('/api/corpus/sync', headers=self.auth, json={'source_dir': '../etc'}).status_code, 403)
+                synced = self.client.post('/api/corpus/sync', headers=self.auth, json={'source_dir': 'agent-repo', 'prune_missing': True})
+                self.assertEqual(synced.status_code, 200)
+                self.assertEqual(synced.json()['stats']['added'], 1)
+                doc.unlink()
+                resynced = self.client.post('/api/corpus/sync', headers=self.auth, json={'source_dir': 'agent-repo', 'prune_missing': True})
+                self.assertEqual(resynced.json()['stats']['deleted'], 1)
 
     def test_profiles_archive_memory_and_drafts(self):
         profile = {'user_id': 'alice', 'display_name': 'Alice', 'style_note': 'Short answers'}

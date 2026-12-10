@@ -1,0 +1,17 @@
+[Unit]
+Description=Open Agent Kit Enterprise DSH Web (Feishu + Ops/Coding, Internet Allowed)
+After=oak-mcp.service oak-mcp-public.service
+Wants=oak-mcp.service oak-mcp-public.service
+
+[Service]
+User=open-agent-kit
+Group=open-agent-kit
+WorkingDirectory=/opt/open-agent-kit
+EnvironmentFile=/etc/open-agent-kit/open-agent-kit.env
+ExecStart=/usr/local/bin/dsh --profile web --patch /opt/open-agent-kit/dsh-bundle/open-agent-kit/cordis.patch.yml --patch /opt/open-agent-kit/dsh-bundle/open-agent-kit/presets/ops-engineer.patch.yml --patch /opt/open-agent-kit/dsh-bundle/open-agent-kit/presets/code-architect.patch.yml --patch /opt/open-agent-kit/dsh-bundle/open-agent-kit/presets/kb-assistant.patch.yml --patch /opt/open-agent-kit/dsh-bundle/open-agent-kit/presets/se-partner.patch.yml --no-open --port 3080
+Restart=on-failure
+MemoryMax=1350M
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

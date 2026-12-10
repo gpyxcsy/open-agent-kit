@@ -130,6 +130,7 @@ class PortalRBACTests(unittest.TestCase):
             ('POST', '/api/retention/prune', scope, ('admin',)), ('POST', '/api/archive/rebuild', scope, ('admin',)),
             ('POST', '/api/memory/archive-now', {**scope, 'promote_all': True}, ('admin',)),
             ('GET', '/api/corpus/stats', None, ('admin',)),
+            ('GET', '/api/corpus/docs', None, ('admin',)),
             ('GET', '/api/drafts', None, reviewers),
             ('GET', f'/api/drafts/{draft_a}/approve', None, reviewers),
             ('GET', f'/api/drafts/{draft_b}/reject', None, reviewers),

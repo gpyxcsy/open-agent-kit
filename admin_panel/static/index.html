@@ -1531,6 +1531,51 @@ button:disabled { opacity: .62; cursor: wait; }
       </div>
     </section>
 
+    <section id="corpus-docs-board" class="board full editorial-section" aria-labelledby="corpus-docs-title" hidden>
+      <div class="block-head section-heading">
+        <div>
+          <p class="eyebrow">ENTERPRISE KNOWLEDGE LIFECYCLE</p>
+          <h2 id="corpus-docs-title">知识库文档管理（增删改 · 防过时）</h2>
+          <p class="lede">统一管理已入库的运维手册、项目文档与代码切片；支持新增/覆盖替换、按文档一键清除旧资料，以及项目目录增量同步。</p>
+        </div>
+      </div>
+      <div class="section-sheet stack">
+        <form id="corpus-upload-form" class="stack" hidden>
+          <div class="fields">
+            <label>选择文档或代码文件（MD / TXT / DOCX / PDF / PY / JS / TS / SH / YML / JSON）
+              <input id="corpus-file" type="file" name="file" required accept=".md,.markdown,.txt,.docx,.pdf,.py,.js,.mjs,.cjs,.ts,.tsx,.jsx,.sh,.bash,.yml,.yaml,.json,.toml,.sql,.conf,.ini">
+            </label>
+            <label>目录 / 模块分类（可选，用于区分项目与同名覆盖）
+              <input id="corpus-category" name="category" maxlength="48" placeholder="如：ops-runbooks 或 agent-core">
+            </label>
+          </div>
+          <div class="actions">
+            <button id="corpus-upload-btn" type="submit">上传并增量入库</button>
+            <span id="corpus-upload-status" class="record-body" role="status"></span>
+          </div>
+        </form>
+        <form id="corpus-sync-form" class="fields" hidden>
+          <label>同步服务器项目子目录（相对 OAK_CORPUS_SYNC_ROOT，留空同步根目录）
+            <input id="corpus-sync-subdir" name="source_dir" maxlength="200" placeholder="如：company-agent-repo">
+          </label>
+          <label class="switch"><input id="corpus-sync-prune" type="checkbox" checked> 自动清理目录中已删旧文件</label>
+          <div class="actions">
+            <button id="corpus-sync-btn" type="submit">一键同步项目目录</button>
+          </div>
+        </form>
+        <div class="fields">
+          <label>检索已入库文档文件名
+            <input id="corpus-docs-filter" type="search" placeholder="输入文件名、模块分类过滤…">
+          </label>
+          <div class="actions" style="align-self:end">
+            <button id="corpus-docs-refresh" type="button" class="secondary">刷新文档清单</button>
+            <span id="corpus-docs-summary" class="tag">—</span>
+          </div>
+        </div>
+        <ul id="corpus-docs-list" class="records archive-scroll"></ul>
+      </div>
+    </section>
+
     <section id="vault-board" class="board full editorial-section" aria-labelledby="vault-title" hidden>
       <div class="block-head section-heading">
         <div>
@@ -1660,7 +1705,7 @@ button:disabled { opacity: .62; cursor: wait; }
       <div class="section-sheet">
       <form id="config" class="stack">
         <div class="fields">
-          <label>性格预设（DSH/SDK 默认）<select name="active_persona"><option value="se_partner">软件工程搭档</option><option value="sister">姐姐</option><option value="strict_ops">严格运维</option><option value="orthodox_marxist">正统马克思主义学者</option></select></label>
+          <label>性格预设（DSH/SDK 默认）<select name="active_persona"><option value="se_partner">软件工程搭档</option><option value="ops_engineer">企业运维与脚本专家</option><option value="code_architect">项目与 Agent 架构阅读官</option><option value="kb_assistant">企业公开知识问答</option><option value="sister">姐姐</option><option value="strict_ops">严格运维</option><option value="orthodox_marxist">正统马克思主义学者</option></select></label>
           <label hidden>模型<select name="chat_model" required></select></label>
           <label>检索模式（auto 按需 / strict 必查 / off 仅手动）<select name="rag_mode"><option value="auto">自动</option><option value="strict">严格</option><option value="off">关闭</option></select></label>
         </div>
@@ -1809,7 +1854,7 @@ let viewRevision = 0;
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 const sectionNames = new Map([
   ['guide', '使用指引'], ['config', '运行配置'], ['grants', '渠道授权'], ['profiles', '用户档案'],
-  ['vault', '记忆库'], ['philosophy', '语料入库'], ['drafts', '外部草稿'], ['access', '个人授权'],
+  ['vault', '记忆库'], ['philosophy', '语料入库'], ['corpus-docs', '文档管理'], ['drafts', '外部草稿'], ['access', '个人授权'],
 ]);
 const stageDescriptions = new Map([
   ['admin', '查看 Agent 运行参数、导入专库语料并管理长期记忆。'],
@@ -2482,6 +2527,33 @@ function formatCompactZh(value) {
   return value.toLocaleString('zh-CN');
 }
 
+let corpusDocsCache = [];
+function renderCorpusDocs() {
+  const filter = (byId('corpus-docs-filter')?.value || '').trim().toLowerCase();
+  const visible = corpusDocsCache.filter(item => !filter || item.source.toLowerCase().includes(filter));
+  render('corpus-docs-list', visible, (row, item) => {
+    const label = `${item.source} · ${item.chunk_count} 切片`;
+    const meta = item.updated_at ? `更新：${item.updated_at.slice(0, 19).replace('T', ' ')}` : '已索引文档';
+    record(row, label, meta, `${item.chunk_count} chunks`);
+    recordActions(row, ['删除旧文档', async () => {
+      if (!confirm(`确定从知识库删除「${item.source}」及其全部 ${item.chunk_count} 个切片？`)) return;
+      const res = await api(`/api/corpus/docs?source=${encodeURIComponent(item.source)}`, 'DELETE');
+      await Promise.all([loadCorpusDocs(), loadConfig()]);
+      if (!byId('philosophy-board').hidden) await loadCorpusStats();
+      report(`已从知识库清除 ${res.deleted.join(', ')}（移除 ${res.chunks_deleted} 个旧切片）`);
+    }, 'danger']);
+  });
+}
+
+async function loadCorpusDocs() {
+  const revision = viewRevision;
+  const data = await api('/api/corpus/docs');
+  if (revision !== viewRevision) return;
+  corpusDocsCache = data.items || [];
+  byId('corpus-docs-summary').textContent = `${data.collection} · ${data.total_docs} 份 / ${data.total_chunks} 切片`;
+  renderCorpusDocs();
+}
+
 async function loadCorpusStats() {
   const revision = viewRevision;
   try {
@@ -2844,6 +2916,7 @@ async function connect() {
   const pages = [
     ['runtime', admin && capabilities.config],
     ['philosophy', admin && me.philosophy_upload_available, loadCorpusStats],
+    ['corpus-docs', admin && me.corpus_docs_available, loadCorpusDocs],
     ['vault', admin && capabilities.memory_all, loadMemorySummary],
     ['config', admin && capabilities.config, loadConfig],
     ['guide', admin && capabilities.config],
@@ -2852,6 +2925,8 @@ async function connect() {
     ['drafts', (admin || me.role === 'reviewer') && capabilities.drafts, loadDrafts],
     ['access', me.role === 'member' && capabilities.self_access, loadAccess],
   ];
+  byId('corpus-upload-form').hidden = !(admin && me.corpus_upload_available);
+  byId('corpus-sync-form').hidden = !(admin && me.corpus_sync_enabled);
   const loads = [];
   navigationPages = pages;
   for (const [name, visible, load] of pages) {
@@ -3095,6 +3170,47 @@ byId('philosophy-upload').onsubmit = run(async () => {
     dropZone.removeAttribute('aria-busy');
   }
   await Promise.all([loadConfig(), loadCorpusStats()]);
+});
+byId('corpus-docs-filter').addEventListener('input', renderCorpusDocs);
+byId('corpus-docs-refresh').onclick = run(async () => {
+  await loadCorpusDocs();
+  report('已刷新知识库文档清单');
+});
+byId('corpus-upload-form').onsubmit = run(async () => {
+  const form = byId('corpus-upload-form');
+  const file = form.elements.file.files[0];
+  if (!file) throw new Error('请选择要上传的文件');
+  const params = new URLSearchParams({
+    filename: file.name,
+    category: form.elements.category.value.trim(),
+  });
+  const headers = credential ? {Authorization: `Bearer ${credential}`} : {};
+  headers['Content-Type'] = 'application/octet-stream';
+  const statusEl = byId('corpus-upload-status');
+  statusEl.textContent = `正在清洗切片并入库 ${file.name}…`;
+  const response = await fetch(`/api/corpus/upload?${params}`, {
+    method: 'POST', headers, cache: 'no-store', redirect: 'manual', body: file,
+  });
+  if (!response.ok) {
+    let detail = '';
+    try { detail = (await response.json()).detail || ''; } catch {}
+    throw new Error(`上传失败（${response.status}${detail ? ': ' + detail : ''}）`);
+  }
+  const data = await response.json();
+  const r = data.result || {};
+  statusEl.textContent = `${data.file} 入库完成：新增 ${r.added || 0} / 更新 ${r.modified || 0} / 未变 ${r.unchanged || 0}（${r.chunks || 0} 切片）`;
+  form.reset();
+  await Promise.all([loadCorpusDocs(), loadConfig()]);
+});
+byId('corpus-sync-form').onsubmit = run(async () => {
+  const form = byId('corpus-sync-form');
+  const res = await api('/api/corpus/sync', 'POST', {
+    source_dir: form.elements.source_dir.value.trim(),
+    prune_missing: form.elements.prune_missing.checked,
+  });
+  const s = res.stats || {};
+  await Promise.all([loadCorpusDocs(), loadConfig()]);
+  report(`目录同步完成：新增 ${s.added || 0} · 更新 ${s.modified || 0} · 删除旧文档 ${s.deleted || 0} · 未变 ${s.unchanged || 0}`);
 });
 stageScenes();
 corridorScenes();

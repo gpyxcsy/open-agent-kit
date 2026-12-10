@@ -110,6 +110,40 @@ class PipelineTests(unittest.TestCase):
             self.assertEqual(backend.changes[-1], ('delete', ['old-id']))
             self.assertEqual(pipeline.run(source)['unchanged'], 1)
 
+    def test_enterprise_code_ingestion_and_single_doc_lifecycle(self):
+        from pipelines.ingest_pipeline import ENTERPRISE_EXTENSIONS
+        class Backend:
+            def __init__(self):
+                self.docs = {}
+
+            def upsert_docs(self, chunks):
+                for chunk in chunks:
+                    self.docs[chunk['id']] = chunk
+
+            def delete_docs(self, ids):
+                for cid in ids:
+                    self.docs.pop(cid, None)
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            store = ConfigStore(root / 'config.sqlite')
+            backend = Backend()
+            pipeline = IngestPipeline(backend, store.increment_epoch, root / 'docs_manifest.json',
+                                      extensions=ENTERPRISE_EXTENSIONS)
+            py_bytes = b'def deploy():\n    return "ok"\n'
+            res = pipeline.ingest_file('scripts/deploy.py', py_bytes)
+            self.assertEqual((res['added'], res['chunks'], res['kb_epoch']), (1, 1, 1))
+            self.assertIn('```python', next(iter(backend.docs.values()))['text'])
+            # Updating same source replaces old chunk IDs cleanly
+            res2 = pipeline.ingest_file('scripts/deploy.py', b'def deploy():\n    return "v2"\n')
+            self.assertEqual((res2['modified'], len(backend.docs)), (1, 1))
+            listed = pipeline.list_sources()
+            self.assertEqual([item['source'] for item in listed], ['scripts/deploy.py'])
+            # Deleting removes chunks and updates manifest
+            deleted = pipeline.delete_sources(['scripts/deploy.py'])
+            self.assertEqual((deleted['deleted'], deleted['chunks_deleted'], len(backend.docs)),
+                             (['scripts/deploy.py'], 1, 0))
+
     def test_markdown_bound_and_atomic_blocks(self):
         table = '| Key | Value |\n| --- | --- |\n| a | b |'
         fenced = '```python\nprint("hello")\n```'
