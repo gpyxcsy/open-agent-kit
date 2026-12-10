@@ -57,6 +57,8 @@ STANDARD_TOOLS = {
     'tool-schedule': {},
     'tool-todo': {'config': {'const': {'allowParallelInProgress': True}}},
 }
+WEB_TOOL = obj({'id': {'const': 'tool-web'}, 'name': {'const': '@deepseek-ai/dsh-tool-web'},
+                'config': obj({'fetch': BOOL, 'searchTimeoutMs': {'type': 'integer', 'minimum': 1000}})})
 COMPACTION_RANGE_THRESHOLD = (0.1, 0.9)
 COMPACTION = obj({'id': {'const': 'compaction'}, 'name': {'const': 'cordis:group'},
                   'group': {'const': True}, 'isolate': {'const': {'compaction': True, 'toolResultPruner': True}},
@@ -72,7 +74,7 @@ STANDARD_SCHEMAS = [obj({'id': IDENTIFIER, 'name': {'const': f'@deepseek-ai/dsh-
                     for name, config in STANDARD_TOOLS.items()]
 PRESET = obj({'id': IDENTIFIER, 'name': {'const': '@deepseek-ai/dsh-agent-preset'}, 'config': obj({
     'id': IDENTIFIER, 'name': STRING, 'description': STRING, 'order': {'type': 'integer'},
-    'plugins': {'type': 'array', 'minItems': 1, 'items': {'oneOf': [PERSONA, MCP, COMPACTION, *STANDARD_SCHEMAS]}}})})
+    'plugins': {'type': 'array', 'minItems': 1, 'items': {'oneOf': [PERSONA, MCP, COMPACTION, WEB_TOOL, *STANDARD_SCHEMAS]}}})})
 
 
 class Loader(yaml.SafeLoader):
