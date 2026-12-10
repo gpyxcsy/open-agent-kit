@@ -1,0 +1,3 @@
+- insert:
+    - id: oak-im-memory
+      name: './im-memory.js'

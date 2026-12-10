@@ -458,7 +458,7 @@ details summary { cursor: pointer; font-weight: 650; padding: 4px 0; color: var(
 const $ = id => document.getElementById(id);
 let credential = '';
 let personaVersion = '';
-let feishuAdapter = false;
+let imMemoryAdapter = false;
 function el(tag, text, cls) {
   const n = document.createElement(tag);
   if (text !== undefined) n.textContent = String(text);
@@ -510,11 +510,11 @@ const settingDefs = [
   ['groupDigestCooldownMin', '所属组抽看间隔（分钟）', 'number'], ['groupDigestTailLines', '每次抽看消息条数', 'number'],
   ['halfHourReplyLimit', '半小时非所属人回复上限', 'number'],
 ];
-const feishuSettingDefs = [
+const imSettingDefs = [
   ...settingDefs.filter(([key]) => key.startsWith('aiExtract') || key === 'compactionSyncArchive'),
   ['aiExtractSilenceSec', '对话静默等待（秒）', 'number'],
 ];
-function activeSettingDefs() { return feishuAdapter ? feishuSettingDefs : settingDefs; }
+function activeSettingDefs() { return imMemoryAdapter ? imSettingDefs : settingDefs; }
 function renderSettings(values) {
   $('setting-fields').replaceChildren();
   for (const [key, label, type] of activeSettingDefs()) {
@@ -741,13 +741,13 @@ async function refresh() {
   renderModelForm(data.model);
   $('adapter-offline').hidden = true;
   $('adapter-body').hidden = false;
-  feishuAdapter = data.platform === 'feishu';
-  $('adapter-persona').hidden = feishuAdapter;
-  $('history-title').textContent = feishuAdapter ? '飞书记忆队列历史' : '跨会话流水历史（L0 原文 · L1 日摘要 · L2 月印象）';
-  $('compress-history').hidden = $('forget-history').hidden = feishuAdapter;
-  const modelLabel = data.modelMode === 'independent' ? (data.modelId ? `独立直连 · ${data.modelId}` : '独立直连') : feishuAdapter ? '未配置' : '桥接回退';
+  imMemoryAdapter = data.platform === 'im' || data.platform === 'feishu';
+  $('adapter-persona').hidden = imMemoryAdapter;
+  $('history-title').textContent = imMemoryAdapter ? '通用 IM 记忆队列历史' : '跨会话流水历史（L0 原文 · L1 日摘要 · L2 月印象）';
+  $('compress-history').hidden = $('forget-history').hidden = imMemoryAdapter;
+  const modelLabel = data.modelMode === 'independent' ? (data.modelId ? `独立直连 · ${data.modelId}` : '独立直连') : imMemoryAdapter ? '未配置' : '桥接回退';
   $('metrics').replaceChildren();
-  for (const [k, v] of [['通道连接', data.connected ? '已连接' : '未连接'], ['提炼模型', modelLabel], ['活跃记忆', integrity.active_records], ['历史原文', data.history?.lines ?? 0], feishuAdapter ? ['待处理消息', data.history?.pending ?? 0] : ['日摘要', data.history?.days ?? 0]]) {
+  for (const [k, v] of [['通道连接', data.connected ? '已连接' : '未连接'], ['提炼模型', modelLabel], ['活跃记忆', integrity.active_records], ['历史原文', data.history?.lines ?? 0], imMemoryAdapter ? ['待处理消息', data.history?.pending ?? 0] : ['日摘要', data.history?.days ?? 0]]) {
     const box = el('div', undefined, 'metric-box');
     box.append(el('small', k), el('strong', v));
     $('metrics').append(box);
@@ -776,7 +776,7 @@ async function refresh() {
     $('history-chat').append(o);
   }
   $('history-chat').value = prev;
-  if (!feishuAdapter) await loadPersona();
+  if (!imMemoryAdapter) await loadPersona();
   msg('已刷新最新状态');
 }
 $('login-form').onsubmit = e => run(e, async () => { credential = $('secret').value.trim(); $('secret').value = ''; await refresh(); });

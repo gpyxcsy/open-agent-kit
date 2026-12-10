@@ -1019,6 +1019,37 @@ button:disabled { opacity: .62; cursor: wait; }
 #philosophy-status { min-height: 1.5em; font-size: .83rem; }
 #philosophy-status[data-error='true'] { color: var(--danger); }
 
+.corpus-telemetry {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 16px;
+}
+.corpus-telemetry .tag { max-width: 100%; color: var(--muted); overflow-wrap: anywhere; }
+.corpus-telemetry dd { margin: 0; color: var(--action); font-weight: 750; }
+.corpus-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 16px;
+}
+.corpus-card {
+  min-width: 0;
+  padding: clamp(14px, 2vw, 22px);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+  transition: border-color .18s ease;
+}
+.corpus-card:hover, .corpus-card:focus-within { border-color: var(--line-strong); }
+.corpus-card form + form { padding-top: 12px; border-top: 1px solid var(--line); }
+.corpus-file-list { padding-top: 12px; border-top: 1px solid var(--line); }
+.corpus-card h3 { font-size: 1.04rem; }
+.corpus-probe-score, #corpus-probe-status { font-family: var(--mono); }
+#corpus-probe-status[data-error='true'] { color: var(--danger); }
+#corpus-probe-results .record-body { margin-top: 9px; color: var(--text); }
+
 /* Memory Vault & Observatory CTA */
 .observatory-link {
   display: grid;
@@ -1311,7 +1342,7 @@ button:disabled { opacity: .62; cursor: wait; }
   .hero-stage { min-height: 0; max-height: 230px; }
   .hero-stage canvas { max-height: 220px; }
   .board { --span: 12; padding: 18px; }
-  .ingest-grid, .vault-controls-grid, #config, .guide-steps { grid-template-columns: minmax(0, 1fr); }
+  .ingest-grid, .vault-controls-grid, .corpus-grid, #config, .guide-steps { grid-template-columns: minmax(0, 1fr); }
   .pipeline { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
@@ -1539,40 +1570,52 @@ button:disabled { opacity: .62; cursor: wait; }
           <p class="lede">统一管理已入库的运维手册、项目文档与代码切片；支持新增/覆盖替换、按文档一键清除旧资料，以及项目目录增量同步。</p>
         </div>
       </div>
-      <div class="section-sheet stack">
-        <form id="corpus-upload-form" class="stack" hidden>
-          <div class="fields">
-            <label>选择文档或代码文件（MD / TXT / DOCX / PDF / PY / JS / TS / SH / YML / JSON）
-              <input id="corpus-file" type="file" name="file" required accept=".md,.markdown,.txt,.docx,.pdf,.py,.js,.mjs,.cjs,.ts,.tsx,.jsx,.sh,.bash,.yml,.yaml,.json,.toml,.sql,.conf,.ini">
+      <dl class="corpus-telemetry" aria-label="知识库实时指标">
+        <div class="tag"><dt>collection</dt><dd id="corpus-docs-collection">—</dd></div>
+        <div class="tag"><dt>已入库文档数</dt><dd id="corpus-docs-count">—</dd></div>
+        <div class="tag"><dt>总切片数</dt><dd id="corpus-docs-chunks">—</dd></div>
+        <div class="tag"><dt>kb_epoch</dt><dd id="corpus-docs-epoch">—</dd></div>
+      </dl>
+      <div class="corpus-grid">
+        <section class="corpus-card stack" aria-labelledby="corpus-files-title">
+          <h3 id="corpus-files-title">文档清单与同步</h3>
+          <form id="corpus-upload-form" class="stack" hidden>
+            <label>文档或代码文件（MD / DOCX / PDF / XLSX / HTML 等）
+              <input id="corpus-file" type="file" name="file" required accept=".md,.markdown,.txt,.docx,.pdf,.xlsx,.html,.htm,.py,.js,.mjs,.cjs,.ts,.tsx,.jsx,.sh,.bash,.yml,.yaml,.json,.toml,.sql,.conf,.ini">
             </label>
-            <label>目录 / 模块分类（可选，用于区分项目与同名覆盖）
-              <input id="corpus-category" name="category" maxlength="48" placeholder="如：ops-runbooks 或 agent-core">
+            <label>目录 / 模块分类（可选）
+              <input id="corpus-category" name="category" maxlength="48" placeholder="如 ops-runbooks 或 agent-core">
             </label>
+            <div class="actions">
+              <button id="corpus-upload-btn" type="submit">上传并增量入库</button>
+              <span id="corpus-upload-status" class="record-body" role="status"></span>
+            </div>
+          </form>
+          <form id="corpus-sync-form" class="stack" hidden>
+            <label>项目子目录（相对 OAK_CORPUS_SYNC_ROOT，留空同步根目录）
+              <input id="corpus-sync-subdir" name="source_dir" maxlength="200" placeholder="如 company-agent-repo">
+            </label>
+            <label class="switch"><input id="corpus-sync-prune" name="prune_missing" type="checkbox" checked> 自动清理目录中已删旧文件</label>
+            <div class="actions"><button id="corpus-sync-btn" type="submit">同步项目目录</button></div>
+          </form>
+          <div class="corpus-file-list stack">
+            <label>筛选已入库文档
+              <input id="corpus-docs-filter" type="search" placeholder="输入文件名或模块分类">
+            </label>
+            <div class="actions"><button id="corpus-docs-refresh" type="button" class="secondary">刷新文档清单</button></div>
+            <ul id="corpus-docs-list" class="records archive-scroll"></ul>
           </div>
-          <div class="actions">
-            <button id="corpus-upload-btn" type="submit">上传并增量入库</button>
-            <span id="corpus-upload-status" class="record-body" role="status"></span>
-          </div>
-        </form>
-        <form id="corpus-sync-form" class="fields" hidden>
-          <label>同步服务器项目子目录（相对 OAK_CORPUS_SYNC_ROOT，留空同步根目录）
-            <input id="corpus-sync-subdir" name="source_dir" maxlength="200" placeholder="如：company-agent-repo">
-          </label>
-          <label class="switch"><input id="corpus-sync-prune" type="checkbox" checked> 自动清理目录中已删旧文件</label>
-          <div class="actions">
-            <button id="corpus-sync-btn" type="submit">一键同步项目目录</button>
-          </div>
-        </form>
-        <div class="fields">
-          <label>检索已入库文档文件名
-            <input id="corpus-docs-filter" type="search" placeholder="输入文件名、模块分类过滤…">
-          </label>
-          <div class="actions" style="align-self:end">
-            <button id="corpus-docs-refresh" type="button" class="secondary">刷新文档清单</button>
-            <span id="corpus-docs-summary" class="tag">—</span>
-          </div>
-        </div>
-        <ul id="corpus-docs-list" class="records archive-scroll"></ul>
+        </section>
+        <section class="corpus-card stack" aria-labelledby="corpus-probe-title">
+          <h3 id="corpus-probe-title">RAG 检索效果实时探针</h3>
+          <form id="corpus-probe-form" class="stack">
+            <label for="corpus-probe-query">运维或项目问题</label>
+            <textarea id="corpus-probe-query" name="query" rows="3" required placeholder="例如，任务调度服务的端口和部署节点是什么？"></textarea>
+            <div class="actions"><button type="submit">探测召回效果</button></div>
+          </form>
+          <p id="corpus-probe-status" class="record-body" role="status"></p>
+          <ul id="corpus-probe-results" class="records" aria-label="召回证据"></ul>
+        </section>
       </div>
     </section>
 
@@ -2437,6 +2480,7 @@ function showRuntime(settings) {
   memory.textContent = settings.use_memory ? '启用' : '关闭';
   memory.dataset.state = settings.use_memory ? 'on' : 'off';
   const { kb_epoch, rag_mode, chat_model, use_memory } = settings;
+  byId('corpus-docs-epoch').textContent = kb_epoch ?? '—';
   byId('runtime-json').textContent = JSON.stringify({
     kb_epoch, rag_mode, chat_model, use_memory, capabilities: currentIdentity?.capabilities,
   }, null, 2);
@@ -2550,7 +2594,10 @@ async function loadCorpusDocs() {
   const data = await api('/api/corpus/docs');
   if (revision !== viewRevision) return;
   corpusDocsCache = data.items || [];
-  byId('corpus-docs-summary').textContent = `${data.collection} · ${data.total_docs} 份 / ${data.total_chunks} 切片`;
+  byId('corpus-docs-collection').textContent = data.collection || '—';
+  byId('corpus-docs-count').textContent = data.total_docs.toLocaleString('zh-CN');
+  byId('corpus-docs-chunks').textContent = data.total_chunks.toLocaleString('zh-CN');
+  byId('corpus-docs-epoch').textContent = data.kb_epoch ?? '—';
   renderCorpusDocs();
 }
 
@@ -2851,9 +2898,16 @@ function clearView() {
   byId('runtime-json').textContent = '等待配置…';
   byId('corpus-child-count').textContent = '— BGE 子卡';
   byId('corpus-parent-count').textContent = '— 完整父文';
-  for (const id of ['corpus-collection-name', 'corpus-work-count', 'corpus-child-exact', 'corpus-parent-exact']) {
+  for (const id of ['corpus-collection-name', 'corpus-work-count', 'corpus-child-exact', 'corpus-parent-exact',
+                    'corpus-docs-collection', 'corpus-docs-count', 'corpus-docs-chunks', 'corpus-docs-epoch']) {
     byId(id).textContent = '—';
   }
+  corpusDocsCache = [];
+  byId('corpus-docs-filter').value = '';
+  byId('corpus-docs-list').replaceChildren();
+  byId('corpus-probe-form').reset();
+  byId('corpus-probe-status').textContent = '';
+  byId('corpus-probe-results').replaceChildren();
   updateScroll();
   for (const id of ['config', 'profile', 'lookup', 'grant-form']) byId(id).reset();
   for (const id of ['profiles', 'grants', 'memory', 'archive', 'drafts', 'memory-owners']) byId(id).replaceChildren();
@@ -3175,6 +3229,35 @@ byId('philosophy-upload').onsubmit = run(async () => {
   }
   await Promise.all([loadConfig(), loadCorpusStats()]);
 });
+byId('corpus-probe-form').addEventListener('submit', run(async () => {
+  const revision = viewRevision;
+  const input = byId('corpus-probe-query');
+  const query = input.value.trim();
+  const status = byId('corpus-probe-status');
+  byId('corpus-probe-results').replaceChildren();
+  delete status.dataset.error;
+  if (!query) {
+    status.textContent = '请输入要探测的问题';
+    input.focus();
+    return;
+  }
+  status.textContent = '正在检索…';
+  try {
+    const result = await api('/api/corpus/probe', 'POST', {query});
+    if (revision !== viewRevision) return;
+    status.textContent = `${result.elapsed_ms} ms · 命中 ${result.count} 条`;
+    if (result.count) {
+      render('corpus-probe-results', result.items, (row, item) => {
+        record(row, item.source, item.text, Number(item.score).toFixed(4));
+        row.querySelector('.record-state').classList.add('corpus-probe-score');
+      });
+    }
+  } catch (error) {
+    if (revision !== viewRevision) return;
+    status.dataset.error = 'true';
+    status.textContent = `探测失败 · ${error.message}`;
+  }
+}));
 byId('corpus-docs-filter').addEventListener('input', renderCorpusDocs);
 byId('corpus-docs-refresh').onclick = run(async () => {
   await loadCorpusDocs();

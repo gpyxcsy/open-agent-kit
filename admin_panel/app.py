@@ -16,6 +16,7 @@ import re
 import shutil
 import sqlite3
 import tempfile
+from time import perf_counter
 from typing import Literal
 from urllib.parse import urlsplit
 from uuid import uuid4
@@ -77,6 +78,12 @@ class Preset(BaseModel):
     scope: str = ''
     mcp_target: Literal['private', 'public', 'philosophy'] = 'private'
     prefix: str = Field('', max_length=8000)
+
+
+class CorpusProbe(BaseModel):
+    model_config = ConfigDict(extra='forbid', strict=True, str_strip_whitespace=True)
+    query: str = Field(min_length=1)
+    limit: int = Field(6, ge=1, le=12)
 
 
 class ChannelGrant(BaseModel):
@@ -371,6 +378,9 @@ def create_app(store=None, service=None, *, admin_token=None, gateway_token=None
     async def memory_no_store(request, call_next):
         path = request.url.path
         acl_path = path == '/api/acl' or path.startswith('/api/acl/')
+        corpus_probe = path.rstrip('/') == '/api/corpus/probe'
+        if corpus_probe and request.method == 'POST' and 'cross-site' in request.headers.getlist('sec-fetch-site'):
+            return JSONResponse({'detail': 'Cross-site request refused'}, status_code=403, headers=_NO_STORE)
         protected_write = acl_path or path.rstrip('/') in {'/api/memory/policy', '/api/memory/batch'}
         if protected_write and request.method in {'POST', 'PUT', 'DELETE'}:
             origins = request.headers.getlist('origin')
@@ -381,7 +391,7 @@ def create_app(store=None, service=None, *, admin_token=None, gateway_token=None
         if path in studio_paths and response.status_code == 403 and request.method == 'GET':
             # Let direct browser visits render the data-free sign-in shell while preserving the 403.
             return FileResponse(studio_file, status_code=403, headers=studio_headers)
-        if (acl_path or path in studio_paths or path in {'/channels', '/channels/', '/qq-admin', '/qq-admin/',
+        if (acl_path or corpus_probe or path in studio_paths or path in {'/channels', '/channels/', '/qq-admin', '/qq-admin/',
                                              '/api/retention/prune', '/api/memory', '/api/presets', '/api/config'}
                 or path.startswith(('/api/memory/', '/api/channels/', '/api/qq/', '/api/presets/', '/api/system/'))):
             response.headers.update(_NO_STORE)
@@ -711,15 +721,29 @@ def create_app(store=None, service=None, *, admin_token=None, gateway_token=None
 
     @api.get('/api/corpus/docs', dependencies=admin)
     def list_corpus_docs():
-        data_root, collection, pipeline = _active_corpus_pipeline()
+        _, collection, pipeline = _active_corpus_pipeline()
         items = pipeline.list_sources()
         return JSONResponse({
             'collection': collection,
             'manifest': pipeline.manifest.name,
             'total_docs': len(items),
             'total_chunks': sum(row['chunk_count'] for row in items),
+            'kb_epoch': store.get_config()['kb_epoch'],
             'items': items,
         }, headers=_NO_STORE)
+
+    @api.post('/api/corpus/probe', dependencies=admin)
+    def probe_corpus(body: CorpusProbe):
+        collection = os.getenv('OAK_DOCS_COLLECTION') or getattr(service, 'document_namespace', DOCS_COLLECTION)
+        backend = getattr(service, 'document_backend', None)
+        started = perf_counter()
+        matches = backend.retrieve_docs(body.query, body.limit) if backend is not None else []
+        elapsed_ms = round((perf_counter() - started) * 1000, 2)
+        items = [{'source': item.source, 'score': round(float(item.score), 4),
+                  'parent_id': item.parent_id, 'text': item.text[:1800], 'chars': len(item.text)}
+                 for item in matches]
+        return JSONResponse({'collection': collection, 'query': body.query, 'limit': body.limit,
+                             'elapsed_ms': elapsed_ms, 'count': len(items), 'items': items}, headers=_NO_STORE)
 
     @api.post('/api/corpus/upload', dependencies=admin)
     async def upload_corpus_doc(request: Request, filename: str, category: str = ''):

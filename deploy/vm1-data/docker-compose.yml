@@ -71,6 +71,7 @@ services:
       BGE_EMBEDDINGS_URL: http://bge-server:8080/v1/embeddings
       BGE_TOKEN: ${BGE_TOKEN:?set BGE_TOKEN}
       MEM0_TOKEN: ${MEM0_TOKEN:?set MEM0_TOKEN}
+      OAK_ALLOW_INTERNAL_IPS: ${OAK_ALLOW_INTERNAL_IPS:-0}
     volumes: [mem0_data:/data]
     ports: ["${DATA_BIND_IP:-127.0.0.1}:8082:8080"]
     mem_limit: 320m

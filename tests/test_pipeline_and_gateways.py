@@ -1,14 +1,16 @@
 import hashlib
+from io import BytesIO
 import json
 from pathlib import Path
 import tempfile
 import unittest
+from zipfile import ZipFile
 
 from admin_panel.config_store import ConfigStore
 from gateways.base import Gateway, stable_session_id
 from gateways.feishu_bridge import FeishuBridge
 from gateways.tieba_bridge import TiebaBridge
-from pipelines.ingest_pipeline import IngestPipeline, chunk_markdown
+from pipelines.ingest_pipeline import ENTERPRISE_EXTENSIONS, IngestPipeline, chunk_markdown, source_to_markdown
 
 
 class RerankEndpointTests(unittest.TestCase):
@@ -143,6 +145,83 @@ class PipelineTests(unittest.TestCase):
             deleted = pipeline.delete_sources(['scripts/deploy.py'])
             self.assertEqual((deleted['deleted'], deleted['chunks_deleted'], len(backend.docs)),
                              (['scripts/deploy.py'], 1, 0))
+
+    @staticmethod
+    def _office_archive(parts):
+        result = BytesIO()
+        with ZipFile(result, 'w') as archive:
+            for path, xml in parts.items():
+                archive.writestr(path, xml)
+        return result.getvalue()
+
+    def test_docx_preserves_heading_and_table_order(self):
+        data = self._office_archive({'word/document.xml': '''
+          <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+            <w:body>
+              <w:p><w:pPr><w:pStyle w:val="Heading2"/></w:pPr><w:r><w:t>Inventory</w:t></w:r></w:p>
+              <w:p><w:r><w:t>Table follows.</w:t></w:r></w:p>
+              <w:tbl>
+                <w:tr><w:tc><w:p><w:r><w:t>Service</w:t></w:r></w:p></w:tc>
+                      <w:tc><w:p><w:r><w:t>Endpoint</w:t></w:r></w:p></w:tc></w:tr>
+                <w:tr><w:tc><w:p><w:r><w:t>API|worker</w:t></w:r></w:p></w:tc>
+                      <w:tc><w:p><w:r><w:t>192.0.2.10</w:t></w:r></w:p>
+                            <w:p><w:r><w:t>8443</w:t></w:r></w:p></w:tc></w:tr>
+              </w:tbl>
+              <w:p><w:r><w:t>After the table.</w:t></w:r></w:p>
+            </w:body>
+          </w:document>'''})
+        markdown = source_to_markdown('inventory.docx', data)
+        table = '| Service | Endpoint |\n| --- | --- |\n| API\\|worker | 192.0.2.10 / 8443 |'
+        self.assertEqual(markdown.split('\n\n'), [
+            '# inventory.docx', '## Inventory', 'Table follows.', table, 'After the table.\n',
+        ])
+        self.assertTrue(any(table in chunk for chunk in chunk_markdown(markdown, len)))
+
+    def test_xlsx_resolves_sheet_names_relationships_and_cell_types(self):
+        data = self._office_archive({
+            'xl/workbook.xml': '''<workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+                <sheets><sheet name="Ports" r:id="rId4"/><sheet name="Notes" r:id="rId1"/></sheets></workbook>''',
+            'xl/_rels/workbook.xml.rels': '''<Relationships>
+                <Relationship Id="rId1" Target="/xl/worksheets/sheet1.xml"/>
+                <Relationship Id="rId4" Target="worksheets/sheet4.xml"/></Relationships>''',
+            'xl/sharedStrings.xml': '''<sst><si><t>Service</t></si>
+                <si><r><t>Edge</t></r><r><t>|proxy</t></r></si></sst>''',
+            'xl/worksheets/sheet4.xml': '''<worksheet><sheetData>
+                <row><c r="A1"/></row>
+                <row><c r="A2" t="s"><v>0</v></c><c r="B2" t="inlineStr"><is><t>Port</t></is></c></row>
+                <row><c r="A3" t="s"><v>1</v></c><c r="B3"><v>443</v></c></row>
+                <row><c r="B4"><v>8443</v></c></row></sheetData></worksheet>''',
+            'xl/worksheets/sheet1.xml': '''<worksheet><sheetData>
+                <row><c r="A1" t="inlineStr"><is><t>Active</t></is></c></row>
+                <row><c r="A2" t="b"><v>1</v></c></row></sheetData></worksheet>''',
+        })
+        expected = ('# endpoints.xlsx\n\n## Sheet: Ports\n\n| Service | Port |\n| --- | --- |\n'
+                    '| Edge\\|proxy | 443 |\n|  | 8443 |\n\n## Sheet: Notes\n\n| Active |\n| --- |\n| TRUE |\n')
+        self.assertEqual(source_to_markdown('endpoints.xlsx', data), expected)
+
+    def test_html_extracts_prose_and_tables_without_scripts_or_styles(self):
+        data = b'''<html><head><title>hidden title</title></head><body>
+          <h2>Architecture</h2><style>.hidden { color: red }</style>
+          <p>Load <strong>balancer</strong> &amp; gateway.</p><script>alert('hidden')</script>
+          <ul><li>Route traffic</li></ul>
+          <table><tr><th>Node<th>Port<tr><td>Edge|proxy<td>443</table></body></html>'''
+        self.assertTrue({'.docx', '.xlsx', '.html', '.htm'} <= ENTERPRISE_EXTENSIONS)
+        for suffix in ('.html', '.htm'):
+            filename = 'architecture' + suffix
+            expected = (f'# {filename}\n\n## Architecture\n\nLoad balancer & gateway.\n\n- Route traffic\n\n'
+                        '| Node | Port |\n| --- | --- |\n| Edge\\|proxy | 443 |\n')
+            self.assertEqual(source_to_markdown(filename, data), expected)
+
+    def test_oversized_table_header_and_cell_fit_with_valid_framing(self):
+        content = '细' * 800
+        markdown = f'# Inventory\n\n| {"Header " * 100} | Port |\n| --- | --- |\n| {content} | 443 |'
+        chunks = chunk_markdown(markdown, len, max_tokens=120, split_long_lines=True)
+        self.assertGreater(len(chunks), 1)
+        framing = chunks[0].splitlines()[:4]
+        self.assertTrue(all(len(chunk) <= 120 and chunk.splitlines()[:4] == framing for chunk in chunks))
+        self.assertIn('…', framing[2])
+        self.assertEqual(sum(chunk.count('细') for chunk in chunks), len(content))
+        self.assertTrue(all(chunk.endswith('| 443 |') for chunk in chunks))
 
     def test_markdown_bound_and_atomic_blocks(self):
         table = '| Key | Value |\n| --- | --- |\n| a | b |'

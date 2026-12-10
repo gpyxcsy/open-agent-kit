@@ -2,6 +2,7 @@
 
 import html
 import ipaddress
+import os
 import re
 import unicodedata
 
@@ -36,6 +37,8 @@ def canonical(text: str) -> str:
 
 
 def _is_internal(address: str) -> bool:
+    if os.getenv('OAK_ALLOW_INTERNAL_IPS') == '1':
+        return False
     try:
         parsed = ipaddress.ip_address(address)
     except ValueError:
@@ -45,7 +48,8 @@ def _is_internal(address: str) -> bool:
 
 def unsafe_reason(text: str) -> str | None:
     text = canonical(text)
-    if _CREDENTIAL.search(text) or _PRIVATE.search(text) or any(_is_internal(x.group()) for x in _ADDRESS.finditer(text)):
+    allow_ips = os.getenv('OAK_ALLOW_INTERNAL_IPS') == '1'
+    if _CREDENTIAL.search(text) or (not allow_ips and (_PRIVATE.search(text) or any(_is_internal(x.group()) for x in _ADDRESS.finditer(text)))):
         return 'sensitive_content'
     if _INJECTION.search(text):
         return 'untrusted_instruction'
@@ -53,7 +57,10 @@ def unsafe_reason(text: str) -> str | None:
 
 
 def redact(text: str) -> str:
-    text = _PRIVATE.sub('[redacted]', _CREDENTIAL.sub('[redacted]', canonical(text)))
+    cleaned = _CREDENTIAL.sub('[redacted]', canonical(text))
+    if os.getenv('OAK_ALLOW_INTERNAL_IPS') == '1':
+        return cleaned
+    text = _PRIVATE.sub('[redacted]', cleaned)
     return _ADDRESS.sub(lambda match: '[redacted]' if _is_internal(match.group()) else match.group(), text)
 
 

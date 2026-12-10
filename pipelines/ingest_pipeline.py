@@ -4,19 +4,22 @@ from bisect import bisect_left, bisect_right
 from contextlib import closing, nullcontext
 from functools import lru_cache
 import hashlib
+from html.parser import HTMLParser
+from io import BytesIO
 import json
 import os
 from pathlib import Path
+import posixpath
 import re
 import sqlite3
 from uuid import uuid4
 from xml.etree import ElementTree as ET
-from zipfile import ZipFile
+from zipfile import BadZipFile, ZipFile
 
 from mcp_hub.milvus_backend import BGE_MODEL
 
 MAX_TOKENS = 400
-CHUNKING_REVISION = 2
+CHUNKING_REVISION = 3
 DEFAULT_EXTENSIONS = frozenset({'.md'})
 CODE_FENCE_BY_SUFFIX = {
     '.py': 'python', '.js': 'javascript', '.mjs': 'javascript', '.cjs': 'javascript',
@@ -24,12 +27,12 @@ CODE_FENCE_BY_SUFFIX = {
     '.yml': 'yaml', '.yaml': 'yaml', '.json': 'json', '.toml': 'toml', '.sql': 'sql',
     '.conf': 'ini', '.ini': 'ini', '.env': 'dotenv', '.service': 'ini',
 }
-DOC_TEXT_EXTENSIONS = frozenset({'.md', '.markdown', '.txt', '.docx', '.pdf'})
+DOC_TEXT_EXTENSIONS = frozenset({'.md', '.markdown', '.txt', '.docx', '.pdf', '.xlsx', '.html', '.htm'})
 ENTERPRISE_EXTENSIONS = DOC_TEXT_EXTENSIONS | frozenset(CODE_FENCE_BY_SUFFIX)
-_WORD_NS = '{http://schemas.openxmlformats.org/wordprocessingml/2006/main}'
 HEADER = re.compile(r'^ {0,3}(#{1,6})\s+(.*\S)\s*$')
 FENCE = re.compile(r'^ {0,3}(`{3,}|~{3,})')
-TABLE_DIVIDER = re.compile(r'^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$')
+TABLE_DIVIDER = re.compile(r'^(?=.*\|)\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|?\s*$')
+_TABLE_PIPE = re.compile(r'(?<!\\)(?:\\\\)*\|')
 _SENTENCE_END = re.compile(r'''(?:[。！？；!?;]+|\.(?!\S))[”’」』）\]"']*\s*|\n+''')
 
 
@@ -64,7 +67,10 @@ def _markdown_blocks(markdown):
         if (header := HEADER.fullmatch(line)):
             level = len(header[1])
             stack = [(depth, title) for depth, title in stack if depth < level]
-            stack.append((level, f'{header[1]} {header[2]}'))
+            title_text = header[2]
+            if len(title_text) > 120:
+                title_text = title_text[:117] + '...'
+            stack.append((level, f'{header[1]} {title_text}'))
             continue
         prefix = '\n'.join(title for _, title in stack)
         block = [line]
@@ -215,6 +221,102 @@ def _structured_chunks(lines, render, render_line, fits, *, split_long_lines):
         yield render(pending)
 
 
+def _table_cells(line):
+    line = line.strip()
+    pipes = [match.end() - 1 for match in _TABLE_PIPE.finditer(line)]
+    edges = [-1, *pipes, len(line)]
+    if pipes and pipes[0] == 0:
+        edges.pop(0)
+    if pipes and pipes[-1] == len(line) - 1:
+        edges.pop()
+    return [line[left + 1:right].strip() for left, right in zip(edges, edges[1:])]
+
+
+def _table_row(cells):
+    return '| ' + ' | '.join(cells) + ' |'
+
+
+def _table_chunks(lines, decorate, count, max_tokens, *, split_long_lines):
+    header, divider = lines[:2]
+    rows = lines[2:]
+
+    def fits(text):
+        return count(text) <= max_tokens
+
+    def render(body):
+        return decorate('\n'.join([header, divider, *body]))
+
+    cells = _table_cells(header)
+    columns = len(cells)
+
+    def render_cell(index, text):
+        return render([_table_row([''] * index + [text] + [''] * (columns - index - 1))])
+
+    if split_long_lines and not (fits(render([])) and (not rows or fits(render_cell(0, '中')))):
+        def compact(size):
+            return _table_row([cell if len(cell) <= size else cell[:size].rstrip('\\') + '…' for cell in cells])
+
+        # Reserve room for row content when truncating a header with long cells.
+        header = compact(0)
+        if not (fits(render([])) and (not rows or fits(render_cell(0, '中')))):
+            # A very wide table can exceed the budget with only delimiters. Keep
+            # its values searchable without requiring that impossible framing.
+            yield from _split_text('\n'.join([lines[0], *rows]), decorate, fits, allow_character_split=True)
+            return
+
+        header_budget = max(count(render([])), max_tokens // 2) if rows else max_tokens
+
+        def header_fits(size):
+            nonlocal header
+            header = compact(size)
+            return count(render([])) <= header_budget and (not rows or fits(render_cell(0, '中')))
+
+        header = compact(_last_fitting(0, max(map(len, cells), default=0), header_fits))
+
+    if not rows:
+        if not fits(render([])):
+            raise ValueError('Markdown heading, code fence or table header exceeds the token gate')
+        yield render([])
+        return
+
+    pending = []
+    for row in rows:
+        if pending and not fits(render([*pending, row])):
+            yield render(pending)
+            pending.clear()
+        if fits(render([row])):
+            pending.append(row)
+        else:
+            row_cells = _table_cells(row)
+            if len(row_cells) != columns:
+                yield from _split_text(row, decorate, fits, allow_character_split=split_long_lines)
+                continue
+            longest = max(range(columns), key=lambda index: count(row_cells[index]))
+
+            def render_with_other_cells(part):
+                return render([_table_row([*row_cells[:longest], _escape_cell(part), *row_cells[longest + 1:]])])
+
+            if split_long_lines and fits(render_with_other_cells('中')):
+                text = re.sub(r'\\([\\|])', r'\1', row_cells[longest])
+                yield from (render_with_other_cells(part) for part in _split_text(
+                    text, render_with_other_cells, fits, allow_character_split=True,
+                ))
+                continue
+            for index, cell in enumerate(row_cells):
+                if not cell:
+                    continue
+                text = re.sub(r'\\([\\|])', r'\1', cell)
+
+                def render_part(part):
+                    return render_cell(index, _escape_cell(part))
+
+                yield from (render_part(part) for part in _split_text(
+                    text, render_part, fits, allow_character_split=split_long_lines,
+                ))
+    if pending:
+        yield render(pending)
+
+
 def chunk_markdown(markdown, token_counter=None, *, max_tokens=MAX_TOKENS, split_long_lines=False, overlap_tokens=0):
     count = token_counter or bge_token_counter()
     if type(max_tokens) is not int or not 1 <= max_tokens <= MAX_TOKENS:
@@ -239,13 +341,8 @@ def chunk_markdown(markdown, token_counter=None, *, max_tokens=MAX_TOKENS, split
 
             chunks.extend(_structured_chunks(lines[1:], render_code, lambda row: render_code([row]), fits,
                                              split_long_lines=split_long_lines))
-        elif kind == 'table' and len(lines) > 2:
-            def render_table(rows):
-                return decorate('\n'.join([*lines[:2], *rows]))
-
-            chunks.extend(_structured_chunks(lines[2:], render_table,
-                                             lambda row: render_table([f'| {row.strip().strip("|")} |']), fits,
-                                             split_long_lines=split_long_lines))
+        elif kind == 'table':
+            chunks.extend(_table_chunks(lines, decorate, count, max_tokens, split_long_lines=split_long_lines))
         elif kind == 'prose' and body:
             if overlap_tokens:
                 spans = overlapping_prose_spans(body, count, render=decorate, max_tokens=max_tokens,
@@ -265,22 +362,221 @@ def decode_text_bytes(data: bytes) -> str:
         return data.decode('gb18030', errors='replace')
 
 
+def _local(element):
+    return element.tag.rsplit('}', 1)[-1]
+
+
+def _escape_cell(text):
+    return text.replace('\\', '\\\\').replace('|', r'\|')
+
+
+def _markdown_table(rows):
+    if not rows:
+        return ''
+    width = max(map(len, rows))
+    if not width:
+        return ''
+    rendered = []
+    for row in rows:
+        cells = [_escape_cell(' '.join(str(value).split())) if value is not None else '' for value in row]
+        rendered.append(_table_row(cells + [''] * (width - len(row))))
+    rendered.insert(1, _table_row(['---'] * width))
+    return '\n'.join(rendered)
+
+
+def _word_paragraph(para):
+    return ''.join(
+        (node.text or '') if _local(node) == 't' else ' '
+        for node in para.iter() if _local(node) in {'t', 'tab', 'br', 'cr'}
+    ).strip()
+
+
 def _extract_docx_markdown(data: bytes, title: str) -> str:
-    from io import BytesIO
     with ZipFile(BytesIO(data)) as archive:
-        xml_bytes = archive.read('word/document.xml')
-    root = ET.fromstring(xml_bytes)
-    lines = [f'# {title}', '']
-    for para in root.iter(f'{_WORD_NS}p'):
-        text = ''.join(node.text or '' for node in para.iter(f'{_WORD_NS}t')).strip()
+        root = ET.fromstring(archive.read('word/document.xml'))
+    body = root.find('{*}body')
+    if body is None:
+        raise ValueError('Word document has no body')
+    blocks = [f'# {title}']
+    for child in body:
+        if _local(child) == 'p':
+            text = _word_paragraph(child)
+            if not text:
+                continue
+            style = child.find('{*}pPr/{*}pStyle')
+            value = next((value for name, value in style.attrib.items()
+                          if name.rsplit('}', 1)[-1] == 'val'), '') if style is not None else ''
+            if match := re.fullmatch(r'Heading([1-6])', value):
+                text = f'{"#" * int(match[1])} {text}'
+            blocks.append(text)
+        elif _local(child) == 'tbl':
+            rows = [
+                [' / '.join(filter(None, map(_word_paragraph, cell.findall('{*}p'))))
+                 for cell in row.findall('{*}tc')]
+                for row in child.findall('{*}tr')
+            ]
+            if len(rows) == 1 and len(rows[0]) == 1 and len(rows[0][0]) > 120:
+                # Word documents often put shell/code blocks inside a 1x1 box table.
+                fence = '~~~~' if '```' in rows[0][0] else '```'
+                blocks.append(f'{fence}text\n{rows[0][0]}\n{fence}')
+            elif table := _markdown_table([row for row in rows if row]):
+                blocks.append(table)
+    return '\n\n'.join(blocks) + '\n'
+
+
+def _sheet_string(element):
+    return ''.join(node.text or '' for path in ('{*}t', '{*}r/{*}t') for node in element.findall(path))
+
+
+def _xlsx_sheets(data):
+    with ZipFile(BytesIO(data)) as archive:
+        workbook = ET.fromstring(archive.read('xl/workbook.xml'))
+        relationships = ET.fromstring(archive.read('xl/_rels/workbook.xml.rels'))
+        targets = {rel.attrib['Id']: rel.attrib['Target'] for rel in relationships
+                   if rel.get('TargetMode') != 'External'}
+        shared = []
+        if 'xl/sharedStrings.xml' in archive.namelist():
+            strings = ET.fromstring(archive.read('xl/sharedStrings.xml'))
+            shared = [_sheet_string(item) for item in strings.findall('{*}si')]
+        for sheet in workbook.findall('{*}sheets/{*}sheet'):
+            relation = next((value for key, value in sheet.attrib.items() if key.endswith('}id')), None)
+            target = targets.get(relation)
+            if target is None:
+                raise ValueError('XLSX sheet relationship is missing')
+            path = posixpath.normpath(posixpath.join('xl', target))
+            root = ET.fromstring(archive.read(path.lstrip('/')))
+            if _local(root) != 'worksheet':
+                continue
+            rows = []
+            for row in root.findall('{*}sheetData/{*}row'):
+                values = []
+                for cell in row.findall('{*}c'):
+                    column = len(values) + 1
+                    if match := re.match(r'^[A-Z]{1,3}(?=\d+$)', cell.get('r', '')):
+                        column = 0
+                        for letter in match[0]:
+                            column = column * 26 + ord(letter) - ord('A') + 1
+                    value = cell.findtext('{*}v', '')
+                    kind = cell.get('t')
+                    if kind == 'inlineStr':
+                        inline = cell.find('{*}is')
+                        value = _sheet_string(inline) if inline is not None else ''
+                    elif kind == 's' and value:
+                        index = int(value)
+                        if not 0 <= index < len(shared):
+                            raise ValueError('Invalid XLSX shared string index')
+                        value = shared[index]
+                    elif kind == 'b' and value:
+                        value = 'TRUE' if value == '1' else 'FALSE'
+                    if not value.strip():
+                        continue
+                    values.extend([''] * (column - len(values)))
+                    values[column - 1] = value
+                rows.append(values)
+            yield sheet.attrib['name'], rows
+
+
+def _extract_xlsx_markdown(data: bytes, title: str) -> str:
+    blocks = [f'# {title}']
+    for name, rows in _xlsx_sheets(data):
+        blocks.append(f'## Sheet: {name}')
+        if table := _markdown_table([row for row in rows if row]):
+            blocks.append(table)
+    return '\n\n'.join(blocks) + '\n'
+
+
+class _HtmlMarkdownParser(HTMLParser):
+    _HEADINGS = {f'h{level}': '#' * level + ' ' for level in range(1, 7)}
+    _BLOCKS = {'p', 'li', 'div', 'section', 'article', 'main', 'blockquote', 'pre', 'ul', 'ol', *_HEADINGS}
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.blocks = []
+        self.parts = []
+        self.prefix = ''
+        self.skip = None
+        self.tables = []
+
+    def _flush(self):
+        text = ' '.join(''.join(self.parts).split())
         if text:
-            lines.append(text)
-            lines.append('')
-    return '\n'.join(lines)
+            self.blocks.append(self.prefix + text)
+        self.parts.clear()
+        self.prefix = ''
+
+    def handle_starttag(self, tag, attrs):
+        if self.skip:
+            return
+        if tag in {'head', 'script', 'style'}:
+            self.skip = tag
+        elif tag == 'table':
+            if not self.tables:
+                self._flush()
+            self.tables.append({'rows': [], 'row': None, 'cell': None})
+        elif self.tables:
+            table = self.tables[-1]
+            if tag == 'tr':
+                self.handle_endtag('tr')
+                table['row'] = []
+            elif tag in {'td', 'th'}:
+                self.handle_endtag('td')
+                if table['row'] is None:
+                    table['row'] = []
+                table['cell'] = []
+            elif tag in self._BLOCKS or tag == 'br':
+                self.handle_data(' ')
+        elif tag in self._BLOCKS:
+            self._flush()
+            self.prefix = self._HEADINGS.get(tag, '- ' if tag == 'li' else '')
+        elif tag == 'br':
+            self.parts.append(' ')
+
+    def handle_endtag(self, tag):
+        if self.skip:
+            if self.skip == tag:
+                self.skip = None
+            return
+        if self.tables:
+            table = self.tables[-1]
+            if tag in {'td', 'th', 'tr', 'table'} and table['cell'] is not None:
+                table['row'].append(''.join(table['cell']))
+                table['cell'] = None
+            if tag in {'tr', 'table'} and table['row'] is not None:
+                table['rows'].append(table['row'])
+                table['row'] = None
+            if tag == 'table':
+                self.tables.pop()
+                if self.tables:
+                    self.handle_data(' ' + ' / '.join(' '.join(row) for row in table['rows']) + ' ')
+                elif markdown := _markdown_table(table['rows']):
+                    self.blocks.append(markdown)
+        elif tag in self._BLOCKS:
+            self._flush()
+
+    def handle_data(self, data):
+        if self.skip:
+            return
+        if not self.tables:
+            self.parts.append(data)
+        elif (cell := self.tables[-1]['cell']) is not None:
+            cell.append(data)
+
+    def close(self):
+        super().close()
+        self.skip = None
+        while self.tables:
+            self.handle_endtag('table')
+        self._flush()
+
+
+def _extract_html_markdown(data: bytes, title: str) -> str:
+    parser = _HtmlMarkdownParser()
+    parser.feed(decode_text_bytes(data))
+    parser.close()
+    return '\n\n'.join([f'# {title}', *parser.blocks]) + '\n'
 
 
 def _extract_pdf_markdown(data: bytes, title: str) -> str:
-    from io import BytesIO
     from pypdf import PdfReader
     reader = PdfReader(BytesIO(data))
     lines = [f'# {title}', '']
@@ -303,6 +599,10 @@ def source_to_markdown(relative: str, data: bytes) -> str:
         return _extract_docx_markdown(data, relative)
     if suffix == '.pdf':
         return _extract_pdf_markdown(data, relative)
+    if suffix == '.xlsx':
+        return _extract_xlsx_markdown(data, relative)
+    if suffix in {'.html', '.htm'}:
+        return _extract_html_markdown(data, relative)
     text = decode_text_bytes(data).replace('\r\n', '\n').replace('\r', '\n')
     if suffix in CODE_FENCE_BY_SUFFIX:
         lang = CODE_FENCE_BY_SUFFIX[suffix]
@@ -324,6 +624,8 @@ class IngestPipeline:
         manifest = json.loads(self.manifest.read_text(encoding='utf-8'))
         if manifest['version'] != 1 or not isinstance(manifest['files'], dict):
             raise ValueError('unsupported manifest')
+        for entry in manifest['files'].values():
+            entry.setdefault('chunking_revision', manifest.get('chunking_revision'))
         return manifest
 
     def _write(self, manifest):
@@ -346,7 +648,7 @@ class IngestPipeline:
         try:
             markdown = source_to_markdown(relative, data)
             texts = chunk_markdown(markdown, self.token_counter, split_long_lines=split_long_lines)
-        except (UnicodeError, ValueError, KeyError, ET.ParseError) as error:
+        except (UnicodeError, ValueError, KeyError, ET.ParseError, BadZipFile) as error:
             raise ValueError(f'{relative}: {error}') from error
         return [{'id': hashlib.sha256(f'{CHUNKING_REVISION}\0{relative}\0{digest}\0{i}'.encode()).hexdigest(),
                  'source': relative, 'text': text} for i, text in enumerate(texts)]
@@ -378,8 +680,8 @@ class IngestPipeline:
             files = dict(manifest['files'])
             digest = hashlib.sha256(data).hexdigest()
             old = files.get(relative)
-            same_chunking = manifest.get('chunking_revision') == CHUNKING_REVISION
-            if same_chunking and old and old.get('sha256') == digest:
+            if ('chunking_revision' in manifest and old and old.get('chunking_revision') == CHUNKING_REVISION
+                    and old.get('sha256') == digest):
                 return {'added': 0, 'modified': 0, 'unchanged': 1, 'chunks': len(old.get('chunk_ids', ())), 'kb_epoch': None}
             rows = self._rows(relative, data, digest, split_long_lines)
             if not rows:
@@ -391,7 +693,8 @@ class IngestPipeline:
                 self.backend.delete_docs(delete)
             self._sync_sidecar(rows, delete)
             from datetime import UTC, datetime
-            files[relative] = {'sha256': digest, 'chunk_ids': ids, 'updated_at': datetime.now(UTC).isoformat()}
+            files[relative] = {'sha256': digest, 'chunk_ids': ids, 'chunking_revision': CHUNKING_REVISION,
+                               'updated_at': datetime.now(UTC).isoformat()}
             epoch = self.increment_epoch()
             self._write({'version': 1, 'chunking_revision': CHUNKING_REVISION, 'files': files})
             return {'added': 0 if old else 1, 'modified': 1 if old else 0, 'unchanged': 0, 'chunks': len(rows), 'kb_epoch': epoch}
@@ -424,19 +727,19 @@ class IngestPipeline:
     def _apply(self, source, dry_run, split_long_lines, prune_missing):
         manifest = self._read()
         previous = manifest['files']
-        same_chunking = manifest.get('chunking_revision') == CHUNKING_REVISION
         current, upsert, delete = {}, [], []
         stats = dict(added=0, modified=0, deleted=0, unchanged=0, chunks=0, kb_epoch=None)
         for relative, data in self._sources(source):
             digest = hashlib.sha256(data).hexdigest()
             old = previous.get(relative)
-            if same_chunking and old and old['sha256'] == digest:
+            if ('chunking_revision' in manifest and old and old.get('chunking_revision') == CHUNKING_REVISION
+                    and old['sha256'] == digest):
                 current[relative] = old
                 stats['unchanged'] += 1
                 continue
             rows = self._rows(relative, data, digest, split_long_lines)
             ids = [row['id'] for row in rows]
-            current[relative] = {'sha256': digest, 'chunk_ids': ids}
+            current[relative] = {'sha256': digest, 'chunk_ids': ids, 'chunking_revision': CHUNKING_REVISION}
             upsert.extend(rows)
             if old:
                 retained = set(ids)

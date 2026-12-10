@@ -114,9 +114,9 @@ def prompt_architecture():
     return [
         {
             'id': 'dsh-presets',
-            'channels': ['Web', 'SDK', 'Feishu', 'Tieba'],
+            'channels': ['Web', 'SDK', 'DSH IM', 'Tieba'],
             'sources': ['@deepseek-ai/dsh-persona', 'OAK MCP runtime_switches.custom_persona_prompt'],
-            'summary': 'DSH 通过 @deepseek-ai/dsh-persona 载入基础提示词。受信的私有 MCP 会话可从 runtime_switches 获取管理员配置的 custom_persona_prompt。贴吧只读入口继续使用公开预设和公开 MCP。',
+            'summary': 'DSH 通过 @deepseek-ai/dsh-persona 载入基础提示词。受信的私有 MCP 会话可从 runtime_switches 获取管理员配置的 custom_persona_prompt。DSH IM 按渠道和会话作用域调用记忆服务。贴吧只读入口使用公开预设和公开 MCP。',
         },
         {
             'id': 'independent-channel-service',

@@ -13,6 +13,7 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from admin_panel.channel_hub import channel_console_call
+from mcp_hub.context_cache import estimate_tokens
 from mcp_hub.rag_mem_service import Principal
 
 
@@ -39,13 +40,16 @@ class FeishuMemoryTests(unittest.TestCase):
                 CREATE TABLE messages (id TEXT PRIMARY KEY, group_id TEXT NOT NULL, platform_message_id TEXT NOT NULL,
                                        sender_id TEXT NOT NULL, sender_name TEXT NOT NULL, sent_at INTEGER NOT NULL,
                                        received_at INTEGER NOT NULL, text TEXT NOT NULL);
-                INSERT INTO groups VALUES ('uuid1', 'feishu', 'oc_work'), ('uuid2', 'qq', 'oc_other');
+                INSERT INTO groups VALUES ('uuid1', 'feishu', 'oc_work'), ('uuid2', 'qq', '100123'),
+                                          ('uuid3', 'telegram', '-100123'), ('uuid4', 'tieba', 'oc_public');
             ''')
         self.memory = self.open_memory()
         self.addCleanup(lambda: self.memory.close())
 
-    def open_memory(self):
-        return feishu.FeishuMemory(self.root / 'oak', self.history, owners=('ou_lin',), ask=self.fake_model)
+    def open_memory(self, *, cross_group_owner_recall=False):
+        return feishu.FeishuMemory(self.root / 'oak', self.history,
+                                   owners=('feishu:ou_lin', 'qq:10001'), ask=self.fake_model,
+                                   cross_group_owner_recall=cross_group_owner_recall)
 
     def fake_model(self, _system, prompt, **_):
         self.calls.append(prompt)
@@ -73,8 +77,11 @@ class FeishuMemoryTests(unittest.TestCase):
 
     def test_wal_poll_resumes_deduplicates_and_captures_late_arrivals(self):
         self.add_history('a', '收到')
-        self.add_history('other', '不应收录部署规则', group='uuid2')
-        self.assertEqual(self.memory.poll_history(), 1)
+        self.add_history('other', '收到', group='uuid2')
+        self.add_history('public', '不应收录部署规则', group='uuid4')
+        self.assertEqual(self.memory.poll_history(), 2)
+        self.assertEqual(self.memory.engine.status()['qq:group:100123']['pending'], 1)
+        self.assertNotIn('tieba:group:oc_public', self.memory.engine.status())
         key = 'feishu:group:oc_work'
         self.assertEqual(self.memory.extract({'chatId': key})['written'], 0)
         self.assertEqual(self.calls, [])
@@ -94,6 +101,61 @@ class FeishuMemoryTests(unittest.TestCase):
         self.assertEqual(self.memory.engine.status()[key]['pending'], 0)
         self.assertIn('蓝绿部署', self.memory.recall({**GROUP, 'chatType': 'thread', 'query': '部署'})['context'])
         self.assertEqual(self.memory.recall({**GROUP, 'chatId': 'oc_other', 'query': '部署'})['context'], '')
+
+    def test_owner_work_recall_across_channels_and_sessions(self):
+        self.memory.close()
+        self.memory = self.open_memory(cross_group_owner_recall=True)
+        self.add_history('work', '蓝绿部署')
+        self.add_history('telegram', '蓝绿部署', group='uuid3')
+        self.assertEqual(self.memory.poll_history(), 2)
+        self.assertEqual(self.memory.extract({})['written'], 2)
+        service = self.memory.service
+        owner = Principal('oak_operator', 'operator')
+        service.memory_remember(owner, '部署交接记录', zone='handoff')
+        service.memory_remember(owner, '部署架构决策', zone='personal')
+        service.memory_remember(owner, '私下喜欢蓝色主题', zone='personal', deep=True)
+
+        response = self.memory.recall({**GROUP, 'chatId': 'oc_other', 'sessionId': 'work-b', 'query': '部署'})
+        context = response['context']
+        self.assertIn('[跨群工作记忆 · feishu:oc_work]', context)
+        self.assertIn('[所属人工作记忆 · 交接]', context)
+        self.assertIn('[所属人工作记忆 · 个人]', context)
+        self.assertLessEqual(estimate_tokens(response['ownerContext']), 600)
+        self.assertLessEqual(estimate_tokens(context), 1400)
+        self.assertNotIn('蓝色主题', context)
+        self.assertEqual(self.memory.recall({**GROUP, 'chatId': 'oc_other', 'senderId': 'ou_guest',
+                                             'sessionId': 'work-b', 'query': '部署'}), {'context': ''})
+        guest = {'channel': 'telegram', 'chatType': 'direct', 'senderId': 'ou_lin', 'sessionId': 'dm-b', 'query': '部署'}
+        self.assertEqual(self.memory.recall(guest), {'context': ''})
+        self.assertEqual(self.memory.recall({**OWNER, 'senderId': 'ou_guest', 'chatId': 'ou_lin', 'query': '部署'}),
+                         {'context': ''})
+        self.assertIn('蓝绿部署', self.memory.recall({**OWNER, 'sessionId': 'owner-dm', 'query': '部署'})['context'])
+        self.assertIn('蓝绿部署', self.memory.recall({**guest, 'chatType': 'thread', 'chatId': '-100123'})['context'])
+
+    def test_legacy_feishu_watermark_does_not_skip_new_channels(self):
+        self.add_history('old-feishu', '收到', arrived=1764633601000)
+        self.assertEqual(self.memory.poll_history(), 1)
+        self.add_history('older-telegram', '蓝绿部署', group='uuid3')
+        with self.memory._db() as db:
+            db.execute('DELETE FROM sync_watermarks WHERE source != ?', (self.history.resolve().as_uri(),))
+        self.memory.close()
+        self.memory = self.open_memory()
+        self.assertEqual(self.memory.poll_history(), 1)
+        self.assertEqual(self.memory.poll_history(), 0)
+        overview = self.memory.console('overview', {})
+        self.assertEqual(overview['platform'], 'im')
+        self.assertEqual([row['chatId'] for row in overview['chats']], ['feishu:group:oc_work', 'telegram:group:-100123'])
+        rows = self.memory.console('read', {'chatId': 'telegram:group:-100123'})['messages']
+        self.assertEqual([row['text'] for row in rows], ['蓝绿部署'])
+
+    def test_web_compaction_uses_existing_web_principal(self):
+        data = {'channel': 'web', 'chatType': 'direct', 'chatId': 'oak_operator', 'sessionId': 'web-session',
+                'compactionId': 'web-summary', 'summary': '生产数据库迁移改为双写'}
+        self.assertTrue(self.memory.compaction(data)['queued'])
+        self.memory.sync_compactions()
+        items = self.memory.service.memory.list_items('oak_operator', 'personal')
+        self.assertTrue(any('数据库迁移' in item.content for item in items))
+        self.assertEqual(self.memory.recall({**OWNER, 'senderId': 'ou_guest', 'query': '数据库迁移'}), {'context': ''})
 
     def test_auth_http_capture_recall_compaction_restart_and_tools(self):
         base = self.start_http()
@@ -142,6 +204,24 @@ class FeishuMemoryTests(unittest.TestCase):
         self.assertIn('蓝绿部署', self.memory.recall({**GROUP, 'query': '部署'})['context'])
         self.assertEqual(self.memory.recall({**GROUP, 'chatId': 'oc_other', 'query': '部署'})['context'], '')
 
+    def test_enterprise_internal_ip_preserved_when_enabled_while_credentials_redacted(self):
+        with patch.dict(os.environ, {'OAK_ALLOW_INTERNAL_IPS': '1'}):
+            self.add_history('ip1', '工单 SHSJ-900：cell 节点地址 10.20.30.40:8090，password=super-secret-123')
+            self.memory.poll_history()
+
+            def ip_model(_system, prompt, **_):
+                row = json.loads(prompt.splitlines()[3])
+                self.assertIn('10.20.30.40:8090', row['text'])
+                self.assertNotIn('super-secret-123', row['text'])
+                return json.dumps([{'sourceSeq': row['seq'], 'content': 'cell 节点地址为 10.20.30.40:8090',
+                                    'category': 'project', 'importance': 0.9, 'pinned': False}])
+
+            self.memory.engine.ask = ip_model
+            self.assertEqual(self.memory.extract({})['written'], 1)
+            recalled = self.memory.recall({**GROUP, 'query': 'cell 节点地址'})['context']
+            self.assertIn('10.20.30.40:8090', recalled)
+            self.assertNotIn('super-secret-123', recalled)
+
     @unittest.skipUnless(hasattr(socketserver, 'ThreadingUnixStreamServer'), 'Python lacks Unix stream servers')
     def test_admin_socket_overview_extract_and_persistent_settings(self):
         path = self.root / 'admin.sock'
@@ -153,7 +233,7 @@ class FeishuMemoryTests(unittest.TestCase):
         self.memory.poll_history()
         with patch.dict(os.environ, {'OAK_CHANNEL_ADMIN_SOCKET': str(path)}):
             overview = channel_console_call('overview', {})
-            self.assertEqual(overview['platform'], 'feishu')
+            self.assertEqual(overview['platform'], 'im')
             self.assertEqual(overview['chats'][0]['pending'], 1)
             self.assertEqual(channel_console_call('extract', {'chatId': overview['chats'][0]['chat_id']})['written'], 1)
             settings = channel_console_call('save-settings', {'settings': {'aiExtractMinMessages': 3}})

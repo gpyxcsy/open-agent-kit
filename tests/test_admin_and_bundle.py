@@ -918,6 +918,37 @@ class AdminTests(unittest.TestCase):
         self.assertEqual(sdata['child_chunks'], 3)
         self.assertEqual(sdata['work_count'], 2)
 
+    def test_corpus_probe_requires_admin_and_returns_timed_evidence(self):
+        url = '/api/corpus/probe'
+        body = {'query': 'Where is the scheduler deployed?'}
+        text = 'Deployment evidence. ' * 100
+        backend = Mock()
+        backend.retrieve_docs.return_value = [SimpleNamespace(source='ops/scheduler.docx', score=.987654,
+                                                              parent_id='section-a', text=text)]
+        service = SimpleNamespace(document_backend=backend, document_namespace='enterprise-docs')
+        client = TestClient(create_app(self.store, service, admin_token='test-only', gateway_token='test-gateway'))
+        member = {'Authorization': 'Bearer test-gateway', 'Remote-User': 'alice', 'Remote-Groups': 'member'}
+        for headers in ({}, member, {**self.auth, 'Sec-Fetch-Site': 'cross-site'}):
+            denied = client.post(url, headers=headers, json=body)
+            self.assertEqual(denied.status_code, 403)
+            self.assertEqual(denied.headers['Cache-Control'], 'no-store')
+        for invalid in ({'query': ' '}, {'query': 12}, {'limit': 0}, {'limit': 13}, {'limit': '6'}, {'limit': True}):
+            self.assertEqual(client.post(url, headers=self.auth, json={**body, **invalid}).status_code, 422)
+        backend.retrieve_docs.assert_not_called()
+
+        response = client.post(url, headers=self.auth, json=body)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers['Cache-Control'], 'no-store')
+        payload = response.json()
+        self.assertGreaterEqual(payload.pop('elapsed_ms'), 0)
+        self.assertEqual(payload, {'collection': 'enterprise-docs', **body, 'limit': 6, 'count': 1,
+                                   'items': [{'source': 'ops/scheduler.docx', 'score': .9877,
+                                              'parent_id': 'section-a', 'text': text[:1800], 'chars': len(text)}]})
+        backend.retrieve_docs.assert_called_once_with(body['query'], 6)
+        service.document_backend = None
+        empty = client.post(url, headers=self.auth, json={**body, 'limit': 12}).json()
+        self.assertEqual((empty['limit'], empty['count'], empty['items']), (12, 0, []))
+
     def test_enterprise_corpus_upload_list_delete_and_sync(self):
         from unittest.mock import patch
         up = self.client.post(
