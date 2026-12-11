@@ -1927,12 +1927,12 @@ button:disabled { opacity: .62; cursor: wait; }
     </section>
 
     <section id="profiles-board" class="board full" aria-labelledby="profiles-title" hidden>
-      <div class="block-head"><p class="eyebrow">PROFILES</p><h2 id="profiles-title">用户档案</h2></div>
+      <div class="block-head"><p class="eyebrow">PROFILES &amp; NICKNAMES</p><h2 id="profiles-title">用户档案与特定回复昵称</h2><p class="lede">为 Web 账号（如 <code>oak_operator</code>）或飞书/IM 成员（如 <code>ou_xxx</code> 或 <code>feishu-ou_xxx</code>）绑定专属称呼与回复语气，群聊和私聊自动按发言人切换昵称。</p></div>
       <form id="profile" class="stack">
         <div class="fields">
-          <label>用户 ID<input name="user_id" required pattern="[A-Za-z0-9_\-]{1,128}"></label>
-          <label>显示名称<input name="display_name" required maxlength="128"></label>
-          <label>风格备注<input name="style_note" maxlength="500"></label>
+          <label>用户 ID（如 oak_operator 或 ou_xxx）<input name="user_id" required pattern="[A-Za-z0-9_\-]{1,128}"></label>
+          <label>特定回复昵称<input name="display_name" required maxlength="128" placeholder="如：肖工、亮哥"></label>
+          <label>风格备注<input name="style_note" maxlength="500" placeholder="如：回复开头用「肖工，…」且结论先行"></label>
         </div>
         <div class="actions"><button type="submit">保存档案</button><button type="button" class="secondary" id="profiles-reload">刷新档案</button></div>
       </form>
@@ -1993,7 +1993,7 @@ const memoryPageSize = 5;
 let viewRevision = 0;
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 const sectionNames = new Map([
-  ['guide', '使用指引'], ['config', '运行配置'], ['grants', '渠道授权'], ['profiles', '用户档案'],
+  ['guide', '使用指引'], ['config', '运行配置'], ['grants', '渠道授权'], ['profiles', '昵称档案'],
   ['vault', '记忆库'], ['philosophy', '语料入库'], ['corpus-docs', '文档管理'], ['drafts', '外部草稿'], ['access', '个人授权'],
 ]);
 const stageDescriptions = new Map([
@@ -3111,7 +3111,7 @@ async function connect() {
     ['config', admin && capabilities.config, loadConfig],
     ['guide', admin && capabilities.config],
     ['grants', false],
-    ['profiles', false],
+    ['profiles', admin && capabilities.profiles_all, loadProfiles],
     ['drafts', (admin || me.role === 'reviewer') && capabilities.drafts, loadDrafts],
     ['access', me.role === 'member' && capabilities.self_access, loadAccess],
   ];

@@ -14,7 +14,7 @@ import subprocess
 from tempfile import NamedTemporaryFile
 
 
-_MARKER = '/* OAK Feishu card UI v1 */'
+_MARKER = '/* OAK Feishu card UI v2 */'
 # These delimiters are from the bundle pinned in setup_feishu_vm2.sh. Keep the
 # patch inside the Feishu card renderers and bridge in this multi-channel bundle.
 _CARD_START = 'function II(n){return{tag:"plain_text",content:String(n)}}'
@@ -23,6 +23,32 @@ _BRIDGE_START = 'var RT=class{#e;#t;#A;#r;#a;#l;#n;#g;'
 _BRIDGE_END = 'import{spawn as AXe}from"node:child_process"'
 _CONTEXT_NOTICE = re.compile(r'已注入会话上下文|\\u5DF2\\u6CE8\\u5165\\u4F1A\\u8BDD\\u4E0A\\u4E0B\\u6587', re.IGNORECASE)
 _DECORATIONS = '⚙📋🛠💭🤖🧠📂💬📊📖🆕⏹📐🧹🗄➕✏🔧📎⏳🔄✅❌🔐👁🔍🗂🔙▶◀➖❓📦🎮💡🧪⚠👤▸'
+
+_FEISHU_HELPERS = r'''const _oakFeishuNames=new Map;
+async function _oakResolveFeishuSender(client,event){
+  const sid=event?.sender?.sender_id?.open_id||event?.sender?.sender_id?.user_id||"";
+  if(!sid||event?.sender?.sender_type==="app")return null;
+  if(_oakFeishuNames.has(sid))return _oakFeishuNames.get(sid);
+  const mid=event?.message?.message_id;
+  if(!mid||typeof client?.im?.v1?.message?.get!=="function")return null;
+  try{
+    const res=await Promise.race([
+      client.im.v1.message.get({path:{message_id:mid},params:{with_sender_name:!0,user_id_type:"open_id"}}),
+      new Promise((_,rej)=>setTimeout(()=>rej(new Error("timeout")),1500))
+    ]);
+    const item=(Array.isArray(res?.data?.items)?res.data.items:[]).find(x=>x?.message_id===mid)||res?.data?.items?.[0];
+    const name=typeof item?.sender?.sender_name==="string"?item.sender.sender_name.trim():"";
+    if(name){
+      if(_oakFeishuNames.size>=1000)_oakFeishuNames.delete(_oakFeishuNames.keys().next().value);
+      _oakFeishuNames.set(sid,name);
+      return name;
+    }
+  }catch{}
+  return null;
+}
+function _oakCachedFeishuSender(sid){return sid&&_oakFeishuNames.get(sid)||void 0;}
+const _oakAckText=()=>process.env.OAK_FEISHU_ACK_TEXT||"已收到，正在思考中…";
+'''
 
 
 def _spelling(char):
@@ -97,12 +123,49 @@ def _patch_bridge(bridge):
     if bridge.count(tool_marker) != 2:
         raise ValueError('Unsupported dsh-im bundle: tool summary anchors changed')
     bridge = bridge.replace(tool_marker, r'`\u2022 ${hm(t.name)')
-    return _clean_labels(bridge)
+
+    # 1. Resolve Feishu sender display name (cached per open_id) during accept() / #st(),
+    #    attach to group history & contextSource payloads so the model + WAL always know who spoke.
+    bridge = _replace_one(
+        bridge,
+        'accept(t){if(!this.#l||t?.message?.chat_type!=="group")return this.#st(t);let o=cm({...t,message:{...t.message,mentions:[]}},this.#e),a={...o,kind:"group",senderId:sc(t),senderIsBot:I1(t)};',
+        'accept(t){return _oakResolveFeishuSender(this.#e,t).then(sn=>{if(!this.#l||t?.message?.chat_type!=="group")return this.#st(t);let o=cm({...t,message:{...t.message,mentions:[]}},this.#e),a={...o,kind:"group",senderId:sc(t),...(sn?{contextSource:()=>({senderName:sn})}:{}),senderIsBot:I1(t)};',
+        'Feishu accept()',
+    )
+    bridge = _replace_one(
+        bridge,
+        'return Zs(this.#l,a,{channel:"feishu",scope:this.#n,groupId:t.message.chat_id,messageId:t.message.message_id,sentAt:Number(t.message.create_time),type:t.message.message_type,text:o.content,threadId:t.message.thread_id,replyToMessageId:t.message.parent_id,capability:"\\u9700\\u6388\\u6743 im:message.group_msg\\uFF1B\\u6388\\u6743\\u91C7\\u96C6\\u4E0D\\u6539\\u53D8\\u7FA4\\u56DE\\u590D\\u6A21\\u5F0F\\u3002"},{logger:this.#b}).then(()=>(t.groupHistory=a.groupHistory,this.#st(t)))}',
+        'return Zs(this.#l,a,{channel:"feishu",scope:this.#n,groupId:t.message.chat_id,messageId:t.message.message_id,sentAt:Number(t.message.create_time),type:t.message.message_type,text:o.content,threadId:t.message.thread_id,replyToMessageId:t.message.parent_id,capability:"\\u9700\\u6388\\u6743 im:message.group_msg\\uFF1B\\u6388\\u6743\\u91C7\\u96C6\\u4E0D\\u6539\\u53D8\\u7FA4\\u56DE\\u590D\\u6A21\\u5F0F\\u3002"},{logger:this.#b}).then(()=>(t.groupHistory=a.groupHistory,this.#st(t)))})}',
+        'Feishu accept() tail',
+    )
+    if bridge.count('senderId:sc(t),chatId:t.message.chat_id,threadId:t.message.thread_id') != 3:
+        raise ValueError('Unsupported dsh-im bundle: contextSource senderId anchors changed')
+    bridge = bridge.replace(
+        'senderId:sc(t),chatId:t.message.chat_id,threadId:t.message.thread_id',
+        'senderId:sc(t),senderName:_oakCachedFeishuSender(sc(t)),chatId:t.message.chat_id,threadId:t.message.thread_id',
+    )
+
+    # 2. In answer-only mode (tools/thinking/narration hidden), send a crisp instant ack reply first.
+    bridge = _replace_one(
+        bridge,
+        'async#hr(t,o,a,{onAskComplete:e}={}){this.#$t(o);let i=t.message.chat_id,A=t.message.message_id,r=a.content,s=!1,c=q=>{s||(s=!0,g.onAskComplete?.(q),this.#eA(o),e?.())},g=await this.#pA(t,o,a),',
+        'async#hr(t,o,a,{onAskComplete:e}={}){this.#$t(o);let i=t.message.chat_id,A=t.message.message_id,r=a.content,s=!1,c=q=>{s||(s=!0,g.onAskComplete?.(q),this.#eA(o),e?.())},_oakRc=vc(this.#A.currentReplyContent?.()),_oakAck=(!_oakRc.narration&&!_oakRc.tools&&!_oakRc.thinking&&!o.startsWith("session-"))?this.#v(i,_oakAckText(),{replyTo:A}).catch(()=>{}):Promise.resolve(),g=await this.#pA(t,o,a),',
+        'Feishu #answerWithStepPush instant ack',
+    )
+    bridge = _replace_one(
+        bridge,
+        'K=await co({onNotice:q=>this.#v(i,q,{replyTo:A})',
+        'await _oakAck;K=await co({onNotice:q=>this.#v(i,q,{replyTo:A})',
+        'Feishu #answerWithStepPush ack await',
+    )
+    return _FEISHU_HELPERS + _clean_labels(bridge)
 
 
 def patch_bundle(source):
     if source.startswith(_MARKER):
         return source
+    if source.startswith('/* OAK Feishu card UI v1 */'):
+        raise ValueError('Please restore the .bak-orig backup before applying v2 patch')
     source = _patch_section(source, _CARD_START, _CARD_END, _patch_cards)
     source = _patch_section(source, _BRIDGE_START, _BRIDGE_END, _patch_bridge)
     return _MARKER + '\n' + source

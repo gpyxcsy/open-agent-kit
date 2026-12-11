@@ -6,7 +6,7 @@ import { apply } from '../dsh-bundle/open-agent-kit/feishu-memory.js'
 const session = { id: 'feishu-session' }
 const conversation = { channel: 'feishu', chatType: 'dm', senderId: 'ou_lin', chatId: null }
 const input = { id: 'input', role: 'user', source: { kind: 'user', rpcId: 'feishu-12345678-1234-1234-1234-123456789012' },
-  content: [{ type: 'text', text: '<dsh_im_source>{"channel":"feishu"}</dsh_im_source>\n\n部署流程？' }] }
+  content: [{ type: 'text', text: '<dsh_im_source>{"channel":"feishu","senderId":"ou_lin","senderName":"小林"}</dsh_im_source>\n\n部署流程？' }] }
 
 test('Feishu host prepends recall once, captures final turns and scopes MCP tools', async (t) => {
   const requests = []
@@ -14,8 +14,10 @@ test('Feishu host prepends recall once, captures final turns and scopes MCP tool
     const chunks = []
     for await (const chunk of req) chunks.push(chunk)
     requests.push([req.url, JSON.parse(Buffer.concat(chunks).toString()), req.headers.authorization])
-    const result = req.url === '/recall' ? { context: '已知记忆' } : req.url === '/tool'
-      ? { value: { decision: 'recalled' }, content: [{ type: 'text', text: 'scoped' }] } : {}
+    const result = req.url === '/recall'
+      ? { context: '已知记忆', speakerPrompt: '当前发言人称呼：林工' }
+      : req.url === '/tool'
+        ? { value: { decision: 'recalled' }, content: [{ type: 'text', text: 'scoped' }] } : {}
     res.setHeader('Content-Type', 'application/json')
     res.end(JSON.stringify(result))
   })
@@ -42,7 +44,9 @@ test('Feishu host prepends recall once, captures final turns and scopes MCP tool
   assert.equal(await step(1, { id: 'web-session' }), decision)
   const out = await step(1)
   assert.equal(out.messages[0].source.kind, 'plugin:oak-feishu-memory')
-  assert.equal(out.messages[1], input)
+  assert.equal(out.messages[0].content[0].text, '当前发言人称呼：林工')
+  assert.equal(out.messages[1].source.kind, 'plugin:oak-feishu-memory')
+  assert.equal(out.messages[2], input)
   assert.equal(out.startsRequestSeries, true)
   const event = (type, data, surfaceOp) => listeners.get('session/event')(session, { type, data, surfaceOp, time: 100000 })
   event('turn/start', { turn: 1 })

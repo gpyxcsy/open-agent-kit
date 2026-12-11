@@ -127,7 +127,7 @@ class FeishuMemoryTests(unittest.TestCase):
                                              'sessionId': 'work-b', 'query': '部署'}), {'context': ''})
         guest = {'channel': 'telegram', 'chatType': 'direct', 'senderId': 'ou_lin', 'sessionId': 'dm-b', 'query': '部署'}
         self.assertEqual(self.memory.recall(guest), {'context': ''})
-        self.assertEqual(self.memory.recall({**OWNER, 'senderId': 'ou_guest', 'chatId': 'ou_lin', 'query': '部署'}),
+        self.assertEqual(self.memory.recall({**OWNER, 'senderId': 'ou_guest', 'senderName': '', 'chatId': 'ou_lin', 'query': '部署'}),
                          {'context': ''})
         self.assertIn('蓝绿部署', self.memory.recall({**OWNER, 'sessionId': 'owner-dm', 'query': '部署'})['context'])
         self.assertIn('蓝绿部署', self.memory.recall({**guest, 'chatType': 'thread', 'chatId': '-100123'})['context'])
@@ -155,7 +155,7 @@ class FeishuMemoryTests(unittest.TestCase):
         self.memory.sync_compactions()
         items = self.memory.service.memory.list_items('oak_operator', 'personal')
         self.assertTrue(any('数据库迁移' in item.content for item in items))
-        self.assertEqual(self.memory.recall({**OWNER, 'senderId': 'ou_guest', 'query': '数据库迁移'}), {'context': ''})
+        self.assertEqual(self.memory.recall({**OWNER, 'senderId': 'ou_guest', 'senderName': '', 'query': '数据库迁移'}), {'context': ''})
 
     def test_auth_http_capture_recall_compaction_restart_and_tools(self):
         base = self.start_http()
@@ -170,6 +170,11 @@ class FeishuMemoryTests(unittest.TestCase):
         service = self.memory.service
         service.memory_remember(Principal('oak_operator', 'operator'), '个人终端使用深色主题', deep=True)
         self.assertIn('深色主题', self.post(base, '/recall', {**OWNER, 'query': '终端主题'})['context'])
+        self.memory.service.config_store.upsert_profile('feishu-ou_lin', '林工', '回复称呼林工，结论先行')
+        speaker_res = self.post(base, '/recall', {**GROUP, 'senderId': 'ou_lin', 'senderName': '小林', 'query': '部署'})
+        self.assertIn('当前发言人称呼：林工', speaker_res.get('speakerPrompt', ''))
+        self.assertIn('平台名：小林', speaker_res.get('speakerPrompt', ''))
+        self.assertIn('回复称呼林工，结论先行', speaker_res.get('speakerPrompt', ''))
         guest = {**OWNER, 'senderId': 'ou_guest'}
         self.assertEqual(self.post(base, '/recall', {**guest, 'query': '终端主题'})['context'], '')
         tool_args = {'tool': 'memory_recall', 'arguments': {'query': '终端主题', 'include_pinned': True}}
