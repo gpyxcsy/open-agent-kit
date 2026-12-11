@@ -234,6 +234,10 @@ class ConsolidationTests(unittest.TestCase):
         self.assertEqual(len(memory.list_items('alice', 'ops')), 1)
         memory.upsert(item('DNS 排障改用日志'))
         self.assertEqual(len(memory.list_items('alice', 'ops')), 2)
+        ver = memory.upsert(item('生产环境版本是 1.8'))
+        res = memory.upsert(item('生产环境从 1.8 升到 2.0 了'))
+        self.assertEqual(res.memory_id, ver.memory_id)
+        self.assertEqual(len(memory.list_items('alice', 'ops')), 3)
 
     def test_custom_reconciler_scope_and_delete_then_insert(self):
         for client in (None, Mem0Double()):
