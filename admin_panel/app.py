@@ -697,7 +697,7 @@ def create_app(store=None, service=None, *, admin_token=None, gateway_token=None
                     milvus_rows = int(raw_stats['row_count'])
             except Exception:
                 pass
-        child_count = milvus_rows if milvus_rows is not None else max(parent_stats['chunks'], manifest_chunks)
+        child_count = manifest_chunks or parent_stats['chunks'] or (milvus_rows if milvus_rows is not None else 0)
         work_count = max(parent_stats['works'], manifest_works)
         return JSONResponse({
             'collection': collection,
@@ -710,13 +710,18 @@ def create_app(store=None, service=None, *, admin_token=None, gateway_token=None
         }, headers=_NO_STORE)
 
     def _active_corpus_pipeline():
+        from mcp_hub.parent_store import PARENT_STORE_FILENAME, ParentStore
         from pipelines.ingest_pipeline import ENTERPRISE_EXTENSIONS, IngestPipeline
         data_root = Path(os.getenv('OAK_DATA_DIR', str(Path(store.path).parent))).resolve()
         collection = os.getenv('OAK_DOCS_COLLECTION') or getattr(service, 'document_namespace', DOCS_COLLECTION)
         manifest_name = 'philosophy_manifest.json' if collection == PHILOSOPHY_COLLECTION else 'docs_manifest.json'
         backend = getattr(service, 'document_backend', None)
+        parent_store = None if collection == PHILOSOPHY_COLLECTION or backend is None else ParentStore(
+            getattr(backend, 'parent_store_path', None) or (data_root / PARENT_STORE_FILENAME)
+        )
         return data_root, collection, IngestPipeline(
-            backend, store.increment_epoch, data_root / manifest_name, extensions=ENTERPRISE_EXTENSIONS,
+            backend, store.increment_epoch, data_root / manifest_name,
+            extensions=ENTERPRISE_EXTENSIONS, parent_store=parent_store,
         )
 
     @api.get('/api/corpus/docs', dependencies=admin)
@@ -805,6 +810,7 @@ def create_app(store=None, service=None, *, admin_token=None, gateway_token=None
             upload_file = (data_root / 'docs_uploads' / clean_source).resolve()
             if upload_file.is_relative_to((data_root / 'docs_uploads').resolve()) and upload_file.is_file():
                 upload_file.unlink(missing_ok=True)
+        return JSONResponse({'ok': True, 'collection': collection, **result}, headers=_NO_STORE)
         return JSONResponse({'ok': True, 'collection': collection, **result}, headers=_NO_STORE)
 
     @api.post('/api/corpus/sync', dependencies=admin)

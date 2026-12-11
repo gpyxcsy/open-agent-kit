@@ -356,9 +356,9 @@ class MilvusBackend:
         chunk_ids = [item.chunk_id for item in candidates if item.chunk_id is not None]
         if not chunk_ids:
             return {}
-        # The automatically discovered sidecar belongs to the dedicated philosophy index.
+        # Discover parent_store.sqlite when present next to data_root (supports both philosophy and enterprise corpora).
         store = self.parent_store
-        if store is None and self.docs_collection == PHILOSOPHY_COLLECTION and self.parent_store_path.is_file():
+        if store is None and self.parent_store_path.is_file():
             store = ParentStore(self.parent_store_path, read_only=True)
         if store is None:
             return {}

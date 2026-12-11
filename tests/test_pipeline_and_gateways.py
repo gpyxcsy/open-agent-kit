@@ -263,6 +263,50 @@ class PipelineTests(unittest.TestCase):
             chunks = chunk_markdown(f'```text\n{line}\n```', len, split_long_lines=True)
             self.assertEqual(''.join(chunk.splitlines()[1] for chunk in chunks), line)
 
+    def test_pack_adjacent_prose_and_parent_store_sync(self):
+        from mcp_hub.parent_store import ParentStore
+
+        class Backend:
+            def __init__(self):
+                self.upserted = []
+                self.deleted = []
+
+            def upsert_docs(self, chunks):
+                self.upserted.extend(chunks)
+
+            def delete_docs(self, ids):
+                self.deleted.extend(ids)
+
+        md = '# Section\n\nFirst short line.\n\nSecond short line.\n\nThird short line.\n'
+        packed = chunk_markdown(md, len, max_tokens=160, pack_adjacent=True)
+        self.assertEqual(len(packed), 1)
+        self.assertIn('First short line.\n\nSecond short line.\n\nThird short line.', packed[0])
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            src = root / 'src'
+            src.mkdir()
+            (src / 'doc.md').write_text('# Intro\n\nAlpha.\n\nBeta.\n\nGamma.\n', encoding='utf-8')
+            store = ConfigStore(root / 'config.sqlite')
+            pstore = ParentStore(root / 'parent_store.sqlite')
+            backend = Backend()
+            pipe = IngestPipeline(backend, store.increment_epoch, root / 'manifest.json',
+                                  token_counter=len, parent_store=pstore)
+            stats = pipe.run(src)
+            self.assertEqual(stats['chunks'], 1)
+            resolved = pstore.resolve_parents([backend.upserted[0]['id']])
+            self.assertIn('Alpha.', resolved[backend.upserted[0]['id']][1])
+            self.assertIn('Gamma.', resolved[backend.upserted[0]['id']][1])
+            # Different H2 subsections must not merge into one parent card
+            (src / 'cards.md').write_text('# Nodes\n\n## Node A\n\nHost 10.0.0.1.\n\n## Node B\n\nHost 10.0.0.2.\n', encoding='utf-8')
+            pipe.run(src)
+            card_ids = [r['id'] for r in backend.upserted if r['source'] == 'cards.md']
+            card_parents = pstore.resolve_parents(card_ids)
+            self.assertNotEqual(card_parents[card_ids[0]][0], card_parents[card_ids[1]][0])
+            self.assertNotIn('10.0.0.2', card_parents[card_ids[0]][1])
+            pipe.delete_sources(['doc.md', 'cards.md'])
+            self.assertEqual(pstore.stats()['chunks'], 0)
+
 
 class GatewayTests(unittest.TestCase):
     def setUp(self):

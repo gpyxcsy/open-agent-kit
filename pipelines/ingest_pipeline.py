@@ -19,7 +19,10 @@ from zipfile import BadZipFile, ZipFile
 from mcp_hub.milvus_backend import BGE_MODEL
 
 MAX_TOKENS = 400
-CHUNKING_REVISION = 3
+CHUNKING_REVISION = 4
+_PACK_TARGET_TOKENS = 360
+_PARENT_TARGET_CHARS = 1800
+_PARENT_MAX_CHARS = 2400
 DEFAULT_EXTENSIONS = frozenset({'.md'})
 CODE_FENCE_BY_SUFFIX = {
     '.py': 'python', '.js': 'javascript', '.mjs': 'javascript', '.cjs': 'javascript',
@@ -317,7 +320,8 @@ def _table_chunks(lines, decorate, count, max_tokens, *, split_long_lines):
         yield render(pending)
 
 
-def chunk_markdown(markdown, token_counter=None, *, max_tokens=MAX_TOKENS, split_long_lines=False, overlap_tokens=0):
+def chunk_markdown(markdown, token_counter=None, *, max_tokens=MAX_TOKENS, split_long_lines=False,
+                   overlap_tokens=0, pack_adjacent=False):
     count = token_counter or bge_token_counter()
     if type(max_tokens) is not int or not 1 <= max_tokens <= MAX_TOKENS:
         raise ValueError('max_tokens must be between 1 and 400')
@@ -327,23 +331,49 @@ def chunk_markdown(markdown, token_counter=None, *, max_tokens=MAX_TOKENS, split
     def fits(text):
         return count(text) <= max_tokens
 
+    pack_budget = min(max_tokens, _PACK_TARGET_TOKENS) if pack_adjacent else 0
     chunks = []
+    pending_prefix = None
+    pending_bodies = []
+
+    def flush_pending():
+        nonlocal pending_prefix, pending_bodies
+        if pending_bodies:
+            joined = '\n\n'.join(([pending_prefix] if pending_prefix else []) + pending_bodies)
+            chunks.append(joined)
+            pending_prefix = None
+            pending_bodies = []
+
     for prefix, kind, lines, closer in _markdown_blocks(markdown):
         def decorate(body):
             return '\n\n'.join(part for part in (prefix, body) if part)
 
         body = '\n'.join([*lines, closer] if closer else lines)
         if fits(decorate(body)):
-            chunks.append(decorate(body))
+            if pack_adjacent and kind == 'prose' and body:
+                if pending_bodies and pending_prefix == prefix:
+                    candidate = '\n\n'.join(([prefix] if prefix else []) + [*pending_bodies, body])
+                    if count(candidate) <= pack_budget:
+                        pending_bodies.append(body)
+                        continue
+                flush_pending()
+                pending_prefix = prefix
+                pending_bodies = [body]
+            else:
+                flush_pending()
+                chunks.append(decorate(body))
         elif kind == 'code' and len(lines) > 1:
+            flush_pending()
             def render_code(rows):
                 return decorate('\n'.join([lines[0], *rows, closer]))
 
             chunks.extend(_structured_chunks(lines[1:], render_code, lambda row: render_code([row]), fits,
                                              split_long_lines=split_long_lines))
         elif kind == 'table':
+            flush_pending()
             chunks.extend(_table_chunks(lines, decorate, count, max_tokens, split_long_lines=split_long_lines))
         elif kind == 'prose' and body:
+            flush_pending()
             if overlap_tokens:
                 spans = overlapping_prose_spans(body, count, render=decorate, max_tokens=max_tokens,
                                                  overlap_tokens=overlap_tokens)
@@ -352,6 +382,7 @@ def chunk_markdown(markdown, token_counter=None, *, max_tokens=MAX_TOKENS, split
                 chunks.extend(decorate(part) for part in _split_text(body, decorate, fits, allow_character_split=True))
         else:
             raise ValueError('Markdown heading, code fence or table header exceeds the token gate')
+    flush_pending()
     return chunks
 
 
@@ -611,12 +642,92 @@ def source_to_markdown(relative: str, data: bytes) -> str:
     return f'# {relative}\n\n{text.strip()}\n'
 
 
+def _section_key(chunk_text):
+    headers = []
+    for line in chunk_text.splitlines():
+        if HEADER.fullmatch(line):
+            headers.append(line)
+        elif line.strip():
+            break
+    if len(headers) >= 2:
+        return '\n'.join(headers[:2])
+    return headers[0] if headers else ''
+
+
+def _strip_heading_prefix(chunk_text, shared_prefix=''):
+    lines = chunk_text.splitlines()
+    if shared_prefix:
+        prefix_lines = shared_prefix.splitlines()
+        if lines[:len(prefix_lines)] == prefix_lines:
+            body = '\n'.join(lines[len(prefix_lines):]).strip()
+            return body or chunk_text.strip()
+    index = 0
+    while index < len(lines) and (not lines[index].strip() or HEADER.fullmatch(lines[index])):
+        index += 1
+    body = '\n'.join(lines[index:]).strip()
+    return body or chunk_text.strip()
+
+
+def _build_parent_mappings(relative, rows):
+    """Group consecutive child chunks under the same section (H1+H2) into ~1.8k char parent windows."""
+    if not rows:
+        return []
+    work_id = hashlib.sha256(relative.encode('utf-8')).hexdigest()[:16]
+    groups = []
+    cur_section = None
+    cur_rows = []
+    cur_parts = []
+    cur_len = 0
+
+    def flush():
+        if cur_rows:
+            groups.append((cur_rows[:], '\n\n'.join(cur_parts)))
+
+    for row in rows:
+        section = _section_key(row['text'])
+        if cur_rows and section == cur_section:
+            part = _strip_heading_prefix(row['text'], section)
+            addition = len(part) + 2
+        else:
+            part = row['text'].strip()
+            addition = len(part)
+        if cur_rows and (section != cur_section or cur_len + addition > _PARENT_MAX_CHARS
+                         or (cur_len >= _PARENT_TARGET_CHARS and addition > 200)):
+            flush()
+            cur_rows, cur_parts, cur_len = [], [], 0
+            part = row['text'].strip()
+            addition = len(part)
+        cur_section = section
+        cur_rows.append(row)
+        cur_parts.append(part)
+        cur_len += addition
+    flush()
+
+    mappings = []
+    for index, (group_rows, parent_text) in enumerate(groups):
+        digest_seed = f'{relative}\0{index}\0{group_rows[0]["id"]}'
+        parent_id = hashlib.sha256(digest_seed.encode('utf-8')).hexdigest()[:24]
+        for order, row in enumerate(group_rows):
+            mappings.append({
+                'chunk_id': row['id'],
+                'parent_id': parent_id,
+                'parent_text': parent_text,
+                'work_id': work_id,
+                'source_path': relative,
+                'block_order': order,
+                'title': relative,
+            })
+    return mappings
+
+
 class IngestPipeline:
-    def __init__(self, backend, increment_epoch, manifest, *, token_counter=None, extensions=None):
+    def __init__(self, backend, increment_epoch, manifest, *, token_counter=None, extensions=None,
+                 parent_store=None):
         self.backend, self.increment_epoch = backend, increment_epoch
         self.manifest = Path(manifest).resolve()
         self.token_counter = token_counter
         self.extensions = DEFAULT_EXTENSIONS if extensions is None else frozenset(extensions)
+        self.parent_store = parent_store
 
     def _read(self):
         if not self.manifest.exists():
@@ -647,7 +758,7 @@ class IngestPipeline:
     def _rows(self, relative, data, digest, split_long_lines):
         try:
             markdown = source_to_markdown(relative, data)
-            texts = chunk_markdown(markdown, self.token_counter, split_long_lines=split_long_lines)
+            texts = chunk_markdown(markdown, self.token_counter, split_long_lines=split_long_lines, pack_adjacent=True)
         except (UnicodeError, ValueError, KeyError, ET.ParseError, BadZipFile) as error:
             raise ValueError(f'{relative}: {error}') from error
         return [{'id': hashlib.sha256(f'{CHUNKING_REVISION}\0{relative}\0{digest}\0{i}'.encode()).hexdigest(),
@@ -655,6 +766,13 @@ class IngestPipeline:
 
     def _sync_sidecar(self, upsert, delete):
         """Persist subclass-specific local metadata before committing the manifest."""
+        if self.parent_store is None:
+            return
+        by_source = {}
+        for row in upsert:
+            by_source.setdefault(row['source'], []).append(row)
+        mappings = [item for source, rows in by_source.items() for item in _build_parent_mappings(source, rows)]
+        self.parent_store.sync(mappings, delete)
 
     def list_sources(self):
         manifest = self._read()
@@ -779,6 +897,7 @@ class IngestPipeline:
 
 def main():
     from mcp_hub.mcp_server import build_service, data_dir
+    from mcp_hub.parent_store import PARENT_STORE_FILENAME, ParentStore
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--source-dir', type=Path, required=True)
     parser.add_argument('--manifest', type=Path)
@@ -787,9 +906,11 @@ def main():
                         help='Allow splitting oversized code lines and table rows inside words (default: enabled).')
     args = parser.parse_args()
     service = None if args.dry_run else build_service()
+    manifest_path = args.manifest or data_dir() / 'docs_manifest.json'
+    parent_store = None if args.dry_run else ParentStore(manifest_path.parent / PARENT_STORE_FILENAME)
     pipeline = IngestPipeline(service.document_backend if service else None,
                               service.config_store.increment_epoch if service else None,
-                              args.manifest or data_dir() / 'docs_manifest.json')
+                              manifest_path, parent_store=parent_store)
     try:
         stats = pipeline.run(args.source_dir, dry_run=args.dry_run, split_long_lines=args.split_long_lines)
         print(json.dumps(stats, ensure_ascii=False))
