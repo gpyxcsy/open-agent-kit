@@ -14,7 +14,7 @@ import subprocess
 from tempfile import NamedTemporaryFile
 
 
-_MARKER = '/* OAK Feishu card UI v2 */'
+_MARKER = '/* OAK Feishu card UI v3 */'
 # These delimiters are from the bundle pinned in setup_feishu_vm2.sh. Keep the
 # patch inside the Feishu card renderers and bridge in this multi-channel bundle.
 _CARD_START = 'function II(n){return{tag:"plain_text",content:String(n)}}'
@@ -161,11 +161,30 @@ def _patch_bridge(bridge):
     return _FEISHU_HELPERS + _clean_labels(bridge)
 
 
+def _patch_describe(source):
+    # Feishu managed-topic keys look like `group:<chatId>:managed:<msgId>` or `p2p:<openId>:managed:<msgId>`.
+    # Upstream `parseGroup` / `parsePeer` (`zFe` / `JFe`) drops `:managed:` keys or fails to strip `:managed:*`.
+    source = _replace_one(
+        source,
+        'function JFe(n){return rG(null,n)}',
+        'function JFe(n){let m=n.indexOf(":managed:");return rG(null,m>0?n.slice(0,m):n)}',
+        'Feishu parsePeer managed-topic key',
+    )
+    source = _replace_one(
+        source,
+        't.length===3&&t[1]==="thread"&&t[2]?{chatType:"thread",chatId:o,threadId:t[2],senderId:null}:',
+        't.length===3&&(t[1]==="thread"||t[1]==="managed")&&t[2]?{chatType:"thread",chatId:o,threadId:t[2],senderId:null}:',
+        'Feishu parseGroup managed-topic key',
+    )
+    return source
+
+
 def patch_bundle(source):
     if source.startswith(_MARKER):
         return source
-    if source.startswith('/* OAK Feishu card UI v1 */'):
-        raise ValueError('Please restore the .bak-orig backup before applying v2 patch')
+    if source.startswith(('/* OAK Feishu card UI v1 */', '/* OAK Feishu card UI v2 */')):
+        raise ValueError('Please restore the .bak-orig backup before applying v3 patch')
+    source = _patch_describe(source)
     source = _patch_section(source, _CARD_START, _CARD_END, _patch_cards)
     source = _patch_section(source, _BRIDGE_START, _BRIDGE_END, _patch_bridge)
     return _MARKER + '\n' + source

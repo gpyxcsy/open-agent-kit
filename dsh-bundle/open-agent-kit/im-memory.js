@@ -164,7 +164,11 @@ export function apply(ctx) {
       const deadline = AbortSignal.any([lifetime.signal, AbortSignal.timeout(15000), ...(execution.signal ? [execution.signal] : [])])
       try {
         const conversation = await describe(sid)
-        if (conversation == null) return next()
+        if (conversation == null) {
+          const sender = execution.agent?.session?.requestHeader?.()?.config
+          void sender
+          return next()
+        }
         if (!isIM(conversation) || conversation.senderIsBot) throw new Error('Invalid IM conversation')
         const result = await post('/tool', { ...conversation, sessionId: sid, tool, arguments: execution.arguments }, deadline)
         const value = result?.value && typeof result.value === 'object' && Array.isArray(result.value.content)
@@ -174,7 +178,8 @@ export function apply(ctx) {
               ...(result.value !== undefined && !Array.isArray(result.value) ? { structuredContent: result.value } : {}),
             }
         return { isError: false, value, content: result.content }
-      } catch {
+      } catch (err) {
+        imCtx.logger(name).warn('IM memory tool call failed:', err?.message ?? String(err))
         const message = '此 IM 会话的 OAK 记忆工具暂不可用。'
         return { isError: true, error: { message }, content: [{ type: 'text', text: message }] }
       }
