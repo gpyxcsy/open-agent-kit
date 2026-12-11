@@ -559,7 +559,7 @@ def make_http(memory, token, port=8074):
     class Handler(BaseHTTPRequestHandler):
         def setup(self):
             super().setup()
-            self.connection.settimeout(10)
+            self.connection.settimeout(60)
 
         def log_message(self, *_):
             pass

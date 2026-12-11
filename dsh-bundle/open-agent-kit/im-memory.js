@@ -161,7 +161,8 @@ export function apply(ctx) {
       const tool = execution.name.slice(mcpPrefix.length)
       if (!scopedTools.has(tool)) return next()
       const sid = execution.agent.session.id
-      const deadline = AbortSignal.any([lifetime.signal, AbortSignal.timeout(15000), ...(execution.signal ? [execution.signal] : [])])
+      const timeoutMs = tool === 'smart_rag_query' ? 45000 : 25000
+      const deadline = AbortSignal.any([lifetime.signal, AbortSignal.timeout(timeoutMs), ...(execution.signal ? [execution.signal] : [])])
       try {
         const conversation = await describe(sid)
         if (conversation == null) {
