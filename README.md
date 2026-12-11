@@ -18,24 +18,24 @@ Open Agent Kit 在生产环境中采用 **算力/数据平面（VM-1）** 与 **
 
 ```mermaid
 flowchart TB
-  Users["终端用户 / 群聊 / 运维浏览器<br/>飞书私聊 & 外部群 · QQ 群/私聊 · HTTPS 管理员"]
+  Users["终端用户 / 群聊 / 运维浏览器<br/>飞书私聊与外部群 · QQ 群/私聊 · HTTPS 管理员"]
 
   subgraph VM2["VM-2 应用与控制节点（systemd + Caddy HTTPS + Authelia SSO）"]
     direction TB
     Caddy["Caddy :443 (TLS)<br/>安全头清洗 · /auth · /dsh/ · /"] -->|forward_auth| Auth["Authelia :9091<br/>SSO / RBAC 角色门禁"]
-    Caddy -->|"/" · "/memory-studio" · "/channels"| Admin["oak-admin.service :8080<br/>FastAPI 控制平面 + Polkit 服务管理"]
-    Caddy -->|"/dsh/" · "/aurabot/"| DSH["oak-dsh.service :3080<br/>DSH Web + 预设隔离 (X-Oak-Preset)"]
+    Caddy -->|主台 / · /memory-studio · /channels| Admin["oak-admin.service :8080<br/>FastAPI 控制平面 + Polkit 服务管理"]
+    Caddy -->|工作台 /dsh/ · /aurabot/| DSH["oak-dsh.service :3080<br/>DSH Web + 预设隔离 X-Oak-Preset"]
 
     subgraph IM["渠道适配与记忆枢纽（二选一或独立隔离运行）"]
       direction LR
-      Feishu["企业飞书版<br/>@xmanrui/dsh-im@5.12 (长连接)<br/>+ oak-im-memory 插件 + UI 卡片补丁"] <-->|":8074 HTTP & admin.sock"| FeishuMem["oak-feishu-mem.service<br/>WAL 游标轮询 · 独立提炼 · 会话压缩同步"]
+      Feishu["企业飞书版<br/>@xmanrui/dsh-im@5.12 (长连接)<br/>+ oak-im-memory 插件 + UI 卡片补丁"] <-->|:8074 HTTP 与 admin.sock| FeishuMem["oak-feishu-mem.service<br/>WAL 游标轮询 · 独立提炼 · 会话压缩同步"]
       QQ["哲学 QQ 版<br/>NapCat OneBot :3001 ↔ Aurabot"] <-->|Unix Socket RPC| OakQQ["oak-qq.service<br/>L0/L1/L2 日月摘要 · 群友画像 · /授权"]
     end
 
     DSH --> IM
-    DSH -->|"私有 :8071 / 公开只读 :8072 / 专库 :8073"| MCP["MCP 服务端集群<br/>oak-mcp · oak-mcp-public · oak-mcp-philosophy"]
-    FeishuMem <-->|"直连 Service / MCP 工具路由"| MCP
-    Admin <-->|"admin.sock / qq.sock"| IM
+    DSH -->|私有 :8071 / 公开只读 :8072 / 专库 :8073| MCP["MCP 服务端集群<br/>oak-mcp · oak-mcp-public · oak-mcp-philosophy"]
+    FeishuMem <-->|直连 Service / MCP 工具路由| MCP
+    Admin <-->|admin.sock / qq.sock| IM
 
     subgraph StateVM2["VM-2 本地持久化与真值存储（SSD）"]
       SQLite[("config.sqlite / memory.sqlite<br/>channel_memory.sqlite / parent_store.sqlite")]
@@ -61,16 +61,16 @@ flowchart TB
     Milvus --> MinIO
   end
 
-  MCP -->|"Embeddings & Rerank (:8081)"| BGE
-  MCP -->|"Hybrid Search (:19530)"| Milvus
-  MCP -->|"Long-Term Memory (:8082)"| Mem0
-  Admin -->|"文档增量写入 / 探针 (:19530 / :8081)"| Milvus
+  MCP -->|Embeddings & Rerank :8081| BGE
+  MCP -->|Hybrid Search :19530| Milvus
+  MCP -->|Long-Term Memory :8082| Mem0
+  Admin -->|文档增量写入与探针 :19530 / :8081| Milvus
   Admin --> BGE
-  FeishuMem -->|"独立直连大模型推理提炼"| LLM["外部 / 自建 OpenAI-Compat LLM"]
+  FeishuMem -->|独立直连大模型推理提炼| LLM["外部 / 自建 OpenAI-Compat LLM"]
 
-  Users -->|"WebSocket 长连接 (出站)"| Feishu
-  Users -->|"OneBot v11 WS"| QQ
-  Users -->|"HTTPS :443"| Caddy
+  Users -->|WebSocket 长连接 出站| Feishu
+  Users -->|OneBot v11 WS| QQ
+  Users -->|HTTPS :443| Caddy
 ```
 
 ### 1.1 节点端口、进程与权限边界总表
