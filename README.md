@@ -32,7 +32,7 @@ Open Agent Kit 采用**「同一套底层内核，按环境变量与预设自动
 | **文档集合与入库管道** | **`OAK_DOCS_COLLECTION=kb_docs_v1`**（`ingest_pipeline.py` `CHUNKING_REVISION=4`，支持同标题短段打包、代码围栏切片、`.docx/.pdf/.xlsx/.html/.md`、H1+H2 `parent_store.sqlite` 父块映射与在线增删改） | `OAK_DOCS_COLLECTION=philosophy_chunks_v1`（`philosophy_ingest.py` 专库去噪 + 2000 字父块） |
 | **IM 接入与对话体验** | **`@xmanrui/dsh-im@5.12.0` + `im_memory_service.py` (:8074) + `patch_dsh_im_ui.py` v8**：支持飞书多机器人并发、Schema 2.0 无头 Markdown 卡片、原地替换思考卡零撤回提示、发送人实名解析、专属回复昵称、强制 `[E1]` 参考资料溯源 | `dsh-aurabot-qq` + 独立进程 `oak-qq.service`（Unix socket 强隔离 + L0/L1/L2 日月摘要 + 群友人物画像） |
 | **Web 联网策略** | **允许联网查官方文档**（不挂 `no-web` 补丁，保留 `UnsetEnvironment` 防密钥泄露） | 强制离线（挂载 `oak-no-web` 禁网守卫，禁止 `web_search` / `web_fetch`） |
-| **内置 Agent 预设** | **`ops-engineer`（依图资深运维女仆 · 产品关键词自动扩展）、`kb-assistant`（公开只读问答）、`code-architect`（读代码/Agent）、`se-partner`** | `orthodox-marxist`、`se-partner`、`sister`、`tieba-readonly` |
+| **内置 Agent 预设** | **`ops-engineer`（运维排障与脚本）、`kb-assistant`（公开只读问答）、`code-architect`（读代码/Agent）、`se-partner`** | `orthodox-marxist`、`se-partner`、`sister`、`tieba-readonly` |
 | **知识库更新与探针** | **`/api/corpus/docs` + `/api/corpus/upload` + `/api/corpus/sync` + `/api/corpus/probe`**（拖拽上传覆盖、目录增量同步剔除、弹窗实时检索探针） | `/api/philosophy/upload`（文献追加清洗入库） |
 
 ---
@@ -86,7 +86,7 @@ Open Agent Kit 采用**「同一套底层内核，按环境变量与预设自动
 | 场景 | 优化前 | 优化后（Parent-Child + `CHUNKING_REVISION=4`） |
 | --- | --- | --- |
 | **哲学典籍 262 本全库（12 道核心题）** | 约 40.4 万碎片，命中 10/12（83.3%），均长 345.7 字 | **350,287 子卡 / 61,219 父块，命中 12/12（100.0%），均长 1,775 字（5.1x）** |
-| **企业运维知识库（227 份文档 / 含源码与 SHSH 工单）** | 21,794 个过度碎裂子块，缺少 H1/H2 父块展开 | **9,142 子切片 / 2,306 完整父文，精确命中率大幅提升且完整保留表格与配置段** |
+| **企业运维知识库（220+ 份文档 / 含源码与工单手册）** | 21,794 个过度碎裂子块，缺少 H1/H2 父块展开 | **9,142 子切片 / 2,306 完整父文，精确命中率大幅提升且完整保留表格与配置段** |
 
 ---
 
@@ -98,7 +98,7 @@ open-agent-kit/
 ├── mcp_hub/               # MCP 服务端 (:8071/:8072/:8073)、FSRS 引擎、Milvus+ParentStore 混合检索、多端 WAL 提炼
 ├── gateways/              # 通用多端网关 (DSHRunner, FeishuBridge, TiebaBridge, worker.py)
 ├── pipelines/             # Parent-Child 专库清洗 + 企业文档/源码/表格生命周期入库管道
-├── dsh-bundle/            # DSH 插件包 (oak-im-memory, oak-no-web, 依图运维/架构/公开问答预设补丁)
+├── dsh-bundle/            # DSH 插件包 (oak-im-memory, oak-no-web, 企业运维/架构/公开问答预设补丁)
 ├── deploy/
 │   ├── single-node/       # 单机 Docker Compose 最小体验编排
 │   ├── vm1-data/          # VM-1 数据节点 (Milvus / etcd / MinIO / BGE Embeddings & Reranker / Mem0)

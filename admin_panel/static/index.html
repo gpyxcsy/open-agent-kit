@@ -1793,7 +1793,7 @@ button:disabled { opacity: .62; cursor: wait; }
           </div>
           <form id="corpus-probe-form" class="stack">
             <label for="corpus-probe-query">输入运维、架构或项目排障问题</label>
-            <textarea id="corpus-probe-query" name="query" rows="3" required placeholder="例如，松江项目 cell IP 和端口是什么？或者市局 C92 告警上云接口怎么对接？"></textarea>
+            <textarea id="corpus-probe-query" name="query" rows="3" required placeholder="例如，集群网关端口是多少？或者告警推送服务如何对接？"></textarea>
             <div class="actions">
               <button type="submit">探测召回效果</button>
               <span id="corpus-probe-status" class="record-body" role="status"></span>
@@ -1968,7 +1968,7 @@ button:disabled { opacity: .62; cursor: wait; }
         <li>
           <span class="guide-kicker">01 · COMMANDS</span>
           <strong>飞书 / DSH 常用指令</strong>
-          <p>在飞书私聊、群聊（<code>@大肥鱼</code>）或 DSH 会话中直接发送斜杠指令即可切换模型、开启新会话或控制任务：</p>
+          <p>在飞书私聊、群聊（<code>@机器人</code>）或 DSH 会话中直接发送斜杠指令即可切换模型、开启新会话或控制任务：</p>
           <div class="cmd-grid" aria-label="快捷指令列表">
             <code>/new</code>
             <code>/models</code>
@@ -2016,13 +2016,13 @@ button:disabled { opacity: .62; cursor: wait; }
     </section>
 
     <section id="profiles-board" class="board full editorial-section" aria-labelledby="profiles-title" hidden>
-      <div class="block-head"><p class="eyebrow">PROFILES &amp; NICKNAMES</p><h2 id="profiles-title">用户档案与特定回复昵称</h2><p class="lede">为 Web 账号（如 <code>oak_operator</code>）、飞书成员（<code>ou_xxx</code>）或<strong>飞书群别名</strong>（如 <code>group-oc_xxx</code> → <code>市局运维测试群</code>）绑定专属名称与回复语气，控制台与记忆列表也会同步显示中文别名。</p></div>
+      <div class="block-head"><p class="eyebrow">PROFILES &amp; NICKNAMES</p><h2 id="profiles-title">用户档案与特定回复昵称</h2><p class="lede">为 Web 账号（如 <code>oak_operator</code>）、飞书成员（<code>ou_xxx</code>）或<strong>飞书群别名</strong>（如 <code>group-oc_xxx</code> → <code>运维协作群</code>）绑定专属名称与回复语气，控制台与记忆列表也会同步显示中文别名。</p></div>
       <div class="section-sheet stack">
         <form id="profile" class="stack">
           <div class="fields">
             <label>用户或群 ID（如 oak_operator / ou_xxx / group-oc_xxx）<input name="user_id" required pattern="[A-Za-z0-9_\-]{1,128}"></label>
-            <label>显示名称 / 回复昵称<input name="display_name" required maxlength="128" placeholder="如：肖工、市局测试群"></label>
-            <label>风格备注（选填）<input name="style_note" maxlength="500" placeholder="如：回复开头用「肖工，…」且结论先行"></label>
+            <label>显示名称 / 回复昵称<input name="display_name" required maxlength="128" placeholder="如：张工、运维测试群"></label>
+            <label>风格备注（选填）<input name="style_note" maxlength="500" placeholder="如：回复开头用「张工，…」且结论先行"></label>
           </div>
           <div class="actions"><button type="submit">保存档案</button><button type="button" class="secondary" id="profiles-reload">刷新档案</button></div>
         </form>
