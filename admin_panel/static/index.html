@@ -1589,168 +1589,8 @@ button:disabled { opacity: .62; cursor: wait; }
     <div id="interlude" class="interlude reveal" hidden>
       <canvas width="320" height="54" data-stage="interlude" aria-hidden="true"></canvas>
       <div id="interlude-bubble" class="bubble" role="status" hidden></div>
-      <a class="pixel-link" href="#guide-board">NEXT 快速使用指引 ↓</a>
+      <a class="pixel-link" href="#corpus-docs-board">NEXT 知识库文档管理 ↓</a>
     </div>
-
-    <section id="guide-board" class="board full editorial-section" aria-labelledby="guide-title" hidden>
-      <div class="block-head">
-        <p class="eyebrow">QUICK START</p>
-        <h2 id="guide-title">快速使用指引</h2>
-        <p class="lede">涵盖飞书 / DSH 对话命令集、三控制台协同分工，以及群聊与管理员安全隔离边界。</p>
-      </div>
-      <ol class="guide-steps">
-        <li>
-          <span class="guide-kicker">01 · COMMANDS</span>
-          <strong>飞书 / DSH 常用指令</strong>
-          <p>在飞书私聊、群聊（<code>@大肥鱼</code>）或 DSH 会话中直接发送斜杠指令即可切换模型、开启新会话或控制任务：</p>
-          <div class="cmd-grid" aria-label="快捷指令列表">
-            <code>/new</code>
-            <code>/models</code>
-            <code>/status</code>
-            <code>/stop</code>
-            <code>/compact</code>
-            <code>/sessions</code>
-            <code>/help</code>
-            <code>/title</code>
-          </div>
-        </li>
-        <li>
-          <span class="guide-kicker">02 · WORKFLOW</span>
-          <strong>三控制台协同分工</strong>
-          <p><strong>主控制台</strong>管企业语料父子入库、记忆 Vault 与昵称档案；<strong>/channels</strong> 管提炼模型、实时游标监测与 ACL 提权；<strong>/memory-studio</strong> 观测 FSRS 衰减曲线与五重混合召回；<strong>DSH 工作台</strong>承载日常深度工程对谈。</p>
-        </li>
-        <li>
-          <span class="guide-kicker">03 · ISOLATION</span>
-          <strong>安全与权限隔离边界</strong>
-          <p>群聊记忆按 <code>group-oc_xxx</code> 严格隔离、不会泄露所属人私聊或个人记忆；外部群友仅放行基础安全指令，工作区命令与高危写操作仅限白名单 <code>Owner</code>。</p>
-        </li>
-      </ol>
-    </section>
-
-    <section id="vault-board" class="board full editorial-section" aria-labelledby="vault-title" hidden>
-      <div class="block-head section-heading">
-        <div>
-          <p class="eyebrow">MEMORY VAULT</p>
-          <h2 id="vault-title">记忆与冷归档</h2>
-          <p class="lede">按所有者索引检视长期记忆、FSRS 保留分与冷归档快照，支持一键淘汰低频条目与重建索引。</p>
-        </div>
-        <a class="cta observatory-link" href="/memory-studio">
-          <strong>前往 /memory-studio 记忆科学观测台 ↗</strong>
-          <small>FSRS 衰减曲线 · 检索探针 · 权重调参</small>
-        </a>
-      </div>
-
-      <div class="arch-strip" aria-label="四层记忆闭环说明">
-        <div class="arch-head">
-          <span class="arch-title"><span class="arch-badge">4-LAYER MEMORY</span>四层记忆闭环说明</span>
-          <span class="tag">Write-Ahead · Dedup · Hybrid · Decay</span>
-        </div>
-        <div class="arch-nodes">
-          <div class="arch-node">
-            <span class="arch-node-k">L1 · WAL 采集队列</span>
-            <strong>异步无阻塞落盘</strong>
-            <p>对话事件先行进入 Write-Ahead Log 缓冲队列，保证响应零延迟。</p>
-          </div>
-          <div class="arch-node">
-            <span class="arch-node-k">L2 · SQLite 真值去重</span>
-            <strong>结构化事实归并</strong>
-            <p>基于内容指纹与语义比对消除重复记忆，维护唯一可信真值表。</p>
-          </div>
-          <div class="arch-node">
-            <span class="arch-node-k">L3 · Mem0 混合召回</span>
-            <strong>向量 + 元数据检索</strong>
-            <p>按 <code>user_id</code> 与分区隔离召回，动态融合关联度与时效权重。</p>
-          </div>
-          <div class="arch-node">
-            <span class="arch-node-k">L4 · FSRS 衰减与冷归档</span>
-            <strong>间隔重复与冷存储</strong>
-            <p>随时间推移计算保留分，低频条目平滑降级淘汰并转入冷归档索引。</p>
-          </div>
-        </div>
-      </div>
-
-      <div class="section-sheet">
-      <div class="vault-index stack">
-        <div class="actions">
-          <button type="button" id="memory-all">查看全部记忆</button>
-          <button type="button" class="secondary" id="memory-refresh">刷新索引所有者</button>
-          <span id="memory-summary-refresh" hidden></span>
-        </div>
-        <p id="memory-summary" class="record-body" role="status"></p>
-        <span id="memory-summary-note" hidden></span>
-        <div id="memory-owners" class="actions" role="group" aria-label="记忆所有者"></div>
-      </div>
-
-      <div class="vault-stats-strip" aria-label="记忆库实时概况">
-        <div><small>活跃身份</small><strong id="vault-owner-count">—</strong></div>
-        <div><small>总记忆数</small><strong id="vault-total-count">—</strong></div>
-        <div><small>置顶永固</small><strong id="vault-pinned-count">—</strong></div>
-      </div>
-
-      <div class="vault-controls-grid">
-      <div class="vault-lookup-pane">
-      <div class="archive-drawer-head">
-        <strong>按身份与分区检索治理</strong>
-        <small>支持精准查询个人、工作群组记忆及 Markdown 冷归档。</small>
-      </div>
-      <form id="lookup" class="stack">
-        <div class="fields">
-          <label>用户 ID<input required name="user_id" value="oak_operator" placeholder="如 oak_operator、admin 或成员 user_id" pattern="[A-Za-z0-9_\-]{1,128}"></label>
-          <label>淘汰与重建范围<input required name="zone" value="personal" pattern="[A-Za-z0-9_\-]{1,128}"></label>
-        </div>
-        <div class="actions">
-          <button type="submit">检索记录</button>
-          <button class="secondary" id="lookup-admin" type="button" hidden>查 admin</button>
-          <button class="secondary" id="prune" type="button">淘汰低频记忆</button>
-          <button class="secondary" id="rebuild" type="button">重建归档索引</button>
-        </div>
-      </form>
-      </div>
-
-      <div class="archive-drawer" aria-label="按指定 ID 主动归档测试工具">
-        <div class="archive-drawer-head">
-          <strong>按 ID 主动冷归档（测试 / 运维）</strong>
-          <small>选择身份与模式，立即晋升写入 Markdown 冷归档并同步远端。</small>
-        </div>
-        <div class="fields">
-          <label>快速选择已有身份
-            <select id="archive-owner-select">
-              <option value="">— 从上方索引选择 —</option>
-            </select>
-          </label>
-          <label>归档模式
-            <select id="archive-mode">
-              <option value="promote_all">全量晋升写入冷归档（保留活跃库）</option>
-              <option value="prune_and_archive">按 FSRS 阈值执行晋升 + 淘汰</option>
-            </select>
-          </label>
-        </div>
-        <div class="actions">
-          <button class="secondary" id="archive-now" type="button">主动归档当前 ID</button>
-        </div>
-      </div>
-      </div>
-
-      <div class="vault-lists" id="vault-results" hidden>
-        <div>
-          <div class="vault-list-head">
-            <h3 id="memory-title">记忆</h3>
-            <button type="button" class="secondary" id="vault-collapse">收起列表</button>
-          </div>
-          <ul id="memory" class="records"></ul>
-          <div class="actions vault-pagination" id="memory-pagination" hidden>
-            <button type="button" class="secondary" id="memory-previous">上一页</button>
-            <button type="button" class="secondary" id="memory-next">下一页</button>
-            <span id="memory-page-status" role="status"></span>
-          </div>
-        </div>
-        <div id="archive-results">
-          <h3 id="archive-title">冷归档</h3>
-          <ul id="archive" class="records archive-scroll"></ul>
-        </div>
-      </div>
-      </div>
-    </section>
 
     <section id="philosophy-board" class="board full editorial-section" aria-labelledby="philosophy-title" hidden>
       <div class="block-head section-heading">
@@ -1964,6 +1804,131 @@ button:disabled { opacity: .62; cursor: wait; }
       </dialog>
     </section>
 
+    <section id="vault-board" class="board full editorial-section" aria-labelledby="vault-title" hidden>
+      <div class="block-head section-heading">
+        <div>
+          <p class="eyebrow">MEMORY VAULT</p>
+          <h2 id="vault-title">记忆与冷归档</h2>
+          <p class="lede">按所有者索引检视长期记忆、FSRS 保留分与冷归档快照，支持一键淘汰低频条目与重建索引。</p>
+        </div>
+        <a class="cta observatory-link" href="/memory-studio">
+          <strong>前往 /memory-studio 记忆科学观测台 ↗</strong>
+          <small>FSRS 衰减曲线 · 检索探针 · 权重调参</small>
+        </a>
+      </div>
+
+      <div class="arch-strip" aria-label="四层记忆闭环说明">
+        <div class="arch-head">
+          <span class="arch-title"><span class="arch-badge">4-LAYER MEMORY</span>四层记忆闭环说明</span>
+          <span class="tag">Write-Ahead · Dedup · Hybrid · Decay</span>
+        </div>
+        <div class="arch-nodes">
+          <div class="arch-node">
+            <span class="arch-node-k">L1 · WAL 采集队列</span>
+            <strong>异步无阻塞落盘</strong>
+            <p>对话事件先行进入 Write-Ahead Log 缓冲队列，保证响应零延迟。</p>
+          </div>
+          <div class="arch-node">
+            <span class="arch-node-k">L2 · SQLite 真值去重</span>
+            <strong>结构化事实归并</strong>
+            <p>基于内容指纹与语义比对消除重复记忆，维护唯一可信真值表。</p>
+          </div>
+          <div class="arch-node">
+            <span class="arch-node-k">L3 · Mem0 混合召回</span>
+            <strong>向量 + 元数据检索</strong>
+            <p>按 <code>user_id</code> 与分区隔离召回，动态融合关联度与时效权重。</p>
+          </div>
+          <div class="arch-node">
+            <span class="arch-node-k">L4 · FSRS 衰减与冷归档</span>
+            <strong>间隔重复与冷存储</strong>
+            <p>随时间推移计算保留分，低频条目平滑降级淘汰并转入冷归档索引。</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="section-sheet">
+      <div class="vault-index stack">
+        <div class="actions">
+          <button type="button" id="memory-all">查看全部记忆</button>
+          <button type="button" class="secondary" id="memory-refresh">刷新索引所有者</button>
+          <span id="memory-summary-refresh" hidden></span>
+        </div>
+        <p id="memory-summary" class="record-body" role="status"></p>
+        <span id="memory-summary-note" hidden></span>
+        <div id="memory-owners" class="actions" role="group" aria-label="记忆所有者"></div>
+      </div>
+
+      <div class="vault-stats-strip" aria-label="记忆库实时概况">
+        <div><small>活跃身份</small><strong id="vault-owner-count">—</strong></div>
+        <div><small>总记忆数</small><strong id="vault-total-count">—</strong></div>
+        <div><small>置顶永固</small><strong id="vault-pinned-count">—</strong></div>
+      </div>
+
+      <div class="vault-controls-grid">
+      <div class="vault-lookup-pane">
+      <div class="archive-drawer-head">
+        <strong>按身份与分区检索治理</strong>
+        <small>支持精准查询个人、工作群组记忆及 Markdown 冷归档。</small>
+      </div>
+      <form id="lookup" class="stack">
+        <div class="fields">
+          <label>用户 ID<input required name="user_id" value="oak_operator" placeholder="如 oak_operator、admin 或成员 user_id" pattern="[A-Za-z0-9_\-]{1,128}"></label>
+          <label>淘汰与重建范围<input required name="zone" value="personal" pattern="[A-Za-z0-9_\-]{1,128}"></label>
+        </div>
+        <div class="actions">
+          <button type="submit">检索记录</button>
+          <button class="secondary" id="lookup-admin" type="button" hidden>查 admin</button>
+          <button class="secondary" id="prune" type="button">淘汰低频记忆</button>
+          <button class="secondary" id="rebuild" type="button">重建归档索引</button>
+        </div>
+      </form>
+      </div>
+
+      <div class="archive-drawer" aria-label="按指定 ID 主动归档测试工具">
+        <div class="archive-drawer-head">
+          <strong>按 ID 主动冷归档（测试 / 运维）</strong>
+          <small>选择身份与模式，立即晋升写入 Markdown 冷归档并同步远端。</small>
+        </div>
+        <div class="fields">
+          <label>快速选择已有身份
+            <select id="archive-owner-select">
+              <option value="">— 从上方索引选择 —</option>
+            </select>
+          </label>
+          <label>归档模式
+            <select id="archive-mode">
+              <option value="promote_all">全量晋升写入冷归档（保留活跃库）</option>
+              <option value="prune_and_archive">按 FSRS 阈值执行晋升 + 淘汰</option>
+            </select>
+          </label>
+        </div>
+        <div class="actions">
+          <button class="secondary" id="archive-now" type="button">主动归档当前 ID</button>
+        </div>
+      </div>
+      </div>
+
+      <div class="vault-lists" id="vault-results" hidden>
+        <div>
+          <div class="vault-list-head">
+            <h3 id="memory-title">记忆</h3>
+            <button type="button" class="secondary" id="vault-collapse">收起列表</button>
+          </div>
+          <ul id="memory" class="records"></ul>
+          <div class="actions vault-pagination" id="memory-pagination" hidden>
+            <button type="button" class="secondary" id="memory-previous">上一页</button>
+            <button type="button" class="secondary" id="memory-next">下一页</button>
+            <span id="memory-page-status" role="status"></span>
+          </div>
+        </div>
+        <div id="archive-results">
+          <h3 id="archive-title">冷归档</h3>
+          <ul id="archive" class="records archive-scroll"></ul>
+        </div>
+      </div>
+      </div>
+    </section>
+
     <section id="config-board" class="board editorial-section" aria-labelledby="config-title" hidden>
       <div class="block-head">
         <p class="eyebrow">CONFIGURATION</p>
@@ -1991,6 +1956,41 @@ button:disabled { opacity: .62; cursor: wait; }
         </div>
       </form>
       </div>
+    </section>
+
+    <section id="guide-board" class="board full editorial-section" aria-labelledby="guide-title" hidden>
+      <div class="block-head">
+        <p class="eyebrow">QUICK START</p>
+        <h2 id="guide-title">快速使用指引</h2>
+        <p class="lede">涵盖飞书 / DSH 对话命令集、三控制台协同分工，以及群聊与管理员安全隔离边界。</p>
+      </div>
+      <ol class="guide-steps">
+        <li>
+          <span class="guide-kicker">01 · COMMANDS</span>
+          <strong>飞书 / DSH 常用指令</strong>
+          <p>在飞书私聊、群聊（<code>@大肥鱼</code>）或 DSH 会话中直接发送斜杠指令即可切换模型、开启新会话或控制任务：</p>
+          <div class="cmd-grid" aria-label="快捷指令列表">
+            <code>/new</code>
+            <code>/models</code>
+            <code>/status</code>
+            <code>/stop</code>
+            <code>/compact</code>
+            <code>/sessions</code>
+            <code>/help</code>
+            <code>/title</code>
+          </div>
+        </li>
+        <li>
+          <span class="guide-kicker">02 · WORKFLOW</span>
+          <strong>三控制台协同分工</strong>
+          <p><strong>主控制台</strong>管企业语料父子入库、记忆 Vault 与昵称档案；<strong>/channels</strong> 管提炼模型、实时游标监测与 ACL 提权；<strong>/memory-studio</strong> 观测 FSRS 衰减曲线与五重混合召回；<strong>DSH 工作台</strong>承载日常深度工程对谈。</p>
+        </li>
+        <li>
+          <span class="guide-kicker">03 · ISOLATION</span>
+          <strong>安全与权限隔离边界</strong>
+          <p>群聊记忆按 <code>group-oc_xxx</code> 严格隔离、不会泄露所属人私聊或个人记忆；外部群友仅放行基础安全指令，工作区命令与高危写操作仅限白名单 <code>Owner</code>。</p>
+        </li>
+      </ol>
     </section>
 
     <section id="grants-board" class="board" aria-labelledby="grants-title" hidden>
@@ -3237,11 +3237,11 @@ async function connect() {
   byId('runtime-access').textContent = `账号  ${user}\n角色  ${me.role}\n允许  ${permissionLabels.join('、') || '无'}\nDSH   ${dshReady ? '可用' : '不可用'}`;
   const pages = [
     ['runtime', admin && capabilities.config],
-    ['guide', admin && capabilities.config],
-    ['vault', admin && capabilities.memory_all, loadMemorySummary],
     ['philosophy', admin && me.philosophy_upload_available, loadCorpusStats],
     ['corpus-docs', admin && me.corpus_docs_available, loadCorpusDocs],
+    ['vault', admin && capabilities.memory_all, loadMemorySummary],
     ['config', admin && capabilities.config, loadConfig],
+    ['guide', admin && capabilities.config],
     ['grants', false],
     ['profiles', admin && capabilities.profiles_all, loadProfiles],
     ['drafts', (admin || me.role === 'reviewer') && capabilities.drafts, loadDrafts],
