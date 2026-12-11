@@ -14,7 +14,7 @@ import subprocess
 from tempfile import NamedTemporaryFile
 
 
-_MARKER = '/* OAK Feishu card UI v5 */'
+_MARKER = '/* OAK Feishu card UI v6 */'
 # These delimiters are from the bundle pinned in setup_feishu_vm2.sh. Keep the
 # patch inside the Feishu card renderers and bridge in this multi-channel bundle.
 _CARD_START = 'function II(n){return{tag:"plain_text",content:String(n)}}'
@@ -103,6 +103,33 @@ function _oakFeishuSessionTitle(event,chatName){
   return cid?`群聊 · ${cid.slice(-6)}`:"群聊";
 }
 const _oakAckText=()=>process.env.OAK_FEISHU_ACK_TEXT||"已收到，正在思考中…";
+function _oakAnswerCards(text){
+  const raw=String(text??"").trim()||" ";
+  const refRe=/\n+(?:#{1,6}\s*参考资料[^\n]*|\*{2}参考资料\*{2}[^\n]*)\s*\n+([\s\S]+)$/u;
+  const m=refRe.exec(raw);
+  const mainBody=m?raw.slice(0,m.index).trim():raw;
+  const refsBody=m?m[1].trim():"";
+  const blocks=mainBody?[{kind:"message",text:mainBody}]:[];
+  const chunks=typeof pm==="function"?pm(blocks,22000,4):[blocks];
+  const list=chunks.length?chunks:[blocks];
+  return list.map((chunk,idx)=>{
+    const elements=[];
+    for(const blk of chunk){
+      const txt=typeof blk?.text==="string"?blk.text.trim():"";
+      if(txt)elements.push({tag:"markdown",content:txt});
+    }
+    if(idx===list.length-1&&refsBody){
+      elements.push({tag:"hr"});
+      elements.push({tag:"markdown",content:`<font color="grey">**参考资料**\n${refsBody}</font>`});
+    }
+    if(elements.length===0)elements.push({tag:"markdown",content:" "});
+    return JSON.stringify({
+      schema:"2.0",
+      config:{wide_screen_mode:!0},
+      body:{padding:"12px 16px 12px 16px",elements},
+    });
+  });
+}
 '''
 
 
@@ -206,18 +233,33 @@ def _patch_bridge(bridge):
         'titleText:_oakFeishuSessionTitle(t,t._oakChatName)',
     )
 
-    # 2. In answer-only mode (tools/thinking/narration hidden), send a crisp instant ack reply first.
+    # 2. In answer-only mode (tools/thinking/narration hidden):
+    #    - send crisp instant ack reply first (capturing its message_id),
+    #    - recall temporary ack when the final reply arrives (or on failure),
+    #    - render final reply as a clean headerless Schema 2.0 Markdown card (real tables, headings, blockquotes, hr + grey references), falling back to post if needed.
     bridge = _replace_one(
         bridge,
         'async#hr(t,o,a,{onAskComplete:e}={}){this.#$t(o);let i=t.message.chat_id,A=t.message.message_id,r=a.content,s=!1,c=q=>{s||(s=!0,g.onAskComplete?.(q),this.#eA(o),e?.())},g=await this.#pA(t,o,a),',
-        'async#hr(t,o,a,{onAskComplete:e}={}){this.#$t(o);let i=t.message.chat_id,A=t.message.message_id,r=a.content,s=!1,c=q=>{s||(s=!0,g.onAskComplete?.(q),this.#eA(o),e?.())},_oakRc=vc(this.#A.currentReplyContent?.()),_oakAck=(!_oakRc.narration&&!_oakRc.tools&&!_oakRc.thinking&&!o.startsWith("session-"))?this.#v(i,_oakAckText(),{replyTo:A}).catch(()=>{}):Promise.resolve(),g=await this.#pA(t,o,a),',
+        'async#hr(t,o,a,{onAskComplete:e}={}){this.#$t(o);let i=t.message.chat_id,A=t.message.message_id,r=a.content,s=!1,c=q=>{s||(s=!0,g.onAskComplete?.(q),this.#eA(o),e?.())},_oakRc=vc(this.#A.currentReplyContent?.()),_oakAnswerOnly=!_oakRc.narration&&!_oakRc.tools&&!_oakRc.thinking,_oakAck=(_oakAnswerOnly&&!o.startsWith("session-"))?this.#v(i,_oakAckText(),{replyTo:A}).catch(()=>null):Promise.resolve(null),g=await this.#pA(t,o,a),',
         'Feishu #answerWithStepPush instant ack',
     )
     bridge = _replace_one(
         bridge,
         'K=await co({onNotice:q=>this.#v(i,q,{replyTo:A})',
-        'await _oakAck;K=await co({onNotice:q=>this.#v(i,q,{replyTo:A})',
+        'const _oakAckId=await _oakAck;K=await co({onNotice:q=>this.#v(i,q,{replyTo:A})',
         'Feishu #answerWithStepPush ack await',
+    )
+    bridge = _replace_one(
+        bridge,
+        '}catch(q){throw await O?.finish(q),m&&(this.#H.delete(o),await this.#Ye(o,{stopped:!0})),q}',
+        '}catch(q){throw _oakAckId&&await this.#t?.recallMessage?.(_oakAckId).catch(()=>{}),await O?.finish(q),m&&(this.#H.delete(o),await this.#Ye(o,{stopped:!0})),q}',
+        'Feishu #answerWithStepPush catch ack recall',
+    )
+    bridge = _replace_one(
+        bridge,
+        'let Y,N=null;try{let q=[],$=bce(x),Ae=-1;for(let ie=0;ie<$.length;ie+=1){let ne=$[ie],X=await this.#Ct(i,A,[[{tag:"md",text:ne}]],ne);',
+        'let Y,N=null;if(y){_oakAckId&&await this.#t?.recallMessage?.(_oakAckId).catch(()=>{});try{let q=[];for(let cardJson of _oakAnswerCards(x)){let cid=await this.#ne(i,cardJson,{replyTo:A});cid&&q.push(cid)}Y=VA({deliveryId:A,presentation:"feishu-oak-markdown-card",providerMessageIds:q}),this.#S.streamResponses=(this.#S.streamResponses??0)+1,await this.#Le(o,i,x,A);return{...await this.#Fe(i,A,K.artifacts??[],Y),textDeliveryErrors:0}}catch(ce){this.#b.warn?.("[dsh-feishu] answer markdown card failed; falling back to post:",ce?.message??String(ce))}}try{let q=[],$=bce(x),Ae=-1;for(let ie=0;ie<$.length;ie+=1){let ne=$[ie],X=await this.#Ct(i,A,[[{tag:"md",text:ne}]],ne);',
+        'Feishu #answerWithStepPush clean markdown card delivery',
     )
     return _FEISHU_HELPERS + _clean_labels(bridge)
 
@@ -243,8 +285,8 @@ def _patch_describe(source):
 def patch_bundle(source):
     if source.startswith(_MARKER):
         return source
-    if source.startswith(('/* OAK Feishu card UI v1 */', '/* OAK Feishu card UI v2 */', '/* OAK Feishu card UI v3 */', '/* OAK Feishu card UI v4 */')):
-        raise ValueError('Please restore the .bak-orig backup before applying v5 patch')
+    if source.startswith(('/* OAK Feishu card UI v1 */', '/* OAK Feishu card UI v2 */', '/* OAK Feishu card UI v3 */', '/* OAK Feishu card UI v4 */', '/* OAK Feishu card UI v5 */')):
+        raise ValueError('Please restore the .bak-orig backup before applying v6 patch')
     source = _patch_describe(source)
     source = _patch_section(source, _CARD_START, _CARD_END, _patch_cards)
     source = _patch_section(source, _BRIDGE_START, _BRIDGE_END, _patch_bridge)
