@@ -14,7 +14,7 @@ import subprocess
 from tempfile import NamedTemporaryFile
 
 
-_MARKER = '/* OAK Feishu card UI v3 */'
+_MARKER = '/* OAK Feishu card UI v4 */'
 # These delimiters are from the bundle pinned in setup_feishu_vm2.sh. Keep the
 # patch inside the Feishu card renderers and bridge in this multi-channel bundle.
 _CARD_START = 'function II(n){return{tag:"plain_text",content:String(n)}}'
@@ -25,26 +25,38 @@ _CONTEXT_NOTICE = re.compile(r'已注入会话上下文|\\u5DF2\\u6CE8\\u5165\\u
 _DECORATIONS = '⚙📋🛠💭🤖🧠📂💬📊📖🆕⏹📐🧹🗄➕✏🔧📎⏳🔄✅❌🔐👁🔍🗂🔙▶◀➖❓📦🎮💡🧪⚠👤▸'
 
 _FEISHU_HELPERS = r'''const _oakFeishuNames=new Map;
+const _oakFeishuInflight=new Map;
 async function _oakResolveFeishuSender(client,event){
   const sid=event?.sender?.sender_id?.open_id||event?.sender?.sender_id?.user_id||"";
   if(!sid||event?.sender?.sender_type==="app")return null;
   if(_oakFeishuNames.has(sid))return _oakFeishuNames.get(sid);
   const mid=event?.message?.message_id;
   if(!mid||typeof client?.im?.v1?.message?.get!=="function")return null;
+  if(!_oakFeishuInflight.has(sid)){
+    const p=Promise.resolve().then(async()=>{
+      try{
+        const res=await Promise.race([
+          client.im.v1.message.get({path:{message_id:mid},params:{with_sender_name:!0,user_id_type:"open_id"}}),
+          new Promise((_,rej)=>setTimeout(()=>rej(new Error("timeout")),6000))
+        ]);
+        const item=(Array.isArray(res?.data?.items)?res.data.items:[]).find(x=>x?.message_id===mid)||res?.data?.items?.[0];
+        const name=typeof item?.sender?.sender_name==="string"?item.sender.sender_name.trim():"";
+        if(name){
+          if(_oakFeishuNames.size>=1000)_oakFeishuNames.delete(_oakFeishuNames.keys().next().value);
+          _oakFeishuNames.set(sid,name);
+          return name;
+        }
+      }catch{}
+      return null;
+    }).finally(()=>{_oakFeishuInflight.delete(sid);});
+    _oakFeishuInflight.set(sid,p);
+  }
   try{
-    const res=await Promise.race([
-      client.im.v1.message.get({path:{message_id:mid},params:{with_sender_name:!0,user_id_type:"open_id"}}),
-      new Promise((_,rej)=>setTimeout(()=>rej(new Error("timeout")),1500))
+    return await Promise.race([
+      _oakFeishuInflight.get(sid),
+      new Promise(r=>setTimeout(()=>r(null),4500))
     ]);
-    const item=(Array.isArray(res?.data?.items)?res.data.items:[]).find(x=>x?.message_id===mid)||res?.data?.items?.[0];
-    const name=typeof item?.sender?.sender_name==="string"?item.sender.sender_name.trim():"";
-    if(name){
-      if(_oakFeishuNames.size>=1000)_oakFeishuNames.delete(_oakFeishuNames.keys().next().value);
-      _oakFeishuNames.set(sid,name);
-      return name;
-    }
-  }catch{}
-  return null;
+  }catch{return null;}
 }
 function _oakCachedFeishuSender(sid){return sid&&_oakFeishuNames.get(sid)||void 0;}
 const _oakAckText=()=>process.env.OAK_FEISHU_ACK_TEXT||"已收到，正在思考中…";
@@ -182,8 +194,8 @@ def _patch_describe(source):
 def patch_bundle(source):
     if source.startswith(_MARKER):
         return source
-    if source.startswith(('/* OAK Feishu card UI v1 */', '/* OAK Feishu card UI v2 */')):
-        raise ValueError('Please restore the .bak-orig backup before applying v3 patch')
+    if source.startswith(('/* OAK Feishu card UI v1 */', '/* OAK Feishu card UI v2 */', '/* OAK Feishu card UI v3 */')):
+        raise ValueError('Please restore the .bak-orig backup before applying v4 patch')
     source = _patch_describe(source)
     source = _patch_section(source, _CARD_START, _CARD_END, _patch_cards)
     source = _patch_section(source, _BRIDGE_START, _BRIDGE_END, _patch_bridge)
