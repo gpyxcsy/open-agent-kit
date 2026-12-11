@@ -1629,18 +1629,18 @@ button:disabled { opacity: .62; cursor: wait; }
       <div class="block-head section-heading">
         <div>
           <p class="eyebrow">ENTERPRISE KNOWLEDGE LIFECYCLE</p>
-          <h2 id="corpus-docs-title">知识库文档管理（增删改 · 防过时）</h2>
-          <p class="lede">统一管理已入库的运维手册、项目文档与代码切片；支持新增/覆盖替换、按文档一键清除旧资料，以及项目目录增量同步。</p>
+          <h2 id="corpus-docs-title">知识库文档管理（Parent-Child · 增删改）</h2>
+          <p class="lede">Milvus 混合检索（HNSW + BM25 + RRF + BGE Rerank）命中子切片后自动展开完整父文章节；支持单文件覆盖、文档清理与目录增量同步。</p>
         </div>
         <button id="open-corpus-probe" type="button" class="probe-trigger">
           <strong>打开 RAG 检索探针 ↗</strong>
-          <small>实时验证召回 · 耗时 · 原文片段</small>
+          <small>实时验证召回 · 父文展开 · 耗时</small>
         </button>
       </div>
       <dl class="corpus-telemetry" aria-label="知识库实时指标">
         <div><dt>COLLECTION</dt><dd id="corpus-docs-collection">—</dd></div>
         <div><dt>已入库文档数</dt><dd id="corpus-docs-count">—</dd></div>
-        <div><dt>总切片数</dt><dd id="corpus-docs-chunks">—</dd></div>
+        <div><dt>BGE 子切片 / 父文</dt><dd id="corpus-docs-chunks">—</dd></div>
         <div><dt>KB_EPOCH</dt><dd id="corpus-docs-epoch">—</dd></div>
       </dl>
       <div class="section-sheet stack">
@@ -2720,13 +2720,15 @@ function renderCorpusDocs() {
 
 async function loadCorpusDocs() {
   const revision = viewRevision;
-  const data = await api('/api/corpus/docs');
+  const [data, stats] = await Promise.all([api('/api/corpus/docs'), api('/api/corpus/stats').catch(() => null)]);
   if (revision !== viewRevision) return;
   corpusDocsCache = data.items || [];
   corpusDocsOffset = 0;
   byId('corpus-docs-collection').textContent = data.collection || '—';
   byId('corpus-docs-count').textContent = data.total_docs.toLocaleString('zh-CN');
-  byId('corpus-docs-chunks').textContent = data.total_chunks.toLocaleString('zh-CN');
+  const pCount = stats && Number.isFinite(stats.parent_count) && stats.parent_count > 0
+    ? ` / ${stats.parent_count.toLocaleString('zh-CN')} 父文` : '';
+  byId('corpus-docs-chunks').textContent = `${data.total_chunks.toLocaleString('zh-CN')}${pCount}`;
   byId('corpus-docs-epoch').textContent = data.kb_epoch ?? '—';
   renderCorpusDocs();
 }

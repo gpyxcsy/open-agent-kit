@@ -147,7 +147,7 @@ class IMMemory:
         max_tokens = config.get('maxTokens', 1200)
         if type(temperature) not in (int, float) or not 0 <= temperature <= 2:
             raise ValueError('invalid_model_temperature')
-        if type(max_tokens) is not int or not 200 <= max_tokens <= 8192:
+        if type(max_tokens) is not int or not 200 <= max_tokens <= 32768:
             raise ValueError('invalid_model_max_tokens')
         model = OpenAICompatModel(url, model_id, key) if url or model_id else None
         return model, {'baseUrl': url, 'modelId': model_id, 'temperature': temperature, 'maxTokens': max_tokens,
