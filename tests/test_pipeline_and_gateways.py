@@ -307,6 +307,33 @@ class PipelineTests(unittest.TestCase):
             pipe.delete_sources(['doc.md', 'cards.md'])
             self.assertEqual(pstore.stats()['chunks'], 0)
 
+    def test_enterprise_pdf_cleans_noise_garbled_pages_and_reflows_paragraphs(self):
+        from unittest.mock import patch
+        from pipelines.ingest_pipeline import _extract_pdf_markdown
+
+        pages = []
+        for text in (
+            '1\n1.1 集群部署说明\n这是第一行未完结的\n文本继续说明。\n第 1 页',
+            'Bad (cid:12) page with extra words so length passes',
+            'Tiny',
+            '此 PDF 文件由 pdfFactory Pro 创建\n2.1 故障排查\n检查服务状态正常。\n2',
+        ):
+            p = type('P', (), {'extract_text': lambda self, t=text: t})()
+            pages.append(p)
+        fake_reader = type('R', (), {'pages': pages, 'trailer': {}, 'page_labels': ()})()
+        with patch('pypdf.PdfReader', return_value=fake_reader):
+            md = _extract_pdf_markdown(b'%PDF-1.4', 'manual.pdf')
+        self.assertIn('### 1.1 集群部署说明', md)
+        self.assertIn('这是第一行未完结的 文本继续说明。', md)
+        self.assertNotIn('(cid:12)', md)
+        self.assertNotIn('Tiny', md)
+        self.assertNotIn('pdfFactory', md)
+        self.assertIn('## Page 2 (PDF p.4)', md)
+        self.assertIn('检查服务状态正常。', md)
+
+        with patch('pypdf.PdfReader', side_effect=ValueError('broken pdf')):
+            self.assertEqual(_extract_pdf_markdown(b'bad', 'broken.pdf'), '# broken.pdf\n')
+
 
 class GatewayTests(unittest.TestCase):
     def setUp(self):

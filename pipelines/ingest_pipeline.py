@@ -1,4 +1,4 @@
-"""Incrementally index MinerU/Docling Markdown exports."""
+"""Incrementally index enterprise documents, PDFs, Office files, and code repositories."""
 import argparse
 from bisect import bisect_left, bisect_right
 from contextlib import closing, nullcontext
@@ -12,11 +12,13 @@ from pathlib import Path
 import posixpath
 import re
 import sqlite3
+import unicodedata
 from uuid import uuid4
 from xml.etree import ElementTree as ET
 from zipfile import BadZipFile, ZipFile
 
 from mcp_hub.milvus_backend import BGE_MODEL
+from mcp_hub.security import canonical
 
 MAX_TOKENS = 400
 CHUNKING_REVISION = 4
@@ -607,18 +609,109 @@ def _extract_html_markdown(data: bytes, title: str) -> str:
     return '\n\n'.join([f'# {title}', *parser.blocks]) + '\n'
 
 
+_PDF_PAGE_LINE = re.compile(r'^(?:第\s*(\d{1,6})\s*页|(?:PDF\s*)?(?:Page|页码)\s*[: ]\s*(\d{1,6}))$', re.I)
+_PDF_NUMBER_LINE = re.compile(r'^(?:[-–—·\[（(]\s*)?([0-9]{1,6})(?:\s*[-–—·\]）)])?$')
+_PDF_NOISE = re.compile(
+    r'(?:本|此)?(?:PDF|DF)?\s*文件\s*(?:(?:由|使用)\s*["“]?.*?(?:S?22PDF|pdfFactory(?:\s+Pro)?)|S?22PDF\s*产生).*$|'
+    r'pdf@home\.icm\.ac\.cn|\b(?:www\.)?fineprint\.com\.cn\b|'
+    r'^(?!.*[。!?;])(?=.*[^\W\d_]).+?(?:\.{4,}|…{2,}|·{4,})\s*\d+$',
+    re.I,
+)
+_PDF_CHAPTER = re.compile(r'^第\s*[0-9一二三四五六七八九十百千万零〇两]+\s*[卷篇章节编部]')
+_PDF_SECTION = re.compile(r'^(?:[0-9]+(?:\.[0-9]+){1,3}\s+\S|[一二三四五六七八九十百]+[、.]\s*\S)')
+
+
+def _pdf_garbled(text: str) -> bool:
+    return (
+        any(
+            c == '\ufffd' or unicodedata.category(c) in {'Cs', 'Co'}
+            or (unicodedata.category(c) == 'Cc' and c not in '\t\r\n\f')
+            for c in text
+        )
+        or bool(re.search(r'\(cid:\d+\)', text, re.I))
+    )
+
+
+def _clean_pdf_lines(text: str, *, keep_page_labels: bool = False) -> str:
+    lines = []
+    for raw in text.splitlines():
+        line = ' '.join(''.join(c for c in canonical(raw) if c == '\t' or unicodedata.category(c) != 'Cc').split())
+        if not line or _PDF_NOISE.search(line):
+            continue
+        if not keep_page_labels and (_PDF_NUMBER_LINE.fullmatch(line) or _PDF_PAGE_LINE.fullmatch(line)):
+            continue
+        lines.append(line)
+    return '\n'.join(lines).strip()
+
+
+def _reflow_pdf_page(clean_text: str) -> list[str]:
+    blocks: list[str] = []
+    pending: list[str] = []
+    for line in clean_text.splitlines():
+        if HEADER.fullmatch(line):
+            if pending:
+                blocks.append(' '.join(pending))
+                pending.clear()
+            blocks.append(line)
+        elif match := _PDF_CHAPTER.match(line):
+            if pending:
+                blocks.append(' '.join(pending))
+                pending.clear()
+            level = '##' if match[0].endswith('节') else '##'
+            blocks.append(f'{level} {line}')
+        elif _PDF_SECTION.match(line) and len(line) <= 80:
+            if pending:
+                blocks.append(' '.join(pending))
+                pending.clear()
+            blocks.append(f'### {line}')
+        else:
+            pending.append(line)
+            if line.endswith(('。', '！', '？', '；', '.', '!', '?', ';', ':', '：')):
+                blocks.append(' '.join(pending))
+                pending.clear()
+    if pending:
+        blocks.append(' '.join(pending))
+    return blocks
+
+
 def _extract_pdf_markdown(data: bytes, title: str) -> str:
     from pypdf import PdfReader
-    reader = PdfReader(BytesIO(data))
-    lines = [f'# {title}', '']
+    from pypdf.errors import PdfReadError, PdfStreamError
+
+    try:
+        reader = PdfReader(BytesIO(data))
+    except (PdfReadError, PdfStreamError, ValueError, KeyError, OSError, EOFError):
+        return f'# {title}\n'
+    try:
+        root = reader.trailer['/Root']
+        labels = reader.page_labels if '/PageLabels' in root else ()
+    except (KeyError, ValueError, PdfReadError, PdfStreamError):
+        labels = ()
+
+    sections = [f'# {title}']
     for idx, page in enumerate(reader.pages, start=1):
-        text = (page.extract_text() or '').strip()
-        if text:
-            lines.append(f'## Page {idx}')
-            lines.append('')
-            lines.append(text)
-            lines.append('')
-    return '\n'.join(lines)
+        try:
+            raw = page.extract_text() or ''
+        except (UnicodeError, PdfReadError, PdfStreamError, ValueError, KeyError, OverflowError, RuntimeError):
+            continue
+        if _pdf_garbled(raw):
+            continue
+        edge_lines = _clean_pdf_lines(raw, keep_page_labels=True).splitlines()
+        printed = None
+        if labels and idx - 1 < len(labels) and labels[idx - 1].isascii() and labels[idx - 1].isdigit():
+            printed = int(labels[idx - 1])
+        for edge in (*edge_lines[:1], *edge_lines[-1:]):
+            if printed is None and (match := _PDF_PAGE_LINE.fullmatch(edge) or _PDF_NUMBER_LINE.fullmatch(edge)):
+                printed = int(next(group for group in match.groups() if group is not None))
+        clean = _clean_pdf_lines('\n'.join(edge_lines), keep_page_labels=False)
+        if sum(c.isalnum() for c in clean) < 12:
+            continue
+        page_label = f'Page {printed} (PDF p.{idx})' if printed is not None and printed != idx else f'Page {idx}'
+        body_blocks = _reflow_pdf_page(clean)
+        if body_blocks:
+            sections.append(f'## {page_label}')
+            sections.extend(body_blocks)
+    return '\n\n'.join(sections) + '\n'
 
 
 def source_to_markdown(relative: str, data: bytes) -> str:

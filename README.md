@@ -57,8 +57,8 @@ Open Agent Kit 采用**「同一套底层内核，按环境变量与预设自动
   - 支持单条/整区/跨页批量 **主动晋升写入 Markdown 冷归档（`/api/memory/archive-now`）** 与灾难重建，且通过 `/api/memory/integrity` 校验活跃库与冷归档一致性。
 
 ### 3. Parent-Child 混合检索与企业文档生命周期（[ingest_pipeline.py](pipelines/ingest_pipeline.py) / [milvus_backend.py](mcp_hub/milvus_backend.py)）
-- **同节智能打包 + H1/H2 父块还原（`CHUNKING_REVISION = 4`）**：
-  - 解析 `.md / .docx / .pdf / .xlsx / .html` 与 `.py / .ts / .sh / .yml / .sql / .json` 等代码配置，代码块自动加围栏、表格保留表头防碎裂；
+- **多格式原生清洗 + 同节智能打包 + H1/H2 父块还原（`CHUNKING_REVISION = 4`）**：
+  - 解析 `.md / .docx / .pdf / .xlsx / .html` 与 `.py / .ts / .sh / .yml / .sql / .json` 等代码配置，代码块自动加围栏、表格保留表头防碎裂；数字版 PDF 自动跳过扫描空页与 `(cid:...)` 乱码页、过滤常见水印页脚、识别印刷页码并把硬换行重排为完整段落（纯图片扫描件可先用 MinerU/Docling 转 Markdown 再入库）；
   - 相邻同标题短段落自动合并打包至 `360–400` BGE tokens（将碎片率压低 55%+），并按 **H1 + H2 章节边界**聚合成 `1800–2400` 字完整父块写入 `parent_store.sqlite`；检索命中任意子切片时自动回溯完整父文返回给大模型，彻底消除断章取义。
 - **Dense + BM25 + RRF + BGE 精排**：`BAAI/bge-small-zh-v1.5`（512 维 HNSW/IP）+ Milvus 原生 BM25（`jieba` 分词 + 带连字符编号十六进制别名）+ `RRFRanker(k=60)` + `BAAI/bge-reranker-v2-m3` HTTP 精排（企业检索默认置信门槛 `OAK_DOCS_CONFIDENCE=0.35`，避免宽泛架构/产品线问答误退化为通用推理）。
 - **强制引用溯源**：所有企业预设要求引用知识库时在句末标注 `[E1]`、`[E2]`，回答末尾单列「参考资料」清单；若未命中任何库文档且开启 `allow_base_model`，则在开头明确声明 `【通用推理】`。
