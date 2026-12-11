@@ -8,22 +8,91 @@
 
 Open Agent Kit 将 **三层抗遗忘记忆引擎（SQLite WAL 事件缓冲 → 独立推理模型指纹去重提炼 → FSRS 半衰期衰减 / 混合召回 / Markdown 冷归档）**、**Parent-Child + Overlap 混合知识检索（Milvus HNSW + 原生 BM25 + RRF + BGE 精排）**、**Linux/POSIX 式预模型访问控制（`owner / group / other` + `rwx` + TTL `sudo` 临时提权）**、**多飞书机器人并发与 Schema 2.0 清爽卡片体验**，以及 **统一会话压缩与归档闭环** 封装为独立基础设施。任何外部渠道（**飞书 `@xmanrui/dsh-im`、QQ 适配器、贴吧、DSH Web 或自研 Bot/Agent**）无需侵入改造，即可即插即用接入整套能力。
 
-> 📘 **面向使用者与管理员的完整操作文档**：请参阅 **[《Open Agent Kit 使用手册》（docs/USER_GUIDE.md）](docs/USER_GUIDE.md)**，涵盖三大 Web 控制台逐屏讲解、FSRS 参数调优、权限表与指令用法、飞书/多端接入步骤与常见排障。
-
-```mermaid
-flowchart LR
-  Channels["外部渠道<br/>飞书双机器人 (dsh-im 5.12) / QQ / 贴吧 / 自研 Bot"] --> Hub["OAK 多端记忆引擎 & 渠道枢纽<br/>(im_memory_service.py / oak-qq.service / /channels)"]
-  Web["DSH Web 工作台<br/>(oak-dsh + oak-im-memory + X-Oak-Preset)"] --> MCP
-  Hub <-->|WAL 采集 · 游标提炼 · 压缩归档| MCP["独立 MCP 平面<br/>:8071 私有 | :8072 公开只读 | :8073 专库"]
-  Admin["OAK 控制平面 :8080<br/>/ 主台 · Parent-Child 文档管理 · /memory-studio · /channels"] --> Store[("SQLite 真值库<br/>配置 / 昵称别名 / ACL / FSRS / WAL")]
-  MCP -->|Pre-Model POSIX ACL 门禁| Store
-  MCP --> Archive[("Markdown 冷归档")]
-  MCP --> Milvus[("VM-1 数据节点<br/>Milvus 向量 + BGE 精排 + Mem0")]
-```
+> 📘 **面向使用者与管理员的完整操作文档**：请参阅 **[《Open Agent Kit 使用手册》（docs/USER_GUIDE.md）](docs/USER_GUIDE.md)**（控制台逐屏详解、FSRS 调参、ACL 授权、多端接入与排障），以及 **[《工程交接手册》（docs/HANDOVER_MANUAL.md）](docs/HANDOVER_MANUAL.md)**（故障域、快照恢复与维护手册）。
 
 ---
 
-## 一、双模态独立部署架构（企业飞书运维版 vs 哲学 QQ 版）
+## 一、生产双 VM 全景部署拓扑与端口矩阵
+
+Open Agent Kit 在生产环境中采用 **算力/数据平面（VM-1）** 与 **应用/控制平面（VM-2）** 物理分离的架构：VM-1 集中运行向量数据库、本地 BGE 模型与 Mem0 引擎；VM-2 承载 DSH Web、渠道适配器、MCP 网关、控制平面与本地 SQLite 真值库 / ParentStore SSD 存储。
+
+```mermaid
+flowchart TB
+  Users["终端用户 / 群聊 / 运维浏览器<br/>飞书私聊 & 外部群 · QQ 群/私聊 · HTTPS 管理员"]
+
+  subgraph VM2["VM-2 应用与控制节点（systemd + Caddy HTTPS + Authelia SSO）"]
+    direction TB
+    Caddy["Caddy :443 (TLS)<br/>安全头清洗 · /auth · /dsh/ · /"] -->|forward_auth| Auth["Authelia :9091<br/>SSO / RBAC 角色门禁"]
+    Caddy -->|"/" · "/memory-studio" · "/channels"| Admin["oak-admin.service :8080<br/>FastAPI 控制平面 + Polkit 服务管理"]
+    Caddy -->|"/dsh/" · "/aurabot/"| DSH["oak-dsh.service :3080<br/>DSH Web + 预设隔离 (X-Oak-Preset)"]
+
+    subgraph IM["渠道适配与记忆枢纽（二选一或独立隔离运行）"]
+      direction LR
+      Feishu["企业飞书版<br/>@xmanrui/dsh-im@5.12 (长连接)<br/>+ oak-im-memory 插件 + UI 卡片补丁"] <-->|":8074 HTTP & admin.sock"| FeishuMem["oak-feishu-mem.service<br/>WAL 游标轮询 · 独立提炼 · 会话压缩同步"]
+      QQ["哲学 QQ 版<br/>NapCat OneBot :3001 ↔ Aurabot"] <-->|Unix Socket RPC| OakQQ["oak-qq.service<br/>L0/L1/L2 日月摘要 · 群友画像 · /授权"]
+    end
+
+    DSH --> IM
+    DSH -->|"私有 :8071 / 公开只读 :8072 / 专库 :8073"| MCP["MCP 服务端集群<br/>oak-mcp · oak-mcp-public · oak-mcp-philosophy"]
+    FeishuMem <-->|"直连 Service / MCP 工具路由"| MCP
+    Admin <-->|"admin.sock / qq.sock"| IM
+
+    subgraph StateVM2["VM-2 本地持久化与真值存储（SSD）"]
+      SQLite[("config.sqlite / memory.sqlite<br/>channel_memory.sqlite / parent_store.sqlite")]
+      Archive[("archive/ Markdown 冷归档<br/>+ docs_uploads/ + manifest.json")]
+    end
+
+    MCP -->|Pre-Model POSIX ACL + Parent 回溯| SQLite
+    MCP --> Archive
+    Admin --> SQLite
+    Maint["oak-maintenance.timer<br/>每日 03:15 UTC FSRS 淘汰与冷归档"] --> SQLite
+  end
+
+  subgraph VM1["VM-1 数据与模型节点（Docker Compose · 私网隔离）"]
+    direction TB
+    BGE["bge-server :8081<br/>bge-small-zh-v1.5 (512d) + bge-reranker-v2-m3"]
+    Mem0["mem0-api :8082<br/>Mem0 HTTP (infer=false) + mem0-index.sqlite"]
+    Milvus[("milvus-standalone :19530<br/>HNSW(IP) + 原生 BM25(jieba) + RRF")]
+    Etcd[("etcd :2379")]
+    MinIO[("minio :9000")]
+    Mem0 --> BGE
+    Mem0 --> Milvus
+    Milvus --> Etcd
+    Milvus --> MinIO
+  end
+
+  MCP -->|"Embeddings & Rerank (:8081)"| BGE
+  MCP -->|"Hybrid Search (:19530)"| Milvus
+  MCP -->|"Long-Term Memory (:8082)"| Mem0
+  Admin -->|"文档增量写入 / 探针 (:19530 / :8081)"| Milvus
+  Admin --> BGE
+  FeishuMem -->|"独立直连大模型推理提炼"| LLM["外部 / 自建 OpenAI-Compat LLM"]
+
+  Users -->|"WebSocket 长连接 (出站)"| Feishu
+  Users -->|"OneBot v11 WS"| QQ
+  Users -->|"HTTPS :443"| Caddy
+```
+
+### 1.1 节点端口、进程与权限边界总表
+
+| 所在节点 | 监听端口 / 套接字 | systemd 单元 / 容器名 | 职责与安全边界 |
+| :--- | :--- | :--- | :--- |
+| **VM-2** | `:443` (HTTPS) | `caddy.service` | 强制清理客户端伪造身份头（`-X-User-Id`、`-Remote-Groups` 等），经 `forward_auth` 校验后分流 `/`、`/dsh/`、`/auth/` |
+| **VM-2** | `127.0.0.1:9091` | `authelia.service` | 统一门户登录与角色组映射（`admins` / `reviewers` / `members`） |
+| **VM-2** | `127.0.0.1:8080` | `oak-admin.service` | 三大 Web 控制台（`/`、`/memory-studio`、`/channels`）与全量管理 REST API，含 Polkit 免密重启白名单 |
+| **VM-2** | `127.0.0.1:3080` | `oak-dsh.service` | DeepSeek Harness Web 宿主，加载预设 `--patch`、`@xmanrui/dsh-im` 与 `oak-im-memory` 插件 |
+| **VM-2** | `127.0.0.1:8071` | `oak-mcp.service` | **私有全功能 MCP**：开放 `smart_rag_query`、`memory_recall/remember`、`distill_and_promote`、`run_retention_prune`、`runtime_switches` |
+| **VM-2** | `127.0.0.1:8072` | `oak-mcp-public.service` | **公开只读 MCP**：`MCP_READ_ONLY=1` 并显式清空私有令牌与 Mem0 环境变量，仅暴露 `smart_rag_query`、`runtime_switches`、`ping` |
+| **VM-2** | `127.0.0.1:8073` | `oak-mcp-philosophy.service` | **专库检索 MCP**（仅模式 B）：连接 `philosophy_chunks_v1`（阈值 `0.52`），`include_memory_in_rag=False` 强制记忆独立调用 |
+| **VM-2** | `127.0.0.1:8074` + `admin.sock` | `oak-feishu-mem.service` | **企业 IM 记忆桥接与后台提炼器**：`/capture`、`/recall`、`/compaction`、`/extract`、`/tool` + 定时轮询 `group-history.sqlite` |
+| **VM-2** | `/run/oak-qq/oak-qq.sock` | `oak-qq.service` | **独立 QQ 记忆引擎**（仅模式 B）：管理 `persona.md`、`L0/L1/L2` 日月摘要、`person_profiles` 与 `/授权` 提权 |
+| **VM-2** | 定时触发 (`03:15 UTC`) | `oak-maintenance.timer` | 每日自动扫描活跃记忆 FSRS 保留分、晋升冷归档并清理过期低频条目 |
+| **VM-1** | `DATA_BIND_IP:19530` | `milvus-standalone` (v2.5.15) | 向量与 BM25 混合检索引擎（`kb_docs_v1` / `philosophy_chunks_v1` / `mem0_longterm_v1`），内存上限 `1350 MiB` |
+| **VM-1** | `DATA_BIND_IP:8081` | `bge-server` | 本地推理 HTTP 服务：`/v1/embeddings`（512d）+ `/v1/rerank`（`bge-reranker-v2-m3`），内存上限 `2900 MiB` |
+| **VM-1** | `DATA_BIND_IP:8082` | `mem0-api` | Mem0 兼容 HTTP 接口（`infer=false`），内存上限 `320 MiB` |
+| **VM-1** | Compose 内网 `:2379` / `:9000` | `etcd` / `minio` | Milvus 元数据与对象存储（仅容器内网可达，不暴露宿主端口），内存上限 `220 + 360 MiB` |
+
+### 1.2 双模态独立部署架构（企业飞书运维版 vs 哲学 QQ 版）
 
 Open Agent Kit 采用**「同一套底层内核，按环境变量与预设自动分流」**的双模式设计，互相完全物理隔离、互不覆盖：
 
@@ -37,7 +106,55 @@ Open Agent Kit 采用**「同一套底层内核，按环境变量与预设自动
 
 ---
 
-## 二、核心技术特性详解
+## 二、核心运行链路与数据流
+
+### 2.1 飞书 / IM 端到端请求与记忆闭环
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant U as 飞书群友 / Owner
+  participant DSH as dsh-im (v8 补丁) & DSH Agent
+  participant Plug as oak-im-memory 插件
+  participant Mem as oak-feishu-mem (:8074)
+  participant ACL as MCP (:8071 / :8072) & SQLite
+  participant Data as VM-1 (Milvus / BGE / Mem0)
+
+  U->>DSH: @机器人 发送提问（或私聊）
+  par 秒级回执 & 身份解析
+    DSH-->>U: 发送轻量 Schema 2.0 思考卡「已收到，正在思考中…」
+    DSH->>DSH: im.v1.message.get 解析 senderName (4.5s 超时 + 去重)
+  end
+  DSH->>Plug: 触发 agent/pre-step
+  Plug->>Mem: POST /recall (channel, chatId, senderId, senderName)
+  Mem->>ACL: 按 group-<id> / personal 召回 + speakerPrompt + 跨群工作记忆
+  Mem-->>Plug: 返回隔离后的记忆上下文与昵称风格
+  Plug-->>DSH: 注入前导上下文 notice
+  DSH->>Plug: 调用 smart_rag_query (tools/execute 经 :8074/tool 路由)
+  Plug->>Mem: POST /tool (45s 超时)
+  Mem->>ACL: 构造固定 Principal 后执行 RAG 混合检索
+  ACL->>Data: Dense + BM25 + RRF + BGE Rerank → ParentStore 展开父文
+  Data-->>DSH: 返回 [E1]/[E2] 证据 + source_display
+  DSH-->>U: updateMessageId 原地替换思考卡为完整 Markdown 卡片 + 参考资料
+  DSH->>Plug: session/event 写入 /capture 与 /compaction
+  Mem->>Mem: 定时巡检 WAL 游标 → 独立模型提炼 → SHA-256 去重写入 Mem0 & 冷归档
+```
+
+### 2.2 知识库 Parent-Child 入库与检索流水线
+
+1. **多格式解析与清洗（[ingest_pipeline.py](pipelines/ingest_pipeline.py) / [philosophy_ingest.py](pipelines/philosophy_ingest.py)）**：
+   - `.md/.markdown` 保留原层级；`.docx` 抽取 OOXML 标题与表格；`.xlsx` 按 Sheet 还原 Markdown 表格；`.html` 剥离脚本样式；`.py/.ts/.sh/.yml/.sql/.json` 等代码自动加同语言围栏；
+   - `.pdf` 通过 `pypdf` 提取文本层后，自动过滤扫描空页（有效字母数字 `<12`）、`(cid:...)` 乱码页、常见生成器水印与页脚，识别印刷页码并重排断行段落。
+2. **同节打包 & H1+H2 父子构建（`CHUNKING_REVISION = 4`）**：
+   - 同标题下的相邻短段落自动合并至 `360–400` BGE tokens；长代码与超长表格切分时自动重复语言围栏与表头；
+   - 按 **H1 + H2 标题边界** 聚合成 `1800–2400` 字完整父块存入 VM-2 `parent_store.sqlite`（`parents` + `chunks` 映射表），子切片向量与 BM25 文本存入 VM-1 Milvus。
+3. **混合检索 + 缓存 + 防退化阈值**：
+   - 查询先经 `ContextManager`（L1 `kb_epoch` 缓存 + 话题漂移 / 工作集重叠度 `0.27` 判断）决定是否触发新检索；
+   - 命中时在 Milvus 执行 `bge-small-zh-v1.5` Dense(HNSW/IP) + 原生 BM25(`jieba` + 连字符编号十六进制别名) + `RRFRanker(k=60)`，送入 `bge-reranker-v2-m3` 精排后按企业门槛（`0.35`）/ 专库门槛（`0.52`）过滤，再从 SSD `parent_store.sqlite` 还原完整父文章节返回。
+
+---
+
+## 三、核心技术特性详解
 
 ### 1. 企业飞书深度增强与 DSH-IM 记忆插件（`deploy/enterprise-feishu/`）
 - **多机器人并发 & 外部群安全隔离**（[workspaces.json](deploy/enterprise-feishu/setup_feishu_vm2.sh)）：支持同一 DSH 实例同时托管多个飞书机器人（如内部组织 Bot + 对外协作 Bot），按 `group-oc_xxx` 物理隔离群记忆与会话状态；非 owner 群成员仅放行基础安全斜杠命令，高危工作区工具由 `commandPermissionOverrides` 与 Pre-Model ACL 双重把关。
@@ -81,7 +198,7 @@ Open Agent Kit 采用**「同一套底层内核，按环境变量与预设自动
 
 ---
 
-## 三、检索精度与压缩效果实测
+## 四、检索精度与压缩效果实测
 
 | 场景 | 优化前 | 优化后（Parent-Child + `CHUNKING_REVISION=4`） |
 | --- | --- | --- |
@@ -90,7 +207,7 @@ Open Agent Kit 采用**「同一套底层内核，按环境变量与预设自动
 
 ---
 
-## 四、目录结构与文档导航
+## 五、目录结构与核心模块导航
 
 ```text
 open-agent-kit/
@@ -119,7 +236,23 @@ open-agent-kit/
 
 ---
 
-## 五、快速开始 / Quick Start
+## 六、关键环境变量速查
+
+| 变量名 | 默认值 / 示例 | 作用说明 |
+| :--- | :--- | :--- |
+| `OAK_DATA_DIR` | `/var/lib/open-agent-kit/enterprise` | 本地状态目录（`config.sqlite`、`memory.sqlite`、`parent_store.sqlite`、`archive/` 等） |
+| `OAK_DOCS_COLLECTION` | `kb_docs_v1` / `philosophy_chunks_v1` | 文档向量集合名；设为 `philosophy_chunks_v1` 自动启用哲学专库模式 |
+| `OAK_DOCS_CONFIDENCE` / `OAK_PHILOSOPHY_CONFIDENCE` | `0.35` / `0.52` | 企业检索与哲学专库检索 BGE 重排置信度门槛 |
+| `OAK_ALLOW_INTERNAL_IPS` | `0`（企业内网运维置 `1`） | 控制 `security.py` 是否允许记忆/归档保留内网 IP（API Key / 密码仍强制脱敏） |
+| `OAK_STRICT_ACL` | `0`（也可在 `/channels` 热切） | 是否开启全局严格 POSIX ACL 模式（开启前须至少登记 1 个 `owner`） |
+| `OAK_IM_OWNERS` / `OAK_FEISHU_OWNERS` | 逗号分隔 `ou_xxx` 或 `feishu:ou_xxx` | 渠道 Owner 列表，决定私聊归属、跨群工作记忆召回与指令权限 |
+| `OAK_WORK_CUES` | 逗号分隔自定义业务词（选填） | 扩展跨群工作记忆抽提的领域关键词信号 |
+| `OAK_CORPUS_SYNC_ROOT` | `/opt/company-repos` | 控制 `/` 主控制台「服务器项目目录增量同步」允许访问的根目录边界 |
+| `OAK_IM_POLL_INTERVAL_SEC` | `1800` | `oak-feishu-mem` 后台轮询 `group-history.sqlite` 与触发 AI 提炼的周期（秒） |
+
+---
+
+## 七、快速开始 / Quick Start
 
 ### 方式 A：单机本地源码运行（零外部依赖体验完整功能，Python 3.12+）
 
@@ -180,10 +313,12 @@ engine.capture(
 
 ---
 
-## 六、全量自动化测试 / Test Suite
+## 八、全量自动化测试 / Test Suite
+
+- **Python 全量测试数更新为 `163` 项**，覆盖全部核心与 PDF 清洗回归：
 
 ```sh
-# 1. Python 全量回归（162 项：企业文档生命周期、Parent-Child 切分、FSRS 策略、混合检索、ACL/RBAC、飞书记忆、压缩同步）
+# 1. Python 全量回归（163 项：企业文档生命周期、PDF 清洗与段落重排、Parent-Child 切分、FSRS 策略、混合检索、ACL/RBAC、飞书记忆、压缩同步）
 python -m unittest discover -s tests -p 'test_*.py' -v
 
 # 2. Node DSH/IM 插件、独立通道与三层历史归档测试（33 项）
@@ -192,7 +327,18 @@ node --test tests/test_aurabot_philosophy_module.mjs tests/test_oak_qq_bridge.mj
 
 ---
 
-## 七、开源协议与安全声明
+## 十、常见问题与排障速查
+
+| 现象 | 常见原因 | 排查 / 解决 |
+| :--- | :--- | :--- |
+| 飞书群消息没提取出记忆或提炼返回空 | 后台提炼模型是带长思考（`-high`）的模型且 `maxTokens` 过小，思考耗尽配额导致 JSON 被截断 | 在 `/channels` 将提炼模型切换为非长思考模型或把 `Max Tokens` 调至 `8192–16384`，勾上「实时监测游标」后点「重提」 |
+| 飞书长耗时 RAG 查询提示记忆工具暂不可用 | BGE Rerank 或网络抖动耗时超过旧版 15s 客户端超时 | 确保已部署最新 [im-memory.js](dsh-bundle/open-agent-kit/im-memory.js)（`45s`）与 [im_memory_service.py](deploy/enterprise-feishu/im_memory_service.py)（`60s` socket） |
+| 群名称或部分历史群友仍显示 `oc_xxx` / `ou_xxx` | 应用尚未开通 `im:chat:readonly` 权限或历史消息未登记档案 | 在飞书开放平台补充 `im:chat:readonly` 权限，或在主控制台「用户档案与特定回复昵称」录入 `group-oc_xxx` / `ou_xxx` 中文别名 |
+| 企业内网 IP 在记忆写入时被替换成 `[redacted]` | 默认防内网信息泄露策略生效 | 内网私有部署在 `/etc/open-agent-kit/open-agent-kit.env` 显式配置 `OAK_ALLOW_INTERNAL_IPS=1` |
+
+---
+
+## 十一、开源协议与安全声明
 
 - 本项目采用 **[Apache License 2.0](LICENSE)** 开源协议，允许个人及企业自由使用、修改与商业分发，同时提供明确的专利授权条款。
 - 所有示例配置均使用合成占位符与本地回环地址，严禁将真实 `.env`、`*.key`、`*.sqlite*` 提交到版本库（`tests/test_portal_and_rbac.py` 已内置防泄露静态扫描）。
