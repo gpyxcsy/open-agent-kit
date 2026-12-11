@@ -15,10 +15,14 @@ from .security import canonical, safe_identifier, unsafe_reason
 
 _MEMORY = 'mem0_longterm_v1'
 _HIGH_SIMILARITY = .78
-_REPLACEMENT = re.compile(r'改用|改为|不再|放弃|换成|更新为|改看')
+_REPLACEMENT = re.compile(r'改用|改为|不再|放弃|换成|更新为|改看|升级到|升到|降级到|切换为|切到|迁移到|改为使用')
 _TOPIC_PREFIX = re.compile(r'\s*(?:(?:排障|排查|诊断)(?:时|的时候)?)?\s*\Z')
 _NEGATION = re.compile(r'不再|不要|不使用|不看|不希望|禁止|避免|\b(?:not|no|never|avoid|disable)\b', re.I)
 _LITERAL = re.compile(r'[a-z0-9]+(?:[._-][a-z0-9]+)*')
+_STATE_TRANSITION = re.compile(
+    r'^(?P<subj>[^，,。；;]{2,28}?)\s*(?:版本)?(?:已经?)?'
+    r'(?:从|由)\s*[A-Za-z0-9._-]+\s*(?:升级到|升到|更新到|切换为|切到|改为|变为|迁移到)\s*[A-Za-z0-9._-]+'
+)
 
 
 def _reconciliation_terms(content):
@@ -44,7 +48,13 @@ def _topic_update(content, old_content):
     marker = _REPLACEMENT.search(content)
     if marker:
         prefix = re.split(r'[，,。；;]', content[:marker.start()])[-1]
+        prefix = re.sub(r'(?:已经?|已)?(?:从|由)\s*[A-Za-z0-9._-]+\s*$', '', prefix).strip()
         topic = terms(_TOPIC_PREFIX.sub('', prefix))
+        if topic and topic <= terms(old_content):
+            return True
+    transition = _STATE_TRANSITION.search(content)
+    if transition:
+        topic = terms(transition.group('subj'))
         if topic and topic <= terms(old_content):
             return True
     return False
@@ -62,7 +72,7 @@ def _default_decision(content, ranked):
             if ((new_words <= old_words and new_literals <= old_literals) or
                     (new_literals == old_literals and new_literals and len(new_words & old_words) >= 3)):
                 return 'NOOP', old.memory_id
-    if replacements:
+    if replacements or _STATE_TRANSITION.search(normalized):
         for old, score in ranked:
             old_text = canonical(old.content).casefold()
             if _topic_update(normalized, old_text) or (score >= _HIGH_SIMILARITY and not _REPLACEMENT.search(old_text)):

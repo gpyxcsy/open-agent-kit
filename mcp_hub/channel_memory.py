@@ -31,11 +31,15 @@ _SMALL_TALK = re.compile(
     r'good (?:morning|evening|night)|bye|goodbye|how are you(?: doing(?: today)?)?|'
     r'what[’\']?s up|lol|lmao|[0-9]{1,4})', re.I,
 )
-_WORK_CUES = (
+_DEFAULT_WORK_CUES = (
     r'工单|部署|升级|回滚|镜像|端口|架构|排查|报错|故障|超时|数据库|查重|脚本|服务|配置|基线|修复|验证|验收|交付|'
-    r'上线|迁移|监控|容器|运维|接口|版本|需求|方案|文档|事故|'
-    r'(?<![a-zA-Z])(?:k8s|docker|milvus|SHSJ|TXWL|OPOD|Cell|FP|KV|VPS)(?![a-zA-Z])'
+    r'上线|迁移|监控|容器|运维|接口|版本|需求|方案|文档|事故|集群|节点|日志|网关|索引|缓存|发布|告警|'
+    r'\b(?:k8s|kubernetes|docker|milvus|redis|mysql|postgres|nginx|systemd|mcp|rag|api|sdk|cli|ssh|http|sql)\b'
 )
+_CUSTOM_WORK_CUES = '|'.join(
+    re.escape(part.strip()) for part in os.getenv('OAK_WORK_CUES', '').split(',') if part.strip()
+)
+_WORK_CUES = f'{_DEFAULT_WORK_CUES}|(?<![a-zA-Z])(?:{_CUSTOM_WORK_CUES})(?![a-zA-Z])' if _CUSTOM_WORK_CUES else _DEFAULT_WORK_CUES
 _WORK_SIGNAL = re.compile(_WORK_CUES, re.I)
 _SIGNAL = re.compile(
     r'喜欢|偏好|习惯|讨厌|过敏|记住|置顶|以后|规则|约定|截止|结论|项目|日程|决定|'
