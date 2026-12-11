@@ -1045,6 +1045,11 @@ button:disabled { opacity: .62; cursor: wait; }
 }
 .corpus-telemetry dt { color: var(--muted); font: 600 .72rem/1.4 var(--mono); text-transform: uppercase; letter-spacing: .04em; overflow-wrap: anywhere; }
 .corpus-telemetry dd { margin: 0; color: var(--action); font: 750 1.05rem/1.25 var(--mono); overflow-wrap: anywhere; }
+/* Enterprise Corpus Management — Unified Research Console Aesthetics */
+.corpus-dropzone {
+  min-height: 112px;
+  padding: 16px 18px;
+}
 .corpus-actions-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1053,16 +1058,24 @@ button:disabled { opacity: .62; cursor: wait; }
 }
 .corpus-pane {
   min-width: 0;
-  padding: 16px 18px;
+  padding: 18px 20px;
   border: 1px solid var(--line);
-  border-radius: 14px;
-  background: #f8fcfb;
+  border-radius: 16px;
+  background: #fbfefd;
   display: grid;
   align-content: space-between;
-  gap: 12px;
+  gap: 14px;
 }
-.corpus-pane h3 { font-size: .96rem; }
-.corpus-file-list { padding-top: 16px; border-top: 1px solid var(--line); }
+.corpus-pane-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.corpus-pane h3 { font-size: .98rem; color: var(--text); }
+.corpus-pane-kicker { color: var(--action); font: 700 .7rem/1.3 var(--mono); letter-spacing: .04em; }
+.corpus-file-list { padding-top: 18px; border-top: 1px solid var(--line); }
 .corpus-list-bar {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -1074,7 +1087,13 @@ button:disabled { opacity: .62; cursor: wait; }
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 9px 13px;
+  padding: 10px 14px;
+  background: #fbfefd;
+  transition: border-color .16s ease, background-color .16s ease;
+}
+#corpus-docs-list li:hover {
+  border-color: var(--line-strong);
+  background: #f2fbf7;
 }
 #corpus-docs-list .corpus-doc-main { min-width: 0; flex: 1; }
 #corpus-docs-list .corpus-doc-side { display: flex; align-items: center; gap: 8px; flex: none; flex-wrap: wrap; }
@@ -1082,6 +1101,15 @@ button:disabled { opacity: .62; cursor: wait; }
 .corpus-probe-score, #corpus-probe-status { font-family: var(--mono); }
 #corpus-probe-status[data-error='true'] { color: var(--danger); }
 #corpus-probe-results .record-body { margin-top: 9px; color: var(--text); }
+#profiles-board .section-sheet { padding: clamp(20px, 2.4vw, 28px); }
+.profiles-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 310px), 1fr));
+  gap: 12px;
+}
+@media (max-width: 900px) {
+  .arch-nodes, .corpus-actions-grid, .vault-controls-grid { grid-template-columns: 1fr; }
+}
 .oak-modal {
   margin: auto;
   padding: 0;
@@ -1637,22 +1665,57 @@ button:disabled { opacity: .62; cursor: wait; }
           <small>实时验证召回 · 父文展开 · 耗时</small>
         </button>
       </div>
-      <dl class="corpus-telemetry" aria-label="知识库实时指标">
-        <div><dt>COLLECTION</dt><dd id="corpus-docs-collection">—</dd></div>
-        <div><dt>已入库文档数</dt><dd id="corpus-docs-count">—</dd></div>
-        <div><dt>BGE 子切片 / 父文</dt><dd id="corpus-docs-chunks">—</dd></div>
-        <div><dt>KB_EPOCH</dt><dd id="corpus-docs-epoch">—</dd></div>
-      </dl>
+      <div class="arch-strip" aria-label="企业知识库 Parent-Child 检索架构一览">
+        <div class="arch-head">
+          <span class="arch-title"><span class="arch-badge">RAG ENGINE</span>全库检索架构一览 · Parent-Child 父子展开</span>
+          <span class="tag" id="corpus-docs-live-tag">Milvus HNSW + BM25 + RRF + BGE Rerank</span>
+        </div>
+        <div class="arch-nodes">
+          <div class="arch-node">
+            <span class="arch-node-k">01 · CHILD INDEX</span>
+            <strong id="corpus-docs-child-card">— BGE 子切片</strong>
+            <p>同标题短段合并至 400 BGE tokens，兼顾细粒度语义与完整表格代码块。</p>
+          </div>
+          <div class="arch-node">
+            <span class="arch-node-k">02 · PARENT STORE</span>
+            <strong id="corpus-docs-parent-card">— 完整父文</strong>
+            <p>按 H1+H2 章节聚合成 ~2000 字完整父文落盘 SSD，命中子卡即回溯全节上下文。</p>
+          </div>
+          <div class="arch-node">
+            <span class="arch-node-k">03 · HYBRID RECALL</span>
+            <strong>Dense + BM25 + RRF</strong>
+            <p>稠密向量与关键词倒数秩融合，精确匹配 IP、工单号与架构术语。</p>
+          </div>
+          <div class="arch-node">
+            <span class="arch-node-k">04 · CROSS RERANK</span>
+            <strong>BGE 精排与文档管理</strong>
+            <p>交叉编码器重排过滤，支持单文档覆盖、过时文件清理与目录增量同步。</p>
+          </div>
+        </div>
+        <div class="live-telemetry">
+          <span>集合：<strong id="corpus-docs-collection">—</strong></span>
+          <span>已入库文档：<strong id="corpus-docs-count">—</strong> 份</span>
+          <span>子切片 / 父文：<strong id="corpus-docs-chunks">—</strong></span>
+          <span>库版本 KB_EPOCH：<strong id="corpus-docs-epoch">—</strong></span>
+        </div>
+      </div>
+
       <div class="section-sheet stack">
         <div class="corpus-actions-grid">
           <form id="corpus-upload-form" class="corpus-pane" hidden>
             <div class="stack">
-              <h3>单文件增量入库 / 覆盖</h3>
-              <label>文档或代码文件（MD / DOCX / PDF / XLSX / HTML 等）
+              <div class="corpus-pane-head">
+                <h3>单文件增量入库 / 覆盖</h3>
+                <span class="corpus-pane-kicker">UPLOAD &amp; INDEX</span>
+              </div>
+              <label id="corpus-drop" class="dropzone corpus-dropzone" for="corpus-file">
+                <span class="upload-symbol" aria-hidden="true">↑</span>
+                <strong>拖入文档或代码文件，或点击选择</strong>
+                <span id="corpus-file-name" class="upload-file">MD · DOCX · PDF · XLSX · HTML · PY / YAML / SH / SQL / JSON</span>
                 <input id="corpus-file" type="file" name="file" required accept=".md,.markdown,.txt,.docx,.pdf,.xlsx,.html,.htm,.py,.js,.mjs,.cjs,.ts,.tsx,.jsx,.sh,.bash,.yml,.yaml,.json,.toml,.sql,.conf,.ini">
               </label>
               <label>目录 / 模块分类（可选）
-                <input id="corpus-category" name="category" maxlength="48" placeholder="如 ops-runbooks 或 agent-core">
+                <input id="corpus-category" name="category" maxlength="48" placeholder="如 ops-runbooks 或 shiju-docs">
               </label>
             </div>
             <div class="actions">
@@ -1662,7 +1725,15 @@ button:disabled { opacity: .62; cursor: wait; }
           </form>
           <form id="corpus-sync-form" class="corpus-pane" hidden>
             <div class="stack">
-              <h3>服务器项目目录增量同步</h3>
+              <div class="corpus-pane-head">
+                <h3>服务器项目目录增量同步</h3>
+                <span class="corpus-pane-kicker">DIRECTORY SYNC</span>
+              </div>
+              <ol class="pipeline" aria-label="增量同步流程">
+                <li><div><strong>增量哈希比对</strong><span>仅处理新增或变更文件，未改文档零开销跳过。</span></div></li>
+                <li><div><strong>同节打包与父子构建</strong><span>自动合并短段并重建 <code>parent_store.sqlite</code>。</span></div></li>
+                <li><div><strong>过时切片清理</strong><span>同步刷写 Milvus 索引并递增 <code>kb_epoch</code>。</span></div></li>
+              </ol>
               <label>项目子目录（相对 OAK_CORPUS_SYNC_ROOT，留空同步根目录）
                 <input id="corpus-sync-subdir" name="source_dir" maxlength="200" placeholder="如 enterprise_kb">
               </label>
@@ -1869,33 +1940,33 @@ button:disabled { opacity: .62; cursor: wait; }
       <div class="block-head">
         <p class="eyebrow">QUICK START</p>
         <h2 id="guide-title">快速使用指引</h2>
-        <p class="lede">涵盖 QQ / DSH 快捷指令集、双控制台科研分工，以及多角色隔离边界说明。</p>
+        <p class="lede">涵盖飞书 / DSH 对话命令集、三控制台协同分工，以及群聊与管理员安全隔离边界。</p>
       </div>
       <ol class="guide-steps">
         <li>
           <span class="guide-kicker">01 · COMMANDS</span>
-          <strong>QQ / DSH 对话命令集</strong>
-          <p>在会话中直接发送斜杠指令即可切换语态、触发记忆动作或中断当前流式输出：</p>
+          <strong>飞书 / DSH 常用指令</strong>
+          <p>在飞书私聊、群聊（<code>@大肥鱼</code>）或 DSH 会话中直接发送斜杠指令即可切换模型、开启新会话或控制任务：</p>
           <div class="cmd-grid" aria-label="快捷指令列表">
-            <code>/严肃</code>
-            <code>/日常</code>
-            <code>/反驳</code>
-            <code>/停</code>
-            <code>/记住</code>
-            <code>/回忆</code>
-            <code>/提炼</code>
-            <code>/模式</code>
+            <code>/new</code>
+            <code>/models</code>
+            <code>/status</code>
+            <code>/stop</code>
+            <code>/compact</code>
+            <code>/sessions</code>
+            <code>/help</code>
+            <code>/title</code>
           </div>
         </li>
         <li>
           <span class="guide-kicker">02 · WORKFLOW</span>
-          <strong>双控制台协作分工</strong>
-          <p><strong>本控制台</strong>专职全局运行配置、专库语料入库与记忆 Vault 治理；<strong>/memory-studio</strong> 专职 FSRS 保留曲线分析、混合召回探针与参数调优；<strong>DSH 工作台</strong>承载日常多模态研读与对谈。</p>
+          <strong>三控制台协同分工</strong>
+          <p><strong>主控制台</strong>管企业语料父子入库、记忆 Vault 与昵称档案；<strong>/channels</strong> 管提炼模型、实时游标监测与 ACL 提权；<strong>/memory-studio</strong> 观测 FSRS 衰减曲线与五重混合召回；<strong>DSH 工作台</strong>承载日常深度工程对谈。</p>
         </li>
         <li>
           <span class="guide-kicker">03 · ISOLATION</span>
           <strong>安全与权限隔离边界</strong>
-          <p>成员渠道授权默认关闭，须经管理员显式开启 <code>feishu</code> / <code>qq</code> 白名单；管理员令牌直连控制平面与写操作，成员仅可在各自门户查看受控状态，外部草稿需审批后方可出站。</p>
+          <p>群聊记忆按 <code>group-oc_xxx</code> 严格隔离、不会泄露所属人私聊或个人记忆；外部群友仅放行基础安全指令，工作区命令与高危写操作仅限白名单 <code>Owner</code>。</p>
         </li>
       </ol>
       <div class="corridor-strip" aria-hidden="true">
@@ -1926,17 +1997,19 @@ button:disabled { opacity: .62; cursor: wait; }
       <ul id="grants" class="records"></ul>
     </section>
 
-    <section id="profiles-board" class="board full" aria-labelledby="profiles-title" hidden>
+    <section id="profiles-board" class="board full editorial-section" aria-labelledby="profiles-title" hidden>
       <div class="block-head"><p class="eyebrow">PROFILES &amp; NICKNAMES</p><h2 id="profiles-title">用户档案与特定回复昵称</h2><p class="lede">为 Web 账号（如 <code>oak_operator</code>）或飞书/IM 成员（如 <code>ou_xxx</code> 或 <code>feishu-ou_xxx</code>）绑定专属称呼与回复语气，群聊和私聊自动按发言人切换昵称。</p></div>
-      <form id="profile" class="stack">
-        <div class="fields">
-          <label>用户 ID（如 oak_operator 或 ou_xxx）<input name="user_id" required pattern="[A-Za-z0-9_\-]{1,128}"></label>
-          <label>特定回复昵称<input name="display_name" required maxlength="128" placeholder="如：肖工、亮哥"></label>
-          <label>风格备注<input name="style_note" maxlength="500" placeholder="如：回复开头用「肖工，…」且结论先行"></label>
-        </div>
-        <div class="actions"><button type="submit">保存档案</button><button type="button" class="secondary" id="profiles-reload">刷新档案</button></div>
-      </form>
-      <ul id="profiles" class="records"></ul>
+      <div class="section-sheet stack">
+        <form id="profile" class="stack">
+          <div class="fields">
+            <label>用户 ID（如 oak_operator 或 ou_xxx）<input name="user_id" required pattern="[A-Za-z0-9_\-]{1,128}"></label>
+            <label>特定回复昵称<input name="display_name" required maxlength="128" placeholder="如：肖工、亮哥"></label>
+            <label>风格备注<input name="style_note" maxlength="500" placeholder="如：回复开头用「肖工，…」且结论先行"></label>
+          </div>
+          <div class="actions"><button type="submit">保存档案</button><button type="button" class="secondary" id="profiles-reload">刷新档案</button></div>
+        </form>
+        <ul id="profiles" class="records profiles-grid"></ul>
+      </div>
     </section>
 
     <section id="drafts-board" class="board full" aria-labelledby="drafts-title" hidden>
@@ -2730,6 +2803,13 @@ async function loadCorpusDocs() {
     ? ` / ${stats.parent_count.toLocaleString('zh-CN')} 父文` : '';
   byId('corpus-docs-chunks').textContent = `${data.total_chunks.toLocaleString('zh-CN')}${pCount}`;
   byId('corpus-docs-epoch').textContent = data.kb_epoch ?? '—';
+  if (byId('corpus-docs-child-card')) {
+    byId('corpus-docs-child-card').textContent = `${formatCompactZh(data.total_chunks)} BGE 子切片`;
+  }
+  if (byId('corpus-docs-parent-card')) {
+    const parents = stats && Number.isFinite(stats.parent_count) ? stats.parent_count : 0;
+    byId('corpus-docs-parent-card').textContent = parents > 0 ? `${formatCompactZh(parents)} 完整父文` : '按切片直出';
+  }
   renderCorpusDocs();
 }
 
@@ -3040,6 +3120,9 @@ function clearView() {
                     'corpus-docs-collection', 'corpus-docs-count', 'corpus-docs-chunks', 'corpus-docs-epoch']) {
     byId(id).textContent = '—';
   }
+  if (byId('corpus-docs-child-card')) byId('corpus-docs-child-card').textContent = '— BGE 子切片';
+  if (byId('corpus-docs-parent-card')) byId('corpus-docs-parent-card').textContent = '— 完整父文';
+  if (byId('corpus-file-name')) byId('corpus-file-name').textContent = 'MD · DOCX · PDF · XLSX · HTML · PY / YAML / SH / SQL / JSON';
   corpusDocsCache = [];
   byId('corpus-docs-filter').value = '';
   byId('corpus-docs-list').replaceChildren();
@@ -3417,6 +3500,31 @@ byId('corpus-docs-refresh').onclick = run(async () => {
   await loadCorpusDocs();
   report('已刷新知识库文档清单');
 });
+const corpusDropZone = byId('corpus-drop');
+const corpusFileInput = byId('corpus-file');
+const corpusFileDesc = byId('corpus-file-name');
+const corpusUploadHint = corpusFileDesc ? corpusFileDesc.textContent : '';
+if (corpusFileInput && corpusDropZone && corpusFileDesc) {
+  corpusFileInput.addEventListener('change', () => {
+    const file = corpusFileInput.files[0];
+    corpusFileDesc.textContent = file
+      ? `${file.name} · ${Math.max(1, Math.round(file.size / 1024)).toLocaleString('zh-CN')} KiB`
+      : corpusUploadHint;
+  });
+  corpusDropZone.addEventListener('dragover', event => {
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'copy';
+    corpusDropZone.classList.add('is-dragging');
+  });
+  corpusDropZone.addEventListener('dragleave', () => corpusDropZone.classList.remove('is-dragging'));
+  corpusDropZone.addEventListener('drop', event => {
+    event.preventDefault();
+    corpusDropZone.classList.remove('is-dragging');
+    if (corpusFileInput.disabled || event.dataTransfer.files.length !== 1) return;
+    corpusFileInput.files = event.dataTransfer.files;
+    corpusFileInput.dispatchEvent(new Event('change'));
+  });
+}
 byId('corpus-upload-form').onsubmit = run(async () => {
   const form = byId('corpus-upload-form');
   const file = form.elements.file.files[0];
@@ -3429,19 +3537,25 @@ byId('corpus-upload-form').onsubmit = run(async () => {
   headers['Content-Type'] = 'application/octet-stream';
   const statusEl = byId('corpus-upload-status');
   statusEl.textContent = `正在清洗切片并入库 ${file.name}…`;
-  const response = await fetch(`/api/corpus/upload?${params}`, {
-    method: 'POST', headers, cache: 'no-store', redirect: 'manual', body: file,
-  });
-  if (!response.ok) {
-    let detail = '';
-    try { detail = (await response.json()).detail || ''; } catch {}
-    throw new Error(`上传失败（${response.status}${detail ? ': ' + detail : ''}）`);
+  corpusDropZone?.setAttribute('aria-busy', 'true');
+  try {
+    const response = await fetch(`/api/corpus/upload?${params}`, {
+      method: 'POST', headers, cache: 'no-store', redirect: 'manual', body: file,
+    });
+    if (!response.ok) {
+      let detail = '';
+      try { detail = (await response.json()).detail || ''; } catch {}
+      throw new Error(`上传失败（${response.status}${detail ? ': ' + detail : ''}）`);
+    }
+    const data = await response.json();
+    const r = data.result || {};
+    statusEl.textContent = `${data.file} 入库完成：新增 ${r.added || 0} / 更新 ${r.modified || 0} / 未变 ${r.unchanged || 0}（${r.chunks || 0} 切片）`;
+    form.reset();
+    if (corpusFileDesc) corpusFileDesc.textContent = corpusUploadHint;
+    await Promise.all([loadCorpusDocs(), loadConfig()]);
+  } finally {
+    corpusDropZone?.removeAttribute('aria-busy');
   }
-  const data = await response.json();
-  const r = data.result || {};
-  statusEl.textContent = `${data.file} 入库完成：新增 ${r.added || 0} / 更新 ${r.modified || 0} / 未变 ${r.unchanged || 0}（${r.chunks || 0} 切片）`;
-  form.reset();
-  await Promise.all([loadCorpusDocs(), loadConfig()]);
 });
 byId('corpus-sync-form').onsubmit = run(async () => {
   const form = byId('corpus-sync-form');
