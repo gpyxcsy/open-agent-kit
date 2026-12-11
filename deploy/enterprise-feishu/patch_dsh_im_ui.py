@@ -14,7 +14,7 @@ import subprocess
 from tempfile import NamedTemporaryFile
 
 
-_MARKER = '/* OAK Feishu card UI v7 */'
+_MARKER = '/* OAK Feishu card UI v8 */'
 # These delimiters are from the bundle pinned in setup_feishu_vm2.sh. Keep the
 # patch inside the Feishu card renderers and bridge in this multi-channel bundle.
 _CARD_START = 'function II(n){return{tag:"plain_text",content:String(n)}}'
@@ -103,6 +103,16 @@ function _oakFeishuSessionTitle(event,chatName){
   return cid?`群聊 · ${cid.slice(-6)}`:"群聊";
 }
 const _oakAckText=()=>process.env.OAK_FEISHU_ACK_TEXT||"已收到，正在思考中…";
+function _oakAckCard(text){
+  return JSON.stringify({
+    schema:"2.0",
+    config:{wide_screen_mode:!0},
+    body:{
+      padding:"10px 14px 10px 14px",
+      elements:[{tag:"markdown",content:`<font color="grey">${String(text||_oakAckText())}</font>`}],
+    },
+  });
+}
 function _oakAnswerCards(text){
   const raw=String(text??"").trim()||" ";
   const refRe=/\n+(?:#{1,6}\s*参考资料[^\n]*|\*{2}参考资料\*{2}[^\n]*)\s*\n+([\s\S]+)$/u;
@@ -234,13 +244,13 @@ def _patch_bridge(bridge):
     )
 
     # 2. In answer-only mode (tools/thinking/narration hidden):
-    #    - send crisp instant ack reply first (capturing its message_id),
-    #    - recall temporary ack when the final reply arrives (or on failure),
-    #    - render final reply as a clean headerless Schema 2.0 Markdown card (real tables, headings, blockquotes, hr + grey references), falling back to post if needed.
+    #    - send crisp instant ack card first (capturing its message_id),
+    #    - patch that ack card IN PLACE when the final reply arrives (zero "message recalled" clutter!),
+    #    - render final reply as a clean headerless Schema 2.0 Markdown card, falling back to post if needed.
     bridge = _replace_one(
         bridge,
         'async#hr(t,o,a,{onAskComplete:e}={}){this.#$t(o);let i=t.message.chat_id,A=t.message.message_id,r=a.content,s=!1,c=q=>{s||(s=!0,g.onAskComplete?.(q),this.#eA(o),e?.())},g=await this.#pA(t,o,a),',
-        'async#hr(t,o,a,{onAskComplete:e}={}){this.#$t(o);let i=t.message.chat_id,A=t.message.message_id,r=a.content,s=!1,c=q=>{s||(s=!0,g.onAskComplete?.(q),this.#eA(o),e?.())},_oakRc=vc(this.#A.currentReplyContent?.()),_oakAnswerOnly=!_oakRc.narration&&!_oakRc.tools&&!_oakRc.thinking,_oakAck=(_oakAnswerOnly&&!o.startsWith("session-"))?this.#v(i,_oakAckText(),{replyTo:A}).catch(()=>null):Promise.resolve(null),g=await this.#pA(t,o,a),',
+        'async#hr(t,o,a,{onAskComplete:e}={}){this.#$t(o);let i=t.message.chat_id,A=t.message.message_id,r=a.content,s=!1,c=q=>{s||(s=!0,g.onAskComplete?.(q),this.#eA(o),e?.())},_oakRc=vc(this.#A.currentReplyContent?.()),_oakAnswerOnly=!_oakRc.narration&&!_oakRc.tools&&!_oakRc.thinking,_oakAck=(_oakAnswerOnly&&!o.startsWith("session-"))?this.#ne(i,_oakAckCard(),{replyTo:A}).catch(()=>null):Promise.resolve(null),g=await this.#pA(t,o,a),',
         'Feishu #answerWithStepPush instant ack',
     )
     bridge = _replace_one(
@@ -252,13 +262,13 @@ def _patch_bridge(bridge):
     bridge = _replace_one(
         bridge,
         '}catch(q){throw await O?.finish(q),m&&(this.#H.delete(o),await this.#Ye(o,{stopped:!0})),q}',
-        '}catch(q){throw _oakAckId&&await this.#t?.recallMessage?.(_oakAckId).catch(()=>{}),await O?.finish(q),m&&(this.#H.delete(o),await this.#Ye(o,{stopped:!0})),q}',
-        'Feishu #answerWithStepPush catch ack recall',
+        '}catch(q){throw _oakAckId&&await this.#ne(i,_oakAckCard("请求处理中断，请查看下方提示。"),{updateMessageId:_oakAckId,replyTo:A}).catch(()=>{}),await O?.finish(q),m&&(this.#H.delete(o),await this.#Ye(o,{stopped:!0})),q}',
+        'Feishu #answerWithStepPush catch ack patch',
     )
     bridge = _replace_one(
         bridge,
         'let Y,N=null;try{let q=[],$=bce(x),Ae=-1;for(let ie=0;ie<$.length;ie+=1){let ne=$[ie],X=await this.#Ct(i,A,[[{tag:"md",text:ne}]],ne);',
-        'let Y,N=null;if(y){_oakAckId&&await this.#t?.recallMessage?.(_oakAckId).catch(()=>{});try{let q=[];for(let cardJson of _oakAnswerCards(x)){let cid=await this.#ne(i,cardJson,{replyTo:A});cid&&q.push(cid)}Y=VA({deliveryId:A,presentation:"feishu-oak-markdown-card",providerMessageIds:q}),this.#S.streamResponses=(this.#S.streamResponses??0)+1,await this.#Le(o,i,x,A);return{...await this.#Fe(i,A,K.artifacts??[],Y),textDeliveryErrors:0}}catch(ce){this.#b.warn?.("[dsh-feishu] answer markdown card failed; falling back to post:",ce?.message??String(ce))}}try{let q=[],$=bce(x),Ae=-1;for(let ie=0;ie<$.length;ie+=1){let ne=$[ie],X=await this.#Ct(i,A,[[{tag:"md",text:ne}]],ne);',
+        'let Y,N=null;if(y){try{let q=[],_oakList=_oakAnswerCards(x);for(let idx=0;idx<_oakList.length;idx+=1){let cid=await this.#ne(i,_oakList[idx],{replyTo:A,...(idx===0&&_oakAckId?{updateMessageId:_oakAckId}:{})});cid&&q.push(cid)}Y=VA({deliveryId:A,presentation:"feishu-oak-markdown-card",providerMessageIds:q}),this.#S.streamResponses=(this.#S.streamResponses??0)+1,await this.#Le(o,i,x,A);return{...await this.#Fe(i,A,K.artifacts??[],Y),textDeliveryErrors:0}}catch(ce){this.#b.warn?.("[dsh-feishu] answer markdown card failed; falling back to post:",ce?.message??String(ce))}}try{let q=[],$=bce(x),Ae=-1;for(let ie=0;ie<$.length;ie+=1){let ne=$[ie],X=await this.#Ct(i,A,[[{tag:"md",text:ne}]],ne);',
         'Feishu #answerWithStepPush clean markdown card delivery',
     )
     return _FEISHU_HELPERS + _clean_labels(bridge)
@@ -285,8 +295,8 @@ def _patch_describe(source):
 def patch_bundle(source):
     if source.startswith(_MARKER):
         return source
-    if source.startswith(('/* OAK Feishu card UI v1 */', '/* OAK Feishu card UI v2 */', '/* OAK Feishu card UI v3 */', '/* OAK Feishu card UI v4 */', '/* OAK Feishu card UI v5 */', '/* OAK Feishu card UI v6 */')):
-        raise ValueError('Please restore the .bak-orig backup before applying v7 patch')
+    if source.startswith(('/* OAK Feishu card UI v1 */', '/* OAK Feishu card UI v2 */', '/* OAK Feishu card UI v3 */', '/* OAK Feishu card UI v4 */', '/* OAK Feishu card UI v5 */', '/* OAK Feishu card UI v6 */', '/* OAK Feishu card UI v7 */')):
+        raise ValueError('Please restore the .bak-orig backup before applying v8 patch')
     source = _patch_describe(source)
     source = _patch_section(source, _CARD_START, _CARD_END, _patch_cards)
     source = _patch_section(source, _BRIDGE_START, _BRIDGE_END, _patch_bridge)
