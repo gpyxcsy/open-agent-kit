@@ -273,7 +273,14 @@ class IMMemory:
         result = response.get('result')
         if not result or result.get('isError'):
             raise ValueError('tool_call_failed')
-        return {'value': result.get('structuredContent', result['content']), 'content': result['content']}
+        return {
+            'value': {
+                'content': result['content'],
+                **({'structuredContent': result['structuredContent']} if 'structuredContent' in result else {}),
+            },
+            'structuredContent': result.get('structuredContent', result['content']),
+            'content': result['content'],
+        }
 
     def poll_history(self):
         """Poll by arrival order so late delivery with an older sent_at is still captured."""

@@ -167,7 +167,13 @@ export function apply(ctx) {
         if (conversation == null) return next()
         if (!isIM(conversation) || conversation.senderIsBot) throw new Error('Invalid IM conversation')
         const result = await post('/tool', { ...conversation, sessionId: sid, tool, arguments: execution.arguments }, deadline)
-        return { isError: false, value: result.value, content: result.content }
+        const value = result?.value && typeof result.value === 'object' && Array.isArray(result.value.content)
+          ? result.value
+          : {
+              content: result.content,
+              ...(result.value !== undefined && !Array.isArray(result.value) ? { structuredContent: result.value } : {}),
+            }
+        return { isError: false, value, content: result.content }
       } catch {
         const message = '此 IM 会话的 OAK 记忆工具暂不可用。'
         return { isError: true, error: { message }, content: [{ type: 'text', text: message }] }

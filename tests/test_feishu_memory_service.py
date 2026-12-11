@@ -178,11 +178,12 @@ class FeishuMemoryTests(unittest.TestCase):
         guest = {**OWNER, 'senderId': 'ou_guest'}
         self.assertEqual(self.post(base, '/recall', {**guest, 'query': '终端主题'})['context'], '')
         tool_args = {'tool': 'memory_recall', 'arguments': {'query': '终端主题', 'include_pinned': True}}
-        self.assertTrue(self.post(base, '/tool', {**OWNER, **tool_args})['value']['items'])
-        self.assertEqual(self.post(base, '/tool', {**guest, **tool_args})['value']['items'], [])
+        self.assertTrue(self.post(base, '/tool', {**OWNER, **tool_args})['structuredContent']['items'])
+        self.assertEqual(self.post(base, '/tool', {**guest, **tool_args})['structuredContent']['items'], [])
         tool_write = self.post(base, '/tool', {**GROUP, 'tool': 'memory_remember',
                                              'arguments': {'content': '群组故障响应走工单', 'zone': 'personal'}})
-        self.assertEqual(tool_write['value']['decision'], 'stored')
+        self.assertEqual(tool_write['structuredContent']['decision'], 'stored')
+        self.assertTrue(isinstance(tool_write['value']['content'], list))
         self.assertEqual(len(service.memory.list_items('group-oc_work', 'group')), 1)
         payload = {**GROUP, 'sessionId': 'session-a', 'compactionId': 'summary-a', 'summary': '本月发布主线采用分批回滚'}
         self.assertTrue(self.post(base, '/compaction', payload)['queued'])
