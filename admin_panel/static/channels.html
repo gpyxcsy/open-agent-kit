@@ -502,6 +502,12 @@ const $ = id => document.getElementById(id);
 let credential = '';
 let personaVersion = '';
 let imMemoryAdapter = false;
+let aliasMap = {};
+function fmtScopeLabel(row) {
+  const alias = aliasMap[row.identity] || aliasMap[row.chat_id];
+  if (alias) return `${alias} (${row.identity || row.chat_id})`;
+  return row.identity ? `${row.chat_id} (${row.identity})` : row.chat_id;
+}
 function el(tag, text, cls) {
   const n = document.createElement(tag);
   if (text !== undefined) n.textContent = String(text);
@@ -777,7 +783,12 @@ async function loadServices() {
 }
 async function refresh() {
   msg('正在加载多端接入枢纽…');
-  const [meta, integrity] = await Promise.all([api('/api/channels/meta'), api('/api/memory/integrity')]);
+  const [meta, integrity, aliases] = await Promise.all([
+    api('/api/channels/meta'),
+    api('/api/memory/integrity'),
+    api('/api/aliases').catch(() => ({})),
+  ]);
+  aliasMap = aliases && typeof aliases === 'object' ? aliases : {};
   $('login').hidden = true;
   $('dashboard').hidden = false;
   if (credential) {
@@ -819,7 +830,7 @@ async function refresh() {
   for (const row of data.chats || []) {
     const tr = el('tr');
     const cat = row.scopeLabel || (String(row.chat_id).startsWith('group:') ? '所属组' : '所属人');
-    const idLabel = row.identity ? `${row.chat_id} (${row.identity})` : row.chat_id;
+    const idLabel = fmtScopeLabel(row);
     const cursorTxt = `${row.committed_seq ?? 0} / ${row.latest_seq ?? row.committed_seq ?? 0}`;
     const timeTxt = `新消息 ${fmtTime(row.last_msg_at)} · 提炼 ${fmtTime(row.last_extract_at)}`;
     tr.append(el('td', cat), el('td', idLabel), el('td', cursorTxt), el('td', row.pending), el('td', row.memories_count ?? '—'), el('td', timeTxt));
@@ -857,7 +868,8 @@ async function refresh() {
   $('history-chat').replaceChildren(el('option', '选择作用域'));
   $('history-chat').firstChild.value = '';
   for (const row of chats.chats || []) {
-    const o = el('option', `${row.chatId} · ${row.lines} 条`);
+    const alias = aliasMap[row.identity] || aliasMap[row.chatId];
+    const o = el('option', `${alias ? alias + ' · ' : ''}${row.chatId} · ${row.lines} 条`);
     o.value = row.chatId;
     $('history-chat').append(o);
   }

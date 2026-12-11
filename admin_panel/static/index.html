@@ -251,7 +251,7 @@ h3 { font-size: .96rem; font-weight: 680; }
 .board-grid {
   display: grid;
   grid-template-columns: repeat(12, minmax(0, 1fr));
-  gap: 34px;
+  gap: 24px;
 }
 
 .board {
@@ -278,7 +278,7 @@ h3 { font-size: .96rem; font-weight: 680; }
 }
 
 .full { --span: 12; }
-.block-head { margin-bottom: 20px; }
+.block-head { margin-bottom: 14px; }
 .section-heading {
   display: flex;
   justify-content: space-between;
@@ -1205,8 +1205,9 @@ button:disabled { opacity: .62; cursor: wait; }
 #memory .record-state { overflow-wrap: anywhere; }
 .empty { color: var(--muted); grid-column: 1 / -1; }
 
-#profiles, .vault-lists { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, .95fr); gap: 14px; }
+#profiles, .vault-lists { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, .95fr); gap: 14px; align-items: start; }
 .vault-lists { margin-top: 16px; }
+.vault-lists > div { min-width: 0; }
 .vault-lists.all-memories { grid-template-columns: minmax(0, 1fr); }
 .vault-list-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .vault-list-head button { padding: 4px 10px; font-size: .76rem; border-radius: 7px; }
@@ -1269,18 +1270,30 @@ button:disabled { opacity: .62; cursor: wait; }
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 7px 11px;
+  padding: 8px 11px;
 }
 #archive li .actions { margin-top: 0; flex: none; }
 #archive li strong { font-size: .78rem; font-family: var(--mono); }
-.archive-scroll { max-height: 290px; overflow-y: auto; padding-right: 2px; }
+.archive-scroll { max-height: 620px; overflow-y: auto; padding-right: 2px; }
 
 /* Runtime Configuration Board */
 #config-board { --span: 12; }
-#config { grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); gap: 16px; }
-#config > .checks, #config > .actions { align-self: start; }
+#config { grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); gap: 14px; }
+#config > .fields, #config > label { grid-column: 1 / -1; }
+#config > .checks, #config > .actions { align-self: center; }
+#config > .actions { justify-self: end; }
 #config input, #config select { min-height: 40px; }
 #config .switch input { min-height: 0; }
+.board.editorial-section {
+  padding: 4px 2px 6px;
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+  backdrop-filter: none;
+  box-shadow: none;
+  padding-top: 22px;
+}
 
 /* Quick Start Guide — Clean White Hairline Matrix */
 .guide-steps {
@@ -1998,13 +2011,13 @@ button:disabled { opacity: .62; cursor: wait; }
     </section>
 
     <section id="profiles-board" class="board full editorial-section" aria-labelledby="profiles-title" hidden>
-      <div class="block-head"><p class="eyebrow">PROFILES &amp; NICKNAMES</p><h2 id="profiles-title">用户档案与特定回复昵称</h2><p class="lede">为 Web 账号（如 <code>oak_operator</code>）或飞书/IM 成员（如 <code>ou_xxx</code> 或 <code>feishu-ou_xxx</code>）绑定专属称呼与回复语气，群聊和私聊自动按发言人切换昵称。</p></div>
+      <div class="block-head"><p class="eyebrow">PROFILES &amp; NICKNAMES</p><h2 id="profiles-title">用户档案与特定回复昵称</h2><p class="lede">为 Web 账号（如 <code>oak_operator</code>）、飞书成员（<code>ou_xxx</code>）或<strong>飞书群别名</strong>（如 <code>group-oc_xxx</code> → <code>市局运维测试群</code>）绑定专属名称与回复语气，控制台与记忆列表也会同步显示中文别名。</p></div>
       <div class="section-sheet stack">
         <form id="profile" class="stack">
           <div class="fields">
-            <label>用户 ID（如 oak_operator 或 ou_xxx）<input name="user_id" required pattern="[A-Za-z0-9_\-]{1,128}"></label>
-            <label>特定回复昵称<input name="display_name" required maxlength="128" placeholder="如：肖工、亮哥"></label>
-            <label>风格备注<input name="style_note" maxlength="500" placeholder="如：回复开头用「肖工，…」且结论先行"></label>
+            <label>用户或群 ID（如 oak_operator / ou_xxx / group-oc_xxx）<input name="user_id" required pattern="[A-Za-z0-9_\-]{1,128}"></label>
+            <label>显示名称 / 回复昵称<input name="display_name" required maxlength="128" placeholder="如：肖工、市局测试群"></label>
+            <label>风格备注（选填）<input name="style_note" maxlength="500" placeholder="如：回复开头用「肖工，…」且结论先行"></label>
           </div>
           <div class="actions"><button type="submit">保存档案</button><button type="button" class="secondary" id="profiles-reload">刷新档案</button></div>
         </form>
@@ -2064,6 +2077,21 @@ let summaryRequest = 0;
 let memoryOffset = 0;
 const memoryPageSize = 5;
 let viewRevision = 0;
+const aliasMap = new Map();
+function formatOwnerLabel(uid, serverLabel) {
+  const label = serverLabel || aliasMap.get(uid);
+  if (label) return `${label} (${uid})`;
+  if (uid === 'oak_operator') return 'Web 控制台 (oak_operator)';
+  if (uid.startsWith('group-oc_')) return `飞书群 · ${uid.slice(-6)} (${uid})`;
+  return uid;
+}
+function formatMemoryText(text) {
+  if (!text) return '';
+  return String(text).replace(/\b(?:feishu-)?(ou_[A-Za-z0-9]{10,})\b/g, (all, oid) => {
+    const label = aliasMap.get(all) || aliasMap.get(oid) || aliasMap.get(`feishu-${oid}`);
+    return label ? `${label}(${oid.slice(-4)})` : all;
+  });
+}
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 const sectionNames = new Map([
   ['guide', '使用指引'], ['config', '运行配置'], ['grants', '渠道授权'], ['profiles', '昵称档案'],
@@ -2716,6 +2744,10 @@ async function loadProfiles() {
   const revision = viewRevision;
   const profiles = await api('/api/profiles');
   if (revision !== viewRevision) return;
+  aliasMap.clear();
+  for (const profile of profiles) {
+    if (profile.user_id && profile.display_name) aliasMap.set(profile.user_id, profile.display_name);
+  }
   render('profiles', profiles, (row, profile) => {
     record(row, `${profile.display_name} · ${profile.user_id}`, profile.style_note);
     recordActions(row, ['编辑', () => {
@@ -2730,7 +2762,7 @@ async function loadProfiles() {
     }], ['删除', async () => {
       if (!confirm('删除此用户档案？')) return;
       await api('/api/profiles' + query(profile.user_id), 'DELETE');
-      await loadProfiles();
+      await Promise.all([loadProfiles(), loadMemorySummary()]);
     }, 'danger']);
   });
 }
@@ -2833,8 +2865,14 @@ async function loadCorpusStats() {
 async function loadMemorySummary() {
   const revision = viewRevision;
   const request = ++summaryRequest;
-  const { owners, total, collection } = await api('/api/memory/summary');
+  const [{ owners, total, collection }, aliases] = await Promise.all([
+    api('/api/memory/summary'),
+    api('/api/aliases').catch(() => null),
+  ]);
   if (revision !== viewRevision || request !== summaryRequest) return;
+  if (aliases && typeof aliases === 'object') {
+    for (const [k, v] of Object.entries(aliases)) aliasMap.set(k, v);
+  }
   const ownerIds = new Set(owners.map(owner => owner.user_id));
   const pinnedTotal = owners.reduce((sum, owner) => sum + (owner.pinned || 0), 0);
   byId('memory-summary').textContent = `${collection} · ${ownerIds.size} 个所有者 · ${owners.length} 个分区 · ${total} 条记忆（下方是所有者 / 分区，不是记忆 ID）`;
@@ -2846,7 +2884,7 @@ async function loadMemorySummary() {
     const prev = ownerSelect.value;
     ownerSelect.replaceChildren(new Option('— 从上方所有者索引选择 —', ''));
     for (const owner of owners) {
-      ownerSelect.append(new Option(`${owner.user_id} / ${owner.zone} (${owner.count} 条)`, `${owner.user_id}\0${owner.zone}`));
+      ownerSelect.append(new Option(`${formatOwnerLabel(owner.user_id, owner.display_label)} / ${owner.zone} (${owner.count} 条)`, `${owner.user_id}\0${owner.zone}`));
     }
     if (prev) ownerSelect.value = prev;
   }
@@ -2862,7 +2900,7 @@ async function loadMemorySummary() {
     button.type = 'button';
     button.className = 'tag owner-badge';
     const label = document.createElement('span');
-    label.textContent = `${owner.user_id} / ${owner.zone}`;
+    label.textContent = `${formatOwnerLabel(owner.user_id, owner.display_label)} / ${owner.zone}`;
     const count = document.createElement('span');
     count.className = 'owner-count';
     count.textContent = `${owner.count} 条`;
@@ -2891,7 +2929,7 @@ function renderMemory(items, refresh) {
     const left = document.createElement('div');
     left.className = 'record-top-left';
     const title = document.createElement('strong');
-    title.textContent = `${item.user_id} · ${item.zone}`;
+    title.textContent = `${formatOwnerLabel(item.user_id, item.display_label)} · ${item.zone}`;
     const state = document.createElement('span');
     state.className = 'tag record-state';
     state.textContent = item.is_pinned ? `置顶 · ${item.source_type}` : item.source_type;
@@ -2930,7 +2968,7 @@ function renderMemory(items, refresh) {
     top.append(left, actions);
     row.append(top);
 
-    const text = item.content || '';
+    const text = formatMemoryText(item.content || '');
     const snippet = document.createElement('p');
     snippet.className = 'record-body';
     snippet.textContent = text.length > 84 ? `${text.slice(0, 84)}…` : text;
@@ -2983,7 +3021,7 @@ function renderLookupPage(userId) {
   const total = vaultLookupItems.length;
   const pageItems = vaultLookupItems.slice(vaultLookupOffset, vaultLookupOffset + memoryPageSize);
   renderMemory(pageItems, () => lookup(userId));
-  byId('memory-title').textContent = `${userId} 的记忆（共 ${total} 条）`;
+  byId('memory-title').textContent = `${formatOwnerLabel(userId)} 的记忆（共 ${total} 条）`;
   const hasPager = total > memoryPageSize;
   byId('memory-pagination').hidden = !hasPager;
   if (hasPager) {
@@ -3275,7 +3313,8 @@ byId('grant-form').onsubmit = run(async () => {
 });
 byId('profile').onsubmit = run(async () => {
   await api('/api/profiles', 'PUT', Object.fromEntries(new FormData(byId('profile'))));
-  await loadProfiles();
+  byId('profile').reset();
+  await Promise.all([loadProfiles(), loadMemorySummary()]);
   report('档案已保存');
 });
 const refreshCache = run(async () => {

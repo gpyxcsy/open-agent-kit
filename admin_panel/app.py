@@ -868,6 +868,41 @@ def create_app(store=None, service=None, *, admin_token=None, gateway_token=None
     def delete_profile(user_id: str):
         return {'deleted': store.delete_profile(user_id)}
 
+    def _alias_map():
+        aliases = {}
+        try:
+            for row in store.list_profiles():
+                uid = str(row.get('user_id') or '').strip()
+                name = str(row.get('display_name') or '').strip()
+                if not uid or not name:
+                    continue
+                aliases[uid] = name
+                if uid.startswith('group-'):
+                    aliases.setdefault(f'feishu:group:{uid[6:]}', name)
+                    aliases.setdefault(uid[6:], name)
+                elif uid.startswith('feishu:group:'):
+                    aliases.setdefault(f'group-{uid[13:]}', name)
+                    aliases.setdefault(uid[13:], name)
+                elif uid.startswith('feishu-'):
+                    aliases.setdefault(uid[7:], name)
+                elif uid.startswith('ou_'):
+                    aliases.setdefault(f'feishu-{uid}', name)
+        except Exception:
+            pass
+        return aliases
+
+    def _enrich_owner_labels(rows):
+        aliases = _alias_map()
+        for row in rows:
+            uid = row.get('user_id')
+            if uid in aliases:
+                row['display_label'] = aliases[uid]
+        return rows
+
+    @api.get('/api/aliases', dependencies=admin)
+    def get_aliases():
+        return JSONResponse(_alias_map(), headers=_NO_STORE)
+
     def memory_payload(items):
         now = datetime.now(UTC)
         rows = []
@@ -887,7 +922,7 @@ def create_app(store=None, service=None, *, admin_token=None, gateway_token=None
 
     @api.get('/api/memory', dependencies=admin)
     def list_memory(user_id: str):
-        return memory_payload(service.memory.list_items(user_id))
+        return _enrich_owner_labels(memory_payload(service.memory.list_items(user_id)))
 
     @api.get('/api/memory/summary', dependencies=admin)
     def memory_summary():
@@ -902,6 +937,7 @@ def create_app(store=None, service=None, *, admin_token=None, gateway_token=None
                 owner['count'] += 1
                 owner['pinned'] += int(item.is_pinned)
             owners = [groups[key] for key in sorted(groups)]
+        _enrich_owner_labels(owners)
         return JSONResponse({'owners': owners, 'total': sum(owner['count'] for owner in owners),
                              'collection': MEMORY_COLLECTION}, headers=_NO_STORE)
 
@@ -915,7 +951,7 @@ def create_app(store=None, service=None, *, admin_token=None, gateway_token=None
                 -item.last_accessed_at.replace(tzinfo=item.last_accessed_at.tzinfo or UTC).timestamp(),
                 -item.created_at.replace(tzinfo=item.created_at.tzinfo or UTC).timestamp(), item.memory_id,
             ))[offset:offset + limit]
-        return JSONResponse(jsonable_encoder(memory_payload(items)), headers=_NO_STORE)
+        return JSONResponse(jsonable_encoder(_enrich_owner_labels(memory_payload(items))), headers=_NO_STORE)
 
     @api.get('/api/memory/policy', dependencies=admin)
     def get_memory_policy():
