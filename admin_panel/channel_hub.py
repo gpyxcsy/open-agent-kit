@@ -11,7 +11,7 @@ from fastapi import HTTPException
 
 
 OPERATIONS = {
-    'overview', 'persona', 'save-persona', 'extract', 'stats',
+    'overview', 'persona', 'save-persona', 'extract', 'reset-cursor', 'stats',
     'chats', 'read', 'forget', 'compress', 'save-settings', 'get-model', 'save-model',
 }
 MAX_FRAME = 1024 * 1024

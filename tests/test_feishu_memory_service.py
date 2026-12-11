@@ -242,7 +242,10 @@ class FeishuMemoryTests(unittest.TestCase):
             overview = channel_console_call('overview', {})
             self.assertEqual(overview['platform'], 'im')
             self.assertEqual(overview['chats'][0]['pending'], 1)
+            self.assertGreaterEqual(overview['chats'][0]['latest_seq'], 1)
             self.assertEqual(channel_console_call('extract', {'chatId': overview['chats'][0]['chat_id']})['written'], 1)
+            reset = channel_console_call('reset-cursor', {'chatId': overview['chats'][0]['chat_id'], 'seq': 0})
+            self.assertEqual(reset['committed_seq'], 0)
             settings = channel_console_call('save-settings', {'settings': {'aiExtractMinMessages': 3}})
             self.assertEqual(settings['settings']['aiExtractMinMessages'], 3)
             out = channel_console_call('save-model', {'baseUrl': 'http://127.0.0.1:8601/v1',

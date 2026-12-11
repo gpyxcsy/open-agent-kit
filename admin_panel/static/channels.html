@@ -457,8 +457,13 @@ details summary { cursor: pointer; font-weight: 650; padding: 4px 0; color: var(
       <p class="lede">按「所属人 / 所属组 / 其他」管理外部通道记忆提炼队列与流水历史。平台原生的群开关、收发策略与白名单交由各自接入插件自身负责。</p>
       <div id="adapter-offline" class="note-box" hidden>当前未挂载实时通道管理套接字（仅展示通用 OAK 接入规范与预设）。</div>
       <div id="adapter-body" hidden>
-        <h3>记忆作用域与提炼队列</h3>
-        <div class="scroll"><table><thead><tr><th>作用域分类</th><th>通道标识</th><th>已消费游标</th><th>待处理</th><th>最近提炼</th><th>操作</th></tr></thead><tbody id="queues"></tbody></table></div>
+        <div class="preset-toolbar" style="margin-bottom:8px">
+          <h3 style="margin:0">记忆作用域、实时游标与一键提炼 / 归档</h3>
+          <div class="preset-row-meta">
+            <label class="switch" style="font-size:12.5px"><input id="queue-auto-poll" type="checkbox"> 实时监测游标（每 5 秒刷新）</label>
+          </div>
+        </div>
+        <div class="scroll"><table><thead><tr><th>作用域分类</th><th>通道标识 (映射主体)</th><th>游标 / 最新序号</th><th>待处理</th><th>已入库记忆</th><th>最近消息 / 提炼</th><th>操作</th></tr></thead><tbody id="queues"></tbody></table></div>
         <div class="split-2" style="margin-top:18px">
           <div class="sub-card">
             <h3>自动提炼与省卡冷却参数</h3>
@@ -814,11 +819,34 @@ async function refresh() {
   for (const row of data.chats || []) {
     const tr = el('tr');
     const cat = row.scopeLabel || (String(row.chat_id).startsWith('group:') ? '所属组' : '所属人');
-    tr.append(el('td', cat), el('td', row.chat_id), el('td', row.committed_seq), el('td', row.pending), el('td', fmtTime(row.last_extract_at)));
+    const idLabel = row.identity ? `${row.chat_id} (${row.identity})` : row.chat_id;
+    const cursorTxt = `${row.committed_seq ?? 0} / ${row.latest_seq ?? row.committed_seq ?? 0}`;
+    const timeTxt = `新消息 ${fmtTime(row.last_msg_at)} · 提炼 ${fmtTime(row.last_extract_at)}`;
+    tr.append(el('td', cat), el('td', idLabel), el('td', cursorTxt), el('td', row.pending), el('td', row.memories_count ?? '—'), el('td', timeTxt));
     const td = el('td');
+    const act = el('div', undefined, 'preset-row-meta');
     const btn = el('button', '立即提炼', 'sm');
     btn.onclick = e => run(e, async () => { const r = await call('extract', { chatId: row.chat_id }); await refresh(); msg(`提炼完成：${r.state}，写入 ${r.written} 条`); });
-    td.append(btn);
+    act.append(btn);
+    if (row.identity && row.zone) {
+      const archBtn = el('button', '立即归档', 'sm');
+      archBtn.onclick = e => run(e, async () => {
+        const r = await api('/api/memory/archive-now', { user_id: row.identity, zone: row.zone, promote_all: true });
+        await refresh();
+        msg(`已归档 ${row.identity}：新增 ${(r.promoted || []).length} 条，已归档 ${r.already_archived ?? 0} 条`);
+      });
+      act.append(archBtn);
+    }
+    const resetBtn = el('button', '重提', 'sm');
+    resetBtn.title = '将游标重置为 0 并立即重新提炼全量对话';
+    resetBtn.onclick = e => run(e, async () => {
+      await call('reset-cursor', { chatId: row.chat_id, seq: 0 });
+      const r = await call('extract', { chatId: row.chat_id });
+      await refresh();
+      msg(`已重跑游标并提炼：${r.state}，写入 ${r.written} 条`);
+    });
+    act.append(resetBtn);
+    td.append(act);
     tr.append(td);
     $('queues').append(tr);
   }
@@ -992,6 +1020,13 @@ $('all-presets-modal').addEventListener('click', event => {
   if (event.target === event.currentTarget && typeof event.currentTarget.close === 'function') event.currentTarget.close();
 });
 $('preset-search').addEventListener('input', renderAllPresetsModal);
+let queuePollTimer = null;
+$('queue-auto-poll').onchange = () => {
+  if (queuePollTimer) { clearInterval(queuePollTimer); queuePollTimer = null; }
+  if ($('queue-auto-poll').checked) {
+    queuePollTimer = setInterval(() => { refresh().catch(() => {}); }, 5000);
+  }
+};
 refresh().catch(err => msg(err.message, true));
 </script>
 </body>

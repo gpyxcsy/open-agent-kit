@@ -485,18 +485,39 @@ class IMMemory:
         status = self.engine.status()
         with self._db() as db:
             counts = dict(db.execute('SELECT channel_key, count(*) FROM events GROUP BY channel_key'))
+            max_seqs = dict(db.execute('SELECT channel_key, COALESCE(MAX(seq), 0) FROM events GROUP BY channel_key'))
         chats = []
         for key, offset in status.items():
             platform, kind, chat_id = key.split(':', 2)
             label = '所属组' if kind == 'group' else '所属人' if chat_id in self.engine.owners_for(platform) else '其他'
+            identity = f'{kind}-{chat_id}' if kind == 'group' else self.engine.owner_identity if chat_id in self.engine.owners_for(platform) else chat_id
+            zone = 'group' if kind == 'group' else 'personal'
+            try:
+                memories_count = len(self.service.memory.list_items(identity, zone))
+            except Exception:
+                memories_count = 0
             chats.append({**offset, 'last_extract_at': int(offset['last_extract_at'] * 1000),
                           'last_msg_at': int(offset['last_msg_at'] * 1000), 'chatId': key, 'chat_id': key,
-                          'lines': counts.get(key, 0), 'scopeLabel': label})
+                          'lines': counts.get(key, 0), 'latest_seq': max_seqs.get(key, 0),
+                          'memories_count': memories_count, 'identity': identity, 'zone': zone, 'scopeLabel': label})
         return chats
+
+    def reset_cursor(self, args):
+        chat_id = args.get('chatId', '')
+        if not isinstance(chat_id, str) or chat_id not in self.engine.status():
+            raise ValueError('invalid_chat_scope')
+        seq = args.get('seq', 0)
+        if type(seq) is not int or seq < 0:
+            raise ValueError('invalid_cursor_seq')
+        with self.jobs, self.engine._db_lock, self.engine._db:
+            self.engine._db.execute('UPDATE offsets SET committed_seq=? WHERE channel_key=?', (seq, chat_id))
+        return {'chatId': chat_id, 'committed_seq': seq, 'chats': self.chats()}
 
     def console(self, operation, args):
         if operation == 'extract':
             return self.extract(args)
+        if operation == 'reset-cursor':
+            return self.reset_cursor(args)
         if operation == 'save-model':
             return self.save_model(args)
         if operation == 'save-settings':
