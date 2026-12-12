@@ -14,7 +14,7 @@ import subprocess
 from tempfile import NamedTemporaryFile
 
 
-_MARKER = '/* OAK Feishu card UI v8 */'
+_MARKER = '/* OAK Feishu card UI v9 */'
 # These delimiters are from the bundle pinned in setup_feishu_vm2.sh. Keep the
 # patch inside the Feishu card renderers and bridge in this multi-channel bundle.
 _CARD_START = 'function II(n){return{tag:"plain_text",content:String(n)}}'
@@ -103,6 +103,39 @@ function _oakFeishuSessionTitle(event,chatName){
   return cid?`群聊 · ${cid.slice(-6)}`:"群聊";
 }
 const _oakAckText=()=>process.env.OAK_FEISHU_ACK_TEXT||"已收到，正在思考中…";
+const _oakMentionMap=new Map;
+function _oakRememberMention(event,senderName){
+  const sid=event?.sender?.sender_id?.open_id||event?.sender?.sender_id?.user_id||"";
+  const cid=event?.message?.chat_id||"";
+  const name=typeof senderName==="string"&&senderName.trim()?senderName.trim():_oakCachedFeishuSender(sid)||"";
+  if(cid&&sid&&name&&sid.startsWith("ou_")){
+    let m=_oakMentionMap.get(cid);
+    if(!m){m=new Map;_oakMentionMap.set(cid,m);}
+    m.set(name,sid);
+  }
+  for(const mt of event?.message?.mentions??[]){
+    const mid=mt?.id?.open_id||mt?.id?.user_id||"";
+    const mname=typeof mt?.name==="string"?mt.name.trim():"";
+    if(cid&&mid&&mname&&mid.startsWith("ou_")){
+      let m=_oakMentionMap.get(cid);
+      if(!m){m=new Map;_oakMentionMap.set(cid,m);}
+      m.set(mname,mid);
+    }
+  }
+}
+function _oakExpandMentions(text,chatId){
+  const raw=String(text??"");
+  const m=chatId?_oakMentionMap.get(chatId):null;
+  if(!m||!m.size)return raw;
+  const names=[...m.keys()].sort((a,b)=>b.length-a.length);
+  const esc=s=>s.replace(/[.*+?^${}()|[\]\\]/g,"\\$&");
+  const re=new RegExp(`(^|[\\s，,。；;:：(\\["'「（])@(?:${names.map(esc).join("|")})(?=$|[\\s，,。；;:：)\\]"'」）、!?！？])`,"gu");
+  return raw.replace(re,(full,lead)=>{
+    const nm=full.slice(lead.length+1);
+    const oid=m.get(nm);
+    return oid?`${lead}<at id=${oid}></at>`:full;
+  });
+}
 function _oakAckCard(text){
   return JSON.stringify({
     schema:"2.0",
@@ -113,8 +146,8 @@ function _oakAckCard(text){
     },
   });
 }
-function _oakAnswerCards(text){
-  const raw=String(text??"").trim()||" ";
+function _oakAnswerCards(text,chatId){
+  const raw=_oakExpandMentions(String(text??"").trim()||" ",chatId);
   const refRe=/\n+(?:#{1,6}\s*参考资料[^\n]*|\*{2}参考资料\*{2}[^\n]*)\s*\n+([\s\S]+)$/u;
   const m=refRe.exec(raw);
   const mainBody=m?raw.slice(0,m.index).trim():raw;
@@ -221,7 +254,7 @@ def _patch_bridge(bridge):
     bridge = _replace_one(
         bridge,
         'accept(t){if(!this.#l||t?.message?.chat_type!=="group")return this.#st(t);let o=cm({...t,message:{...t.message,mentions:[]}},this.#e),a={...o,kind:"group",senderId:sc(t),senderIsBot:I1(t)};',
-        'accept(t){return Promise.all([_oakResolveFeishuSender(this.#e,t),t?.message?.chat_type==="group"?_oakResolveFeishuChatName(this.#e,t?.message?.chat_id):Promise.resolve(null)]).then(([sn,gn])=>{if(gn)t._oakChatName=gn;if(!this.#l||t?.message?.chat_type!=="group")return this.#st(t);let o=cm({...t,message:{...t.message,mentions:[]}},this.#e),a={...o,kind:"group",senderId:sc(t),...(sn?{contextSource:()=>({senderName:sn})}:{}),senderIsBot:I1(t)};',
+        'accept(t){return Promise.all([_oakResolveFeishuSender(this.#e,t),t?.message?.chat_type==="group"?_oakResolveFeishuChatName(this.#e,t?.message?.chat_id):Promise.resolve(null)]).then(([sn,gn])=>{_oakRememberMention(t,sn);if(gn)t._oakChatName=gn;if(!this.#l||t?.message?.chat_type!=="group")return this.#st(t);let o=cm({...t,message:{...t.message,mentions:[]}},this.#e),a={...o,kind:"group",senderId:sc(t),...(sn?{contextSource:()=>({senderName:sn})}:{}),senderIsBot:I1(t)};',
         'Feishu accept()',
     )
     bridge = _replace_one(
@@ -268,7 +301,7 @@ def _patch_bridge(bridge):
     bridge = _replace_one(
         bridge,
         'let Y,N=null;try{let q=[],$=bce(x),Ae=-1;for(let ie=0;ie<$.length;ie+=1){let ne=$[ie],X=await this.#Ct(i,A,[[{tag:"md",text:ne}]],ne);',
-        'let Y,N=null;if(y){try{let q=[],_oakList=_oakAnswerCards(x);for(let idx=0;idx<_oakList.length;idx+=1){let cid=await this.#ne(i,_oakList[idx],{replyTo:A,...(idx===0&&_oakAckId?{updateMessageId:_oakAckId}:{})});cid&&q.push(cid)}Y=VA({deliveryId:A,presentation:"feishu-oak-markdown-card",providerMessageIds:q}),this.#S.streamResponses=(this.#S.streamResponses??0)+1,await this.#Le(o,i,x,A);return{...await this.#Fe(i,A,K.artifacts??[],Y),textDeliveryErrors:0}}catch(ce){this.#b.warn?.("[dsh-feishu] answer markdown card failed; falling back to post:",ce?.message??String(ce))}}try{let q=[],$=bce(x),Ae=-1;for(let ie=0;ie<$.length;ie+=1){let ne=$[ie],X=await this.#Ct(i,A,[[{tag:"md",text:ne}]],ne);',
+        'let Y,N=null;if(y){try{let q=[],_oakList=_oakAnswerCards(x,i);for(let idx=0;idx<_oakList.length;idx+=1){let cid=await this.#ne(i,_oakList[idx],{replyTo:A,...(idx===0&&_oakAckId?{updateMessageId:_oakAckId}:{})});cid&&q.push(cid)}Y=VA({deliveryId:A,presentation:"feishu-oak-markdown-card",providerMessageIds:q}),this.#S.streamResponses=(this.#S.streamResponses??0)+1,await this.#Le(o,i,x,A);return{...await this.#Fe(i,A,K.artifacts??[],Y),textDeliveryErrors:0}}catch(ce){this.#b.warn?.("[dsh-feishu] answer markdown card failed; falling back to post:",ce?.message??String(ce))}}try{let q=[],$=bce(x),Ae=-1;for(let ie=0;ie<$.length;ie+=1){let ne=$[ie],X=await this.#Ct(i,A,[[{tag:"md",text:ne}]],ne);',
         'Feishu #answerWithStepPush clean markdown card delivery',
     )
     return _FEISHU_HELPERS + _clean_labels(bridge)
@@ -295,8 +328,8 @@ def _patch_describe(source):
 def patch_bundle(source):
     if source.startswith(_MARKER):
         return source
-    if source.startswith(('/* OAK Feishu card UI v1 */', '/* OAK Feishu card UI v2 */', '/* OAK Feishu card UI v3 */', '/* OAK Feishu card UI v4 */', '/* OAK Feishu card UI v5 */', '/* OAK Feishu card UI v6 */', '/* OAK Feishu card UI v7 */')):
-        raise ValueError('Please restore the .bak-orig backup before applying v8 patch')
+    if source.startswith(('/* OAK Feishu card UI v1 */', '/* OAK Feishu card UI v2 */', '/* OAK Feishu card UI v3 */', '/* OAK Feishu card UI v4 */', '/* OAK Feishu card UI v5 */', '/* OAK Feishu card UI v6 */', '/* OAK Feishu card UI v7 */', '/* OAK Feishu card UI v8 */')):
+        raise ValueError('Please restore the .bak-orig backup before applying v9 patch')
     source = _patch_describe(source)
     source = _patch_section(source, _CARD_START, _CARD_END, _patch_cards)
     source = _patch_section(source, _BRIDGE_START, _BRIDGE_END, _patch_bridge)
