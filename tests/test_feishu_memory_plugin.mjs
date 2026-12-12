@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { test } from 'node:test'
-import { apply } from '../dsh-bundle/open-agent-kit/feishu-memory.js'
+import { apply } from '../dsh-bundle/open-agent-kit/im-memory.js'
 
 const session = { id: 'feishu-session' }
 const conversation = { channel: 'feishu', chatType: 'dm', senderId: 'ou_lin', chatId: null }
@@ -43,14 +43,16 @@ test('Feishu host prepends recall once, captures final turns and scopes MCP tool
   assert.equal(await step(2), decision)
   assert.equal(await step(1, { id: 'web-session' }), decision)
   const out = await step(1)
-  assert.equal(out.messages[0].source.kind, 'plugin:oak-feishu-memory')
-  assert.equal(out.messages[0].content[0].text, '当前发言人称呼：林工')
-  assert.equal(out.messages[1].source.kind, 'plugin:oak-feishu-memory')
-  assert.equal(out.messages[2], input)
+  assert.equal(out.messages[0], input)
+  assert.equal(out.messages[1].source.kind, 'plugin:dsh-im')
+  assert.equal(out.messages[1].source.form, 'notice')
+  assert.equal(out.messages[1].content[0].text, '已知记忆')
+  assert.equal(out.messages[2].source.kind, 'plugin:dsh-im')
+  assert.equal(out.messages[2].content[0].text, '当前发言人称呼：林工')
   assert.equal(out.startsRequestSeries, true)
   const event = (type, data, surfaceOp) => listeners.get('session/event')(session, { type, data, surfaceOp, time: 100000 })
   event('turn/start', { turn: 1 })
-  event('user/message', out.messages[0], 'append')
+  event('user/message', out.messages[1], 'append')
   event('user/message', input, 'append')
   event('assistant/message', { turn: 1, message: { id: 'intermediate', content: [{ type: 'tool-call' }, { type: 'text', text: '探索' }] } }, 'append')
   event('assistant/message', { turn: 1, message: { id: 'final', content: [{ type: 'text', text: '上线说明' }] } }, 'append')

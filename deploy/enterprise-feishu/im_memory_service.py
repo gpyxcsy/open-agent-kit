@@ -437,8 +437,6 @@ class IMMemory:
             candidates.extend((f'{channel}-{sender_id}', sender_id))
         if self._is_owner(data) and self.engine.owner_identity:
             candidates.append(self.engine.owner_identity)
-        if scope_identity:
-            candidates.append(scope_identity)
         profile = None
         for uid in candidates:
             try:
@@ -451,9 +449,24 @@ class IMMemory:
                 break
         if not profile and not sender_name:
             return ''
+        # If matched owner profile has no style_note and we have a distinct real platform name, prefer real sender_name
         nick = (profile or {}).get('display_name') or sender_name
+        if profile and sender_name and nick != sender_name and not (profile.get('style_note') or '').strip():
+            # Keep user-explicit nickname for sender's own open_id, only yield when fallback came from generic owner_identity
+            if uid == self.engine.owner_identity:
+                nick = sender_name
         style = (profile or {}).get('style_note') or ''
+        group_name = ''
+        if scope_identity and scope_identity.startswith('group-'):
+            try:
+                grp = self.service.config_store.get_profile(scope_identity)
+                if grp and grp.get('display_name'):
+                    group_name = grp['display_name']
+            except Exception:
+                pass
         parts = []
+        if group_name:
+            parts.append(f'当前群聊：{group_name}')
         if nick:
             parts.append(f'当前发言人称呼：{nick}')
         if sender_name and nick and sender_name != nick:
