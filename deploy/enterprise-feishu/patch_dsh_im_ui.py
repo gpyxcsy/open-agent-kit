@@ -260,7 +260,7 @@ def _patch_bridge(bridge):
     bridge = _replace_one(
         bridge,
         'return Zs(this.#l,a,{channel:"feishu",scope:this.#n,groupId:t.message.chat_id,messageId:t.message.message_id,sentAt:Number(t.message.create_time),type:t.message.message_type,text:o.content,threadId:t.message.thread_id,replyToMessageId:t.message.parent_id,capability:"\\u9700\\u6388\\u6743 im:message.group_msg\\uFF1B\\u6388\\u6743\\u91C7\\u96C6\\u4E0D\\u6539\\u53D8\\u7FA4\\u56DE\\u590D\\u6A21\\u5F0F\\u3002"},{logger:this.#b}).then(()=>(t.groupHistory=a.groupHistory,this.#st(t)))}',
-        'return Zs(this.#l,a,{channel:"feishu",scope:this.#n,groupId:t.message.chat_id,messageId:t.message.message_id,sentAt:Number(t.message.create_time),type:t.message.message_type,text:o.content,threadId:t.message.thread_id,replyToMessageId:t.message.parent_id,capability:"\\u9700\\u6388\\u6743 im:message.group_msg\\uFF1B\\u6388\\u6743\\u91C7\\u96C6\\u4E0D\\u6539\\u53D8\\u7FA4\\u56DE\\u590D\\u6A21\\u5F0F\\u3002"},{logger:this.#b}).then(()=>(t.groupHistory=a.groupHistory,this.#st(t)))})}',
+        'return Zs(this.#l,a,{channel:"feishu",scope:this.#n,groupId:t.message.chat_id,messageId:t.message.message_id,sentAt:Number(t.message.create_time),type:t.message.message_type,text:o.content,threadId:t.message.thread_id,replyToMessageId:t.message.parent_id,...(sn?{senderName:sn}:{}),capability:"\\u9700\\u6388\\u6743 im:message.group_msg\\uFF1B\\u6388\\u6743\\u91C7\\u96C6\\u4E0D\\u6539\\u53D8\\u7FA4\\u56DE\\u590D\\u6A21\\u5F0F\\u3002"},{logger:this.#b}).then(()=>(t.groupHistory=a.groupHistory,this.#st(t)))})}',
         'Feishu accept() tail',
     )
     if bridge.count('senderId:sc(t),chatId:t.message.chat_id,threadId:t.message.thread_id') != 3:
