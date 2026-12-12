@@ -14,7 +14,7 @@ import subprocess
 from tempfile import NamedTemporaryFile
 
 
-_MARKER = '/* OAK Feishu card UI v10 */'
+_MARKER = '/* OAK Feishu card UI v11 */'
 # These delimiters are from the bundle pinned in setup_feishu_vm2.sh. Keep the
 # patch inside the Feishu card renderers and bridge in this multi-channel bundle.
 _CARD_START = 'function II(n){return{tag:"plain_text",content:String(n)}}'
@@ -328,8 +328,8 @@ def _patch_describe(source):
 def patch_bundle(source):
     if source.startswith(_MARKER):
         return source
-    if source.startswith(('/* OAK Feishu card UI v1 */', '/* OAK Feishu card UI v2 */', '/* OAK Feishu card UI v3 */', '/* OAK Feishu card UI v4 */', '/* OAK Feishu card UI v5 */', '/* OAK Feishu card UI v6 */', '/* OAK Feishu card UI v7 */', '/* OAK Feishu card UI v8 */', '/* OAK Feishu card UI v9 */')):
-        raise ValueError('Please restore the .bak-orig backup before applying v10 patch')
+    if source.startswith(('/* OAK Feishu card UI v1 */', '/* OAK Feishu card UI v2 */', '/* OAK Feishu card UI v3 */', '/* OAK Feishu card UI v4 */', '/* OAK Feishu card UI v5 */', '/* OAK Feishu card UI v6 */', '/* OAK Feishu card UI v7 */', '/* OAK Feishu card UI v8 */', '/* OAK Feishu card UI v9 */', '/* OAK Feishu card UI v10 */')):
+        raise ValueError('Please restore the .bak-orig backup before applying v11 patch')
     source = _patch_describe(source)
     source = _patch_section(source, _CARD_START, _CARD_END, _patch_cards)
     source = _patch_section(source, _BRIDGE_START, _BRIDGE_END, _patch_bridge)
