@@ -64,8 +64,9 @@ test('Feishu host prepends recall once, captures final turns and scopes MCP tool
   assert.equal(requests[2][1].messageId, 'final')
   assert.ok(requests.every(([, , auth]) => auth === 'Bearer fixture-token'))
   const tool = listeners.get('tools/execute')
-  const execution = { agent: { session }, name: 'mcp__open-agent-kit__memory_recall', arguments: { query: '部署' }, signal }
+  const execution = { agent: { session }, name: 'mcp__open-agent-kit__memory_recall', arguments: { query: '部署', requested_user_id: 'ou_lin' }, signal }
   const result = await tool(execution, () => assert.fail('Must not execute with the Web principal'))
   assert.deepEqual(result.value, { content: [{ type: 'text', text: 'scoped' }], structuredContent: { decision: 'recalled' } })
+  assert.equal(requests.at(-1)[1].arguments.requested_user_id, undefined)
   assert.equal(await tool({ ...execution, agent: { session: { id: 'web-session' } } }, async () => 'web'), 'web')
 })

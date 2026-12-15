@@ -1,0 +1,35 @@
+[Unit]
+Description=OAK isolated Tieba memory and loopback MCP gateway
+After=network.target oak-mcp-philosophy.service
+
+[Service]
+Type=simple
+User=open-agent-kit
+Group=open-agent-kit
+SupplementaryGroups=oak-tieba
+WorkingDirectory=/opt/open-agent-kit
+EnvironmentFile=/etc/open-agent-kit/open-agent-kit.env
+EnvironmentFile=/etc/open-agent-kit/philosophy.env
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=PYTHONPATH=/opt/open-agent-kit
+Environment=OAK_TIEBA_PERSONA_FILE=/var/lib/oak-tieba-shared/persona.md
+LoadCredential=vibeai.key:/etc/open-agent-kit/vibeai.key
+RuntimeDirectory=oak-tieba-mem
+RuntimeDirectoryMode=0750
+UMask=0077
+ExecStartPre=/usr/bin/mkdir -p /var/lib/open-agent-kit/oak-tieba-mem
+ExecStartPre=/usr/bin/chmod 0700 /var/lib/open-agent-kit/oak-tieba-mem
+ExecStart=/opt/open-agent-kit/.venv/bin/python /opt/open-agent-kit/deploy/vm2-dsh/oak-tieba/mem_service.py
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadOnlyPaths=/var/lib/oak-tieba/dsh
+ReadWritePaths=/var/lib/open-agent-kit/oak-tieba-mem /run/oak-tieba-mem /var/lib/oak-tieba-shared
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target

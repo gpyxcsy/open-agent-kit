@@ -182,7 +182,7 @@ test('persona and rules add common boundaries and prompts add only the current m
   assert.match(maid, /分条连发必须用 \|\|\| 隔开/);
   assert.match(maid, /别用 Markdown.*纯日常绝不查书库/);
   assert.match(maid, /绝不输出【通用推理】等方括号标签.*绝不加“书库里没原文/);
-  assert.match(maid, /只有这轮真查到.*E1——《书名》|正文中不要插播书名.*E1——《书名》/);
+  assert.match(maid, /E1——《书名》.*正文里没出现过|必须先在正文中.*E1.*E1——《书名》/);
   assert.match(maid, /先静默调用 oak_philosophy_search/);
   assertCommon(maid);
   assert.match(maid, /当前主人持续反驳任务/);

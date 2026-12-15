@@ -1,0 +1,286 @@
+// Durable, fail-closed policy shared by web and headless instances.
+import fs from 'node:fs';
+import path from 'node:path';
+import { randomUUID } from 'node:crypto';
+
+const OUTBOUND = new Set(['tieba_sign', 'tieba_follow', 'tieba_reply', 'tieba_reply_sub',
+  'tieba_reply_mention', 'tieba_new_thread', 'tieba_post_thread']);
+const REPLIES = new Set(['tieba_reply', 'tieba_reply_sub', 'tieba_reply_mention']);
+const THREADS = new Set(['tieba_new_thread', 'tieba_post_thread']);
+const FOLLOW_UPS = new Set(['tieba_reply_sub', 'tieba_reply_mention']);
+const MEMORY = new Set(['ping', 'smart_rag_query', 'memory_recall', 'memory_remember', 'distill_and_promote']
+  .map(name => 'mcp__oak_philosophy__' + name));
+export const chinaDate = (now = Date.now()) => new Date(now + 8 * 3600000).toISOString().slice(0, 10);
+// A draft gets a specific rejection and can be rewritten before any send occurs.
+export const DEFENSIVE_PHRASES = Object.freeze(['但这并不代表', '这并不意味着', '不能一概而论',
+  '不能简单否定', '不能全盘肯定', '不能全盘否定', '存在一定合理性但也有局限', '需要指出的是',
+  '综上所述', '总的来说', '总而言之', '简而言之', '值得注意的是', '作为AI', '作为助手',
+  '希望对你有帮助', '如有疑问', '库里没翻到', '只能按已有资料说到这', '资料库中暂无对应原文',
+  '早就讲透了', '早就说透了', '讲得很明白', '说得很明白', '写得很清楚', '写得清清楚楚',
+  '应当收回', '收回前面的观点', '收回之前的话', '算笔账', '这本账', '算一算账',
+  '算明白账', '看清', '看透', '摸到门道', '归根结底']);
+
+export function denial(name, input, allowSend = process.env.OAK_TIEBA_ALLOW_SEND === '1') {
+  if (typeof name !== 'string' || (!name.startsWith('tieba_') && !MEMORY.has(name)))
+    return '本实例仅允许贴吧工具与五个 OAK 哲学/贴吧记忆工具，禁止系统、文件和网页工具。';
+  if (OUTBOUND.has(name) && !allowSend)
+    return '尚未授权公开发送：OAK_TIEBA_ALLOW_SEND 必须等于 1，签到、关注及发帖均被硬门禁拒绝。';
+}
+
+function readGuardPolicy(policyFile) {
+  let fileCfg = {};
+  if (policyFile) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(policyFile, 'utf8'));
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) fileCfg = parsed;
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw new Error('门禁策略文件损坏，拒绝发送。');
+    }
+  }
+  return fileCfg;
+}
+
+function contentDenial(name, input, cfg, { strictPunctuation = true, isOwner = false } = {}) {
+  if (typeof input.content !== 'string' || !input.content.trim()) return '回复正文必须是非空纯文本。';
+  let body = input.content.trim();
+  if (input.imageId) return '仅允许纯文本，禁止带图回复。';
+  if (name === 'tieba_reply') {
+    const who = String(input.mention || (cfg.mentionEvery ? cfg.mention : '') || '').trim();
+    if (who && !body.includes('@' + who)) body += ' @' + who + ' ';
+  }
+  const limit = name === 'tieba_reply' ? 1800 : (THREADS.has(name) ? 2000 : (isOwner ? 500 : 300));
+  if ([...body].length > limit) return `回复超过 ${limit} 字硬上限（含追加的 @ 昵称）。`;
+  if (/\*\*|(?:^|\n)\s*(?:#{1,6}\s|>\s|[-*+]\s|\d+\.\s)|\[[^\]]*\]\([^)]*\)|```|~~~|`|<\/?[a-z][^>]*>/im.test(body))
+    return '仅允许纯文本，禁止 Markdown、代码块或 HTML。';
+  if (/https?:\/\/|www\./i.test(body)) return '禁止公开回复包含外链。';
+  const tone = body.normalize('NFKC').replace(/[\s\u200b-\u200f\u202a-\u202e\u2060\ufeff]/gu, '').toLowerCase();
+  const phrase = DEFENSIVE_PHRASES.find(item => tone.includes(item.toLowerCase()));
+  if (phrase || /首先[\s\S]*其次/.test(tone))
+    return `回复含防御性套话或客服腔“${phrase || '首先…其次…'}”，请直接写具体判断、依据和成立条件后重试。`;
+  // Reject classic AI "不是……而是……" / "既不……更不……" formulaic antithesis templates when overused or opening the reply
+  const notButMatches = body.match(/不是[^。！？\n]{1,40}而是|既不[^。！？\n]{1,30}(?:也|更)不/gu) || [];
+  if (notButMatches.length >= 2 || /^(?:[^\n。！？]{0,18})?不是[^。！？\n]{1,35}而是/u.test(body)) {
+    return '回复使用了“不是……而是……”或“既不……更不……”这类先否定再转折的 AI 八股对比句式，请改用平实的正面陈述或生活切入重写。';
+  }
+  if (/\b(?:10(?:\.\d{1,3}){3}|127(?:\.\d{1,3}){3}|192\.168(?:\.\d{1,3}){2}|172\.(?:1[6-9]|2\d|3[01])(?:\.\d{1,3}){2}|169\.254(?:\.\d{1,3}){2}|11(?:\.\d{1,3}){3}|0\.0\.0\.0)\b|localhost|(?:fc|fd)[0-9a-f]{2}:|fe80:|::1\b/i.test(body))
+    return '禁止泄露内网 IP 或内部地址。';
+  if (/\b(?:sk-[a-z0-9_-]{8,}|gh[pousr]_[a-z0-9]{12,}|AKIA[A-Z0-9]{16})|BEGIN [A-Z ]*PRIVATE KEY|(?:api[_ -]?key|access[_ -]?token|password|passwd|secret|BDUSS|STOKEN|密钥|密码)\s*[:=：]\s*\S+/i.test(body))
+    return '禁止泄露密钥、密码、令牌或贴吧凭据。';
+  // Reject old inline quote+paren-citation pattern like “……”（《书名》） across all public replies!
+  if (/[“"][^“”\n]{4,240}[”"]\s*[（(][^\n）)]*《[^》\n]+》[^\n）)]*[）)]/u.test(body)) {
+    return '禁止使用“……”（《》）这种行内括号引文格式！主楼请用 [E1]、[E2] 标在句末并在最末尾列 E1 —— 出处；楼中楼请直接用自己的话表达，不带括号引文。';
+  }
+  // Enforce E1/E2 bibliography pairing on main replies whenever [E1] is used or sources are cited
+  if (name === 'tieba_reply') {
+    const inlineTags = [...new Set((body.match(/\[E(\d+)\]/g) || []).map(m => m.slice(2, -1)))];
+    const tailTags = [...new Set((body.match(/^E(\d+)\s*[—–-]{1,2}\s*\S+/gm) || []).map(l => /^E(\d+)/.exec(l)[1]))];
+    if (inlineTags.some(n => !tailTags.includes(n))) {
+      return '主楼正文使用了 [E1] 等标注，请在回复最末尾另起一段逐一补齐对应的 `E1 —— 出处` 明细。';
+    }
+    if (tailTags.some(n => !inlineTags.includes(n))) {
+      return '主楼末尾列出了正文里未标注的出处编号，请只保留正文实际用到的 [E1] 对应出处。';
+    }
+  }
+  // Reject long single-block walls of text on main replies (>220 chars without any newline)
+  if (name === 'tieba_reply' && [...body].length > 220 && !body.includes('\n')) {
+    return '主楼回复字数较多时请多换行分段（每讲完一个小意思就换行/空行），不要一整大段糊在一起。';
+  }
+  // Allow natural Chinese/ASCII punctuation + [E1] citations + "E1 —— 出处" lines; reject emoji / odd symbols.
+  if (strictPunctuation) {
+    const strippedMentions = body.replace(/@\S+/g, '');
+    const badPunct = strippedMentions.match(/[^\u4e00-\u9fff\u3400-\u4dbfa-zA-Z0-9\s，。！？、：；“”‘’《》（）…—·\[\]\(\)\/\-~,\.!?:;'"%+\-=]/gu);
+    if (badPunct) {
+      const uniq = [...new Set(badPunct)].slice(0, 6).join(' ');
+      return `公开回帖包含不支持的特殊符号：${uniq}`;
+    }
+  }
+}
+
+export function resultValue(result) {
+  if (!result || result.isError) return undefined;
+  let value = result.value;
+  // Upstream compatibility toolkit returns a JSON wrapper with text blocks.
+  for (let depth = 0; depth < 3; depth++) {
+    if (value && typeof value === 'object' && typeof value.ok === 'boolean') return value;
+    const blocks = value?.content || (depth === 0 ? result.content : undefined);
+    const text = blocks?.find(block => block.type === 'text')?.text;
+    if (!text) return value;
+    try { value = JSON.parse(text); } catch { return undefined; }
+  }
+  return value;
+}
+
+export function createGuard({ home = process.env.DSH_HOME, now = () => Date.now(),
+  policyFile = process.env.OAK_TIEBA_GUARD_POLICY_FILE || '/var/lib/oak-tieba-shared/guard-policy.json',
+  allowSend = () => process.env.OAK_TIEBA_ALLOW_SEND === '1' || readGuardPolicy(policyFile).allowSend === true } = {}) {
+  const dir = path.join(home || path.join(process.env.HOME || '.', '.dsh'), 'tieba-duty');
+  const stateFile = path.join(dir, 'oak-guard-state.json');
+  const lock = stateFile + '.lock';
+  const admitted = new Map();
+  const mentions = new Map();
+  const ownerThreads = new Map();
+  function resolveLimits(cfg) {
+    const gp = readGuardPolicy(policyFile);
+    const rawDaily = gp.dailyReplyLimit !== undefined ? Number(gp.dailyReplyLimit) : Number(cfg.replyPerDay ?? 10);
+    const dailyLimit = Number.isFinite(rawDaily) ? Math.max(0, Math.min(100, Math.floor(rawDaily))) : 0;
+    const rawThread = gp.threadReplyLimit !== undefined ? Number(gp.threadReplyLimit)
+      : (cfg.oakThreadReplyLimit !== undefined ? Number(cfg.oakThreadReplyLimit) : 3);
+    const threadLimit = Number.isFinite(rawThread) ? Math.max(0, Math.min(50, Math.floor(rawThread))) : 3;
+    const rawFollowUp = gp.followUpPerFloorLimit !== undefined ? Number(gp.followUpPerFloorLimit)
+      : (cfg.followUpPerFloor !== undefined ? Number(cfg.followUpPerFloor) : 3);
+    const followUpLimit = Number.isFinite(rawFollowUp) ? Math.max(0, Math.min(50, Math.floor(rawFollowUp))) : 3;
+    const strictPunctuation = gp.strictPunctuation !== undefined ? gp.strictPunctuation === true : true;
+    return { dailyLimit, threadLimit, followUpLimit, strictPunctuation };
+  }
+  function transaction(fn) {
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    let fd;
+    try { fd = fs.openSync(lock, 'wx', 0o600); }
+    catch { throw new Error('门禁状态正被另一进程锁定或锁未清理；为防超额，本次拒绝发送。'); }
+    try {
+      let state;
+      try { state = JSON.parse(fs.readFileSync(stateFile, 'utf8')); }
+      catch (error) { if (error.code !== 'ENOENT') throw new Error('门禁状态损坏，拒绝发送。'); }
+      state ||= { version: 1, date: chinaDate(now()), daily: 0, threads: {}, floors: {}, pending: {} };
+      if (!state.floors) state.floors = {};
+      if (state.version !== 1 || !/^\d{4}-\d{2}-\d{2}$/.test(state.date) ||
+          !Number.isSafeInteger(state.daily) || state.daily < 0 ||
+          !state.threads || typeof state.threads !== 'object' || Array.isArray(state.threads) ||
+          !state.floors || typeof state.floors !== 'object' || Array.isArray(state.floors) ||
+          !state.pending || typeof state.pending !== 'object' || Array.isArray(state.pending) ||
+          Object.entries(state.threads).some(([tid, count]) => !/^\d+$/.test(tid) || !Number.isSafeInteger(count) || count < 0) ||
+          Object.entries(state.floors).some(([fk, count]) => !/^\d+:[a-zA-Z0-9_-]+$/.test(fk) || !Number.isSafeInteger(count) || count < 0) ||
+          Object.values(state.pending).some(p => !p || !/^\d+$/.test(p.tid) || !/^\d{4}-\d{2}-\d{2}$/.test(p.date)))
+        throw new Error('门禁状态结构无效，拒绝发送。');
+      if (state.date !== chinaDate(now())) { state.date = chinaDate(now()); state.daily = 0; }
+      // Thread & floor counts persist across dates. Follow-up replies count per floor
+      // and do NOT consume the daily main-reply quota.
+      const output = fn(state);
+      const temp = stateFile + '.' + randomUUID() + '.tmp';
+      fs.writeFileSync(temp, JSON.stringify(state, null, 2) + '\n', { mode: 0o600 });
+      fs.renameSync(temp, stateFile);
+      return output;
+    } finally { fs.closeSync(fd); fs.unlinkSync(lock); }
+  }
+  function preflight(exec) {
+    let sendAllowed = false;
+    try { sendAllowed = allowSend(); } catch (error) { return '发送硬门禁策略不可用，拒绝发送：' + error.message; }
+    const reason = denial(exec.name, exec.arguments, sendAllowed);
+    if (reason || (!REPLIES.has(exec.name) && !THREADS.has(exec.name))) return reason;
+    try {
+      const input = exec.arguments || {};
+      const cfg = JSON.parse(fs.readFileSync(path.join(dir, 'config.json'), 'utf8'));
+      const { dailyLimit, threadLimit, followUpLimit, strictPunctuation } = resolveLimits(cfg);
+      const bars = Array.isArray(cfg.bars) ? cfg.bars.map(String).map(s => s.trim()).filter(Boolean) : [];
+      if (!bars.length) return '目标吧白名单 bars 为空，全部回复被拒绝。';
+      if (THREADS.has(exec.name)) {
+        if (cfg.allowNewThread !== true) return '发新帖开关未开启（allowNewThread=false），拒绝发送。';
+        const kw = String(input.kw || '').trim();
+        if (!kw || !bars.includes(kw)) return `发新帖目标吧不在 bars 白名单中：${kw || '未确认吧名'}。`;
+        if (input.confirm !== true) return '公开发送必须显式 confirm: true。';
+        const badContent = contentDenial(exec.name, input, cfg, { strictPunctuation });
+        if (badContent) return badContent;
+        return;
+      }
+      // Mention tool has no tid/kw arguments: use the last authenticated read-only
+      // tieba_mentions / tieba_replyme result, never a model-supplied identity or fake thread id.
+      const isFollowUp = FOLLOW_UPS.has(exec.name);
+      const target = exec.name === 'tieba_reply_mention'
+        ? mentions.get(String(input.postId))
+        : (exec.name === 'tieba_reply_sub' ? input : input);
+      if (!target) return '无法确认 @ 或评论回复目标，请先调用 tieba_mentions 或 tieba_replyme 获取真实 tid 与吧名。';
+      const subTarget = exec.name === 'tieba_reply_sub' ? mentions.get(String(input.subId)) : null;
+      const tid = String(target.tid || '').trim();
+      if (!/^\d+$/.test(tid)) return '无法确认真实帖子 tid，拒绝发送。';
+      const isOwner = Boolean(
+        exec.name === 'tieba_reply_mention'
+          ? target.isOwner
+          : (exec.name === 'tieba_reply_sub'
+            ? (subTarget && String(subTarget.tid || '') === tid && subTarget.isOwner)
+            : ownerThreads.has(tid))
+      );
+      let isMyThread = false;
+      if (!isOwner && isFollowUp) {
+        try {
+          const dshSt = JSON.parse(fs.readFileSync(path.join(dir, 'state.json'), 'utf8'));
+          isMyThread = Boolean(dshSt?.replied?.[tid]);
+        } catch { /* ignore */ }
+      }
+      const kw = String(target.kw || target.fname || '').trim();
+      if (!isOwner && !isMyThread && (!kw || !bars.includes(kw))) return `目标吧不在 bars 白名单中：${kw || '未确认吧名'}。`;
+      let floorKey = '';
+      if (isFollowUp) {
+        const rawPid = exec.name === 'tieba_reply_mention'
+          ? String(target.quotePid || target.pid || '').trim()
+          : (input.pid ? String(input.pid).trim() : (input.floor != null ? `floor-${Number(input.floor) || 0}` : ''));
+        if (!rawPid || !/^[a-zA-Z0-9_-]+$/.test(rawPid)) return '无法确认该楼层标识，拒绝发送追问回复。';
+        floorKey = `${tid}:${rawPid}`;
+      }
+      if (input.confirm !== true) return '公开发送必须显式 confirm: true。';
+      const badContent = contentDenial(exec.name, input, cfg, { strictPunctuation, isOwner });
+      if (badContent) return badContent;
+      const id = randomUUID();
+      return transaction(state => {
+        const pending = Object.values(state.pending);
+        if (isFollowUp) {
+          // Independent per-floor quota: does NOT consume daily main-reply budget!
+          // Owner calls (authenticated isOwner from read tools) bypass followUpLimit.
+          const pendingFloor = pending.filter(p => p.floorKey === floorKey).length;
+          if (!isOwner && followUpLimit > 0 && Number(state.floors[floorKey] || 0) + pendingFloor >= followUpLimit)
+            return `该帖此楼（${floorKey}）已回复 ${followUpLimit} 次，本楼追问额度已满。`;
+          state.pending[id] = { tid, floorKey, kind: 'followup', date: state.date, tool: exec.name, at: now() };
+        } else {
+          const pendingMain = pending.filter(p => p.kind !== 'followup');
+          if (state.daily + pendingMain.length >= dailyLimit)
+            return `每日主楼总回复已达到 ${dailyLimit} 条上限（含待确认发送）。`;
+          if (threadLimit > 0 && Number(state.threads[tid] || 0) + pendingMain.filter(p => p.tid === tid).length >= threadLimit)
+            return `同帖已回复 ${threadLimit} 次，追问额度已满，请礼貌收手。`;
+          state.pending[id] = { tid, kind: 'main', date: state.date, tool: exec.name, at: now() };
+        }
+        admitted.set(exec.token ?? exec, id);
+      });
+    } catch (error) { return '发送硬门禁不可用，拒绝发送：' + error.message; }
+  }
+  function recordSuccess(exec, result) {
+    const value = resultValue(result);
+    if (exec.name === 'tieba_thread' && value?.tid && value.hasOwnerFloor === true) {
+      ownerThreads.set(String(value.tid), true);
+    }
+    if (exec.name === 'tieba_mentions' && value?.ok === true && Array.isArray(value.mentions)) {
+      for (const item of value.mentions) {
+        if (item.pid && item.tid) mentions.set(String(item.pid), item);
+        if (item.isOwner && item.tid) ownerThreads.set(String(item.tid), true);
+      }
+    }
+    if (exec.name === 'tieba_replyme' && value?.ok === true && Array.isArray(value.replies)) {
+      for (const item of value.replies) {
+        if (item.pid && item.tid) mentions.set(String(item.pid), item);
+        if (item.isOwner && item.tid) ownerThreads.set(String(item.tid), true);
+      }
+    }
+    if (exec.name === 'tieba_sub_replies' && value?.ok === true && Array.isArray(value.subs)) {
+      for (const item of value.subs) if (item.id && value.tid) mentions.set(String(item.id), { ...item, pid: String(item.id), tid: String(value.tid) });
+    }
+    const key = exec.token ?? exec;
+    const id = admitted.get(key);
+    if (!id) return;
+    // Keep a reservation on transport failures/unknown results: actual remote
+    // delivery may have succeeded before the result was lost.
+    if (value?.ok !== true && value?.ok !== false) return;
+    transaction(state => {
+      const reservation = state.pending[id];
+      if (!reservation) return;
+      if (value.ok === true) {
+        if (reservation.kind === 'followup' && reservation.floorKey) {
+          state.floors[reservation.floorKey] = Number(state.floors[reservation.floorKey] || 0) + 1;
+        } else {
+          state.daily += 1;
+          state.threads[reservation.tid] = Number(state.threads[reservation.tid] || 0) + 1;
+        }
+      }
+      delete state.pending[id];
+    });
+    admitted.delete(key);
+  }
+  return { preflight, recordSuccess, stateFile };
+}

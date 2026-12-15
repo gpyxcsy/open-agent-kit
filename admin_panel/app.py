@@ -1,7 +1,7 @@
 """Authenticated Admin API and static control panel."""
 import base64
 from collections import Counter
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, closing
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime, timedelta
 import hashlib
@@ -43,6 +43,7 @@ from .channel_hub import (
     get_compaction_policy,
     get_system_services,
     load_preset_catalog,
+    list_configured_channels,
     prompt_architecture,
     restart_system_service,
     save_compaction_policy,
@@ -257,6 +258,9 @@ def create_app(store=None, service=None, *, admin_token=None, gateway_token=None
         dsh_launch_file = os.getenv('OAK_DSH_LAUNCH_URL_FILE')
         if not dsh_launch_file and (dsh_home := os.getenv('DSH_HOME')):
             dsh_launch_file = Path(dsh_home) / 'web-launch-url'
+    tieba_launch_file = os.getenv('OAK_TIEBA_LAUNCH_URL_FILE', '')
+    tieba_launch_path = Path(tieba_launch_file) if tieba_launch_file else None
+    tieba_public_url = os.getenv('OAK_TIEBA_DSH_PUBLIC_URL', '/tieba-dsh/')
     launch_path = Path(dsh_launch_file) if dsh_launch_file else None
     public_url = dsh_public_url if dsh_public_url is not None else os.getenv('OAK_DSH_PUBLIC_URL', '/dsh/')
     logout_url = portal_logout_url if portal_logout_url is not None else os.getenv('OAK_PORTAL_LOGOUT_URL', '')
@@ -393,7 +397,7 @@ def create_app(store=None, service=None, *, admin_token=None, gateway_token=None
             return FileResponse(studio_file, status_code=403, headers=studio_headers)
         if (acl_path or corpus_probe or path in studio_paths or path in {'/channels', '/channels/', '/qq-admin', '/qq-admin/',
                                              '/api/retention/prune', '/api/memory', '/api/presets', '/api/config'}
-                or path.startswith(('/api/memory/', '/api/channels/', '/api/qq/', '/api/presets/', '/api/system/'))):
+                or path.startswith(('/api/memory/', '/api/channels/', '/api/qq/', '/api/presets/', '/api/system/', '/api/tieba-dsh/'))):
             response.headers.update(_NO_STORE)
         return response
 
@@ -519,12 +523,30 @@ def create_app(store=None, service=None, *, admin_token=None, gateway_token=None
             raise HTTPException(404, 'Custom preset not found')
         return deleted
 
+    @api.get('/api/channels/list', dependencies=admin)
+    def channels_list():
+        return JSONResponse({'channels': list_configured_channels()}, headers=_NO_STORE)
+
+    @api.get('/api/channels/{operation}', dependencies=admin)
+    def channel_read(operation: str, request: Request, channel: str = 'qq'):
+        if operation not in {'overview', 'chats', 'read', 'stats', 'persona', 'get-model'}:
+            raise HTTPException(405, 'Use POST for channel mutations')
+        arguments = dict(request.query_params)
+        arguments.pop('channel', None)
+        if 'lines' in arguments:
+            arguments['lines'] = int(arguments['lines'])
+        return JSONResponse(channel_console_call(operation, arguments, channel=channel), headers=_NO_STORE)
+
     @api.post('/api/channels/{operation}', dependencies=admin)
-    def channel_operation(operation: str, body: dict, request: Request):
+    def channel_operation(operation: str, body: dict, request: Request, channel: str | None = None):
         from .channel_hub import channel_console_call
         if request.headers.get('sec-fetch-site') == 'cross-site':
             raise HTTPException(403, 'Cross-site request refused')
-        return JSONResponse(channel_console_call(operation, body), headers=_NO_STORE)
+        arguments = body.copy()
+        selected = channel if channel is not None else arguments.get('channel', 'qq')
+        arguments.pop('channel', None)
+        result = channel_console_call(operation, arguments) if selected == 'qq' else channel_console_call(operation, arguments, channel=selected)
+        return JSONResponse(result, headers=_NO_STORE)
 
     @api.post('/api/qq/{operation}', dependencies=admin)
     def qq_operation(operation: str, body: dict, request: Request):
@@ -566,6 +588,7 @@ def create_app(store=None, service=None, *, admin_token=None, gateway_token=None
             'roles': list(identity.roles),
             'auth_mode': identity.auth_mode,
             'dsh_available': privileged and _launch_url(launch_path, public_url) is not None,
+            'tieba_dsh_available': privileged and _launch_url(tieba_launch_path, tieba_public_url) is not None,
             'philosophy_upload_available': privileged and os.getenv('OAK_DOCS_COLLECTION') == PHILOSOPHY_COLLECTION,
             'corpus_docs_available': privileged,
             'corpus_upload_available': privileged and os.getenv('OAK_DOCS_COLLECTION') != PHILOSOPHY_COLLECTION,
@@ -597,6 +620,22 @@ def create_app(store=None, service=None, *, admin_token=None, gateway_token=None
     @api.post('/api/dsh/launch', dependencies=admin)
     def launch_dsh():
         return JSONResponse({'launch_url': require_launch_url()}, headers=_NO_STORE)
+
+    def require_tieba_launch_url():
+        url = _launch_url(tieba_launch_path, tieba_public_url)
+        if url is None:
+            raise HTTPException(404, 'Tieba DSH launch URL unavailable', headers=_NO_STORE)
+        return url
+
+    @api.get('/api/tieba-dsh/enter', dependencies=admin)
+    def enter_tieba_dsh():
+        return RedirectResponse(require_tieba_launch_url(), status_code=302, headers=_NO_STORE)
+
+    @api.post('/api/tieba-dsh/launch', dependencies=admin)
+    def launch_tieba_dsh(request: Request):
+        if request.headers.get('sec-fetch-site') == 'cross-site':
+            raise HTTPException(403, 'Cross-site request refused')
+        return JSONResponse({'launch_url': require_tieba_launch_url()}, headers=_NO_STORE)
 
     @api.get('/api/config', dependencies=admin)
     def get_config():
@@ -797,20 +836,38 @@ def create_app(store=None, service=None, *, admin_token=None, gateway_token=None
         clean_source = source.replace('\\', '/').lstrip('/')
         if not clean_source or '..' in Path(clean_source).parts:
             raise ValueError('invalid_source_name')
-        result = pipeline.delete_sources([clean_source])
-        if not result['deleted']:
-            raise HTTPException(404, 'Document not found in corpus manifest')
         if collection == PHILOSOPHY_COLLECTION:
-            parent_path = getattr(pipeline.backend, 'parent_store_path', None) or (data_root / PARENT_STORE_FILENAME)
-            if Path(parent_path).is_file():
-                # Keep philosophy parent_store consistent on explicit deletion.
-                with sqlite3.connect(parent_path, timeout=30) as pdb:
-                    pdb.execute('DELETE FROM chunks WHERE source_path=?', (clean_source,))
+            # Philosophy has its own chunking revision and manifest metadata.
+            # Take the ingestion lock and remove only the selected source.
+            lock_path = pipeline.manifest.with_name(pipeline.manifest.name + '.lock.sqlite')
+            with closing(sqlite3.connect(lock_path, timeout=60)) as lock:
+                lock.execute('BEGIN IMMEDIATE')
+                if not pipeline.manifest.is_file():
+                    raise HTTPException(404, 'Document not found in corpus manifest')
+                manifest = json.loads(pipeline.manifest.read_text(encoding='utf-8'))
+                if (manifest.get('version') != 1 or manifest.get('collection') != PHILOSOPHY_COLLECTION
+                        or not isinstance(manifest.get('files'), dict)):
+                    raise HTTPException(409, 'Invalid philosophy manifest')
+                entry = manifest['files'].get(clean_source)
+                if entry is None:
+                    raise HTTPException(404, 'Document not found in corpus manifest')
+                deleted_ids = entry.get('chunk_ids', [])
+                if deleted_ids:
+                    pipeline.backend.delete_docs(deleted_ids)
+                parent_path = getattr(pipeline.backend, 'parent_store_path', None) or (data_root / PARENT_STORE_FILENAME)
+                if Path(parent_path).is_file():
+                    ParentStore(parent_path).delete_chunks(deleted_ids)
+                del manifest['files'][clean_source]
+                epoch = store.increment_epoch()
+                pipeline._write(manifest)
+                result = {'deleted': [clean_source], 'chunks_deleted': len(deleted_ids), 'kb_epoch': epoch}
         else:
+            result = pipeline.delete_sources([clean_source])
+            if not result['deleted']:
+                raise HTTPException(404, 'Document not found in corpus manifest')
             upload_file = (data_root / 'docs_uploads' / clean_source).resolve()
             if upload_file.is_relative_to((data_root / 'docs_uploads').resolve()) and upload_file.is_file():
                 upload_file.unlink(missing_ok=True)
-        return JSONResponse({'ok': True, 'collection': collection, **result}, headers=_NO_STORE)
         return JSONResponse({'ok': True, 'collection': collection, **result}, headers=_NO_STORE)
 
     @api.post('/api/corpus/sync', dependencies=admin)
@@ -869,7 +926,7 @@ def create_app(store=None, service=None, *, admin_token=None, gateway_token=None
         return {'deleted': store.delete_profile(user_id)}
 
     def _alias_map():
-        aliases = {}
+        aliases = {'tieba_forum': '贴吧哲学机器人'}
         try:
             for row in store.list_profiles():
                 uid = str(row.get('user_id') or '').strip()

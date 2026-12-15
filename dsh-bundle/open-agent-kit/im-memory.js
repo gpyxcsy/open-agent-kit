@@ -171,7 +171,8 @@ export function apply(ctx) {
           return next()
         }
         if (!isIM(conversation) || conversation.senderIsBot) throw new Error('Invalid IM conversation')
-        const result = await post('/tool', { ...conversation, sessionId: sid, tool, arguments: execution.arguments }, deadline)
+        const { requested_user_id: _ignored, ...safeArguments } = execution.arguments && typeof execution.arguments === 'object' ? execution.arguments : {}
+        const result = await post('/tool', { ...conversation, sessionId: sid, tool, arguments: safeArguments }, deadline)
         const value = result?.value && typeof result.value === 'object' && Array.isArray(result.value.content)
           ? result.value
           : {

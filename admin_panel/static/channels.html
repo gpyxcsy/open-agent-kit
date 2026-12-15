@@ -145,7 +145,7 @@ h3 { margin: 0 0 8px; font-size: 15px; font-weight: 680; }
   transition: background .15s ease, border-color .15s ease, transform .15s ease;
 }
 button:hover:not(:disabled) { border-color: var(--line-strong); background: var(--soft); transform: translateY(-1px); }
-button.primary { background: var(--primary); border-color: var(--primary); color: #fff; }
+button.primary, #channel-tabs button[aria-selected="true"] { background: var(--primary); border-color: var(--primary); color: #fff; }
 button.primary:hover:not(:disabled) { background: var(--primary-deep); }
 button.danger { color: var(--red); border-color: rgba(207, 51, 77, 0.28); }
 button.danger:hover:not(:disabled) { background: #fff1f2; }
@@ -253,7 +253,17 @@ details summary { cursor: pointer; font-weight: 650; padding: 4px 0; color: var(
   </section>
 
   <main id="dashboard" hidden>
+    <section class="sheet" aria-label="通道切换">
+      <h2>选择通道</h2>
+      <div id="channel-tabs" class="actions" role="tablist">
+        <button id="channel-qq" role="tab" aria-selected="true" type="button">QQ 通道</button>
+        <button id="channel-tieba" role="tab" aria-selected="false" type="button">贴吧通道</button>
+      </div>
+      <p id="channel-note" class="lede">选择通道以管理独立提炼模型、参数与历史。</p>
+      <a id="tieba-settings" class="btn" href="/api/tieba-dsh/enter" hidden>打开贴吧插件设置 (/tieba-dsh/)</a>
+    </section>
     <section class="sheet">
+      <p id="tieba-gateway-note" class="note-box" hidden>贴吧 MCP 网关：<code>http://127.0.0.1:8075/mcp</code>。哲学原文检索与 <code>tieba_forum</code> 长期记忆隔离接入。</p>
       <p class="eyebrow">UNIVERSAL ARCHITECTURE</p>
       <h2>企业级多端记忆与知识底座</h2>
       <p class="lede">OAK 不绑定任何具体聊天插件。外部系统（飞书、贴吧、企微/QQ 适配层或自研业务 Agent）只需通过标准 MCP 或 <code>ChannelMemoryEngine</code> 传入「所属人 / 所属组 / 其他」作用域标识，即可获得统一的三层记忆闭环、FSRS 衰减与知识库检索。</p>
@@ -386,13 +396,13 @@ details summary { cursor: pointer; font-weight: 650; padding: 4px 0; color: var(
           <h3>静态角色与基础权限配置</h3>
           <form id="acl-form">
             <div class="field-grid">
-              <label class="field-label">主体标识（subject_id）<input id="a-sub" pattern="[A-Za-z0-9_.:-]{1,128}" placeholder="如 qq:3282484329 或 alice" required></label>
+              <label class="field-label">主体标识（subject_id）<input id="a-sub" pattern="[A-Za-z0-9_.:-]{1,128}" placeholder="如 qq:100000001 或 alice" required></label>
               <label class="field-label">角色分类<select id="a-role">
                 <option value="owner">owner · 所属人/管理者 (默认 rwx)</option>
                 <option value="group">group · 所属组成员 (默认 r--)</option>
                 <option value="other">other · 其他人 (默认 r--)</option>
               </select></label>
-              <label class="field-label">所属组 ID（group 时填）<input id="a-group" placeholder="如 group-1054925832"></label>
+              <label class="field-label">所属组 ID（group 时填）<input id="a-group" placeholder="如 group-100000001"></label>
               <label class="field-label">基础权限位 (rwx)<select id="a-bits">
                 <option value="rwx">rwx · 读 + 写文件/记忆 + 执行脚本</option>
                 <option value="rw-">rw- · 读 + 写记忆/文件</option>
@@ -502,6 +512,9 @@ const $ = id => document.getElementById(id);
 let credential = '';
 let personaVersion = '';
 let imMemoryAdapter = false;
+let supportsResetCursor = false;
+let selectedChannel = new URLSearchParams(location.search).get('channel') === 'tieba' ? 'tieba' : 'qq';
+let refreshRevision = 0;
 let aliasMap = {};
 function fmtScopeLabel(row) {
   const alias = aliasMap[row.identity] || aliasMap[row.chat_id];
@@ -540,7 +553,7 @@ async function api(path, body, methodOverride) {
   if (!res.ok) throw new Error(typeof data.detail === 'string' ? data.detail : `请求失败 (${res.status})`);
   return data;
 }
-const call = (op, args = {}) => api('/api/channels/' + op, args);
+const call = (op, args = {}) => api('/api/channels/' + op + '?channel=' + encodeURIComponent(selectedChannel), args);
 function bind(id, fn) { $(id).addEventListener('click', e => run(e, fn)); }
 async function run(event, fn) {
   event?.preventDefault();
@@ -563,7 +576,16 @@ const imSettingDefs = [
   ...settingDefs.filter(([key]) => key.startsWith('aiExtract') || key === 'compactionSyncArchive'),
   ['aiExtractSilenceSec', '对话静默等待（秒）', 'number'],
 ];
-function activeSettingDefs() { return imMemoryAdapter ? imSettingDefs : settingDefs; }
+const tiebaSettingDefs = [
+  ...imSettingDefs,
+  ['historyCompressDays', 'L0→L1 日摘要压缩天数', 'number'],
+  ['guardAllowSend', '允许贴吧真实发送（总闸）', 'boolean'],
+  ['guardDailyReplyLimit', '每日主楼回复上限（不含@与楼中楼，0–100）', 'number'],
+  ['guardThreadReplyLimit', '同帖主楼回复上限（0=不限，0–50）', 'number'],
+  ['guardFollowUpPerFloorLimit', '每帖每楼评论/@独立额度（不占日限，0=不限）', 'number'],
+  ['guardStrictPunctuation', '限制特殊符号（允许正常中文标点与[E1]）', 'boolean'],
+];
+function activeSettingDefs() { return selectedChannel === 'tieba' ? tiebaSettingDefs : imMemoryAdapter ? imSettingDefs : settingDefs; }
 function renderSettings(values) {
   $('setting-fields').replaceChildren();
   for (const [key, label, type] of activeSettingDefs()) {
@@ -705,11 +727,15 @@ function renderModelForm(m) {
   $('m-status').textContent = `${m.modelMode === 'independent' ? '独立直连' : '回退模式'} · ${srcLabel}`;
 }
 async function loadPersona() {
+  const channel = selectedChannel;
   const p = await call('persona');
+  if (channel !== selectedChannel) return;
   $('persona').value = p.text || '';
   personaVersion = p.version || '';
   $('persona-version').textContent = '版本 ' + personaVersion.slice(0, 12);
-  $('persona-feedback').textContent = '已读取';
+  $('persona-feedback').textContent = p.message || '已读取';
+  $('persona').readOnly = p.readonly === true;
+  $('save-persona').hidden = p.readonly === true;
 }
 async function loadAcl() {
   const data = await api('/api/acl');
@@ -782,12 +808,19 @@ async function loadServices() {
   }));
 }
 async function refresh() {
+  const revision = ++refreshRevision;
+  const currentChannel = selectedChannel;
+  for (const channel of ['qq', 'tieba']) $('channel-' + channel).setAttribute('aria-selected', String(channel === currentChannel));
+  $('tieba-settings').hidden = currentChannel !== 'tieba';
+  $('tieba-gateway-note').hidden = currentChannel !== 'tieba';
+  $('channel-note').textContent = currentChannel === 'tieba' ? '贴吧公开历史与长期记忆使用 tieba_forum 独立作用域，不占 QQ 热记忆额度。收发与安全策略请在贴吧插件设置页管理。' : 'QQ 通道：管理所属人 / 所属组提炼模型、参数与历史。';
   msg('正在加载多端接入枢纽…');
   const [meta, integrity, aliases] = await Promise.all([
     api('/api/channels/meta'),
     api('/api/memory/integrity'),
     api('/api/aliases').catch(() => ({})),
   ]);
+  if (revision !== refreshRevision || currentChannel !== selectedChannel) return;
   aliasMap = aliases && typeof aliases === 'object' ? aliases : {};
   $('login').hidden = true;
   $('dashboard').hidden = false;
@@ -798,8 +831,10 @@ async function refresh() {
   renderMeta(meta);
   await Promise.all([loadAcl().catch(() => {}), loadServices().catch(() => {})]);
   $('integrity').textContent = `记忆 ID 完整性：活跃库 ${integrity.active_records} 条 / 唯一 ID ${integrity.unique_memory_ids} 个（重复 ID ${integrity.duplicate_memory_ids}，同范围重复正文 ${integrity.duplicate_contents_in_scope}）；Markdown 冷归档 ${integrity.archive_snapshots} 份，其中 ${integrity.active_archive_overlap} 份保留原 ID 活跃记录。`;
+  if (revision !== refreshRevision || currentChannel !== selectedChannel) return;
   let data;
   try { data = await call('overview'); } catch {
+    if (revision !== refreshRevision || currentChannel !== selectedChannel) return;
     renderModelForm(null);
     $('adapter-offline').hidden = false;
     $('adapter-body').hidden = true;
@@ -812,10 +847,12 @@ async function refresh() {
     msg('通用枢纽已就绪（当前无实时通道适配器连接）');
     return;
   }
+  if (revision !== refreshRevision || currentChannel !== selectedChannel) return;
   renderModelForm(data.model);
   $('adapter-offline').hidden = true;
   $('adapter-body').hidden = false;
   imMemoryAdapter = data.platform === 'im' || data.platform === 'feishu';
+  supportsResetCursor = data.supportsResetCursor === true;
   $('adapter-persona').hidden = imMemoryAdapter;
   $('history-title').textContent = imMemoryAdapter ? '通用 IM 记忆队列历史' : '跨会话流水历史（L0 原文 · L1 日摘要 · L2 月印象）';
   $('compress-history').hidden = $('forget-history').hidden = imMemoryAdapter;
@@ -848,15 +885,17 @@ async function refresh() {
       });
       act.append(archBtn);
     }
-    const resetBtn = el('button', '重提', 'sm');
-    resetBtn.title = '将游标重置为 0 并立即重新提炼全量对话';
-    resetBtn.onclick = e => run(e, async () => {
-      await call('reset-cursor', { chatId: row.chat_id, seq: 0 });
-      const r = await call('extract', { chatId: row.chat_id });
-      await refresh();
-      msg(`已重跑游标并提炼：${r.state}，写入 ${r.written} 条`);
-    });
-    act.append(resetBtn);
+    if (imMemoryAdapter || supportsResetCursor) {
+      const resetBtn = el('button', '重提', 'sm');
+      resetBtn.title = '将游标重置为 0 并立即重新提炼全量对话';
+      resetBtn.onclick = e => run(e, async () => {
+        await call('reset-cursor', { chatId: row.chat_id, seq: 0 });
+        const r = await call('extract', { chatId: row.chat_id });
+        await refresh();
+        msg(`已重跑游标并提炼：${r.state}，写入 ${r.written} 条`);
+      });
+      act.append(resetBtn);
+    }
     td.append(act);
     tr.append(td);
     $('queues').append(tr);
@@ -864,6 +903,7 @@ async function refresh() {
   renderSettings(data.settings || {});
   $('pins').replaceChildren(...(data.pins?.length ? data.pins.map(r => el('div', `${r.chat_id} · ${r.content}`, 'list-item')) : [el('p', '暂无置顶规则', 'brand-sub')]));
   const chats = await call('chats');
+  if (revision !== refreshRevision || currentChannel !== selectedChannel) return;
   const prev = $('history-chat').value;
   $('history-chat').replaceChildren(el('option', '选择作用域'));
   $('history-chat').firstChild.value = '';
@@ -985,14 +1025,35 @@ $('settings').onsubmit = e => run(e, async () => {
   msg('通道参数已保存并生效');
 });
 bind('refresh', refresh);
+for (const channel of ['qq', 'tieba']) bind('channel-' + channel, async () => {
+  selectedChannel = channel;
+  refreshRevision++;
+  $('history-result').textContent = '选择作用域后读取。';
+  $('history-chat').replaceChildren();
+  $('queues').replaceChildren();
+  $('model-form').reset();
+  $('settings').reset();
+  $('persona').value = '';
+  personaVersion = '';
+  history.replaceState(null, '', '/channels?channel=' + channel);
+  await refresh();
+});
+bind('tieba-settings', async () => {
+  if (credential) {
+    const result = await api('/api/tieba-dsh/launch', {});
+    location.assign(result.launch_url);
+  } else location.assign('/api/tieba-dsh/enter');
+});
 bind('load-persona', loadPersona);
 bind('save-persona', async () => {
   if (!personaVersion) throw new Error('请先读取最新版本提示词');
   const p = await call('save-persona', { text: $('persona').value, version: personaVersion });
+  if (p.ok === false || !p.version) throw new Error(p.message || '保存未完成，请读取最新版本后重试');
   personaVersion = p.version;
+  $('persona').value = p.text ?? $('persona').value;
   $('persona-version').textContent = '版本 ' + personaVersion.slice(0, 12);
-  $('persona-feedback').textContent = '已热推送';
-  msg('独立通道提示词已保存并同步');
+  $('persona-feedback').textContent = p.message || '已热推送';
+  msg(p.message || '独立通道提示词已保存并同步');
 });
 bind('read-history', async () => {
   const chatId = $('history-chat').value;

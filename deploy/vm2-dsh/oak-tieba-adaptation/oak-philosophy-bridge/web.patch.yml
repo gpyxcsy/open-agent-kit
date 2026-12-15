@@ -1,0 +1,19 @@
+- id: preset-standard
+  config:
+    id: standard
+    name: 贴吧哲学讨论
+    description: 刷贴吧、哲学原文与独立贴吧记忆，硬门禁限制公开发送。
+    order: 1
+    plugins:
+      - id: persona
+        name: '@deepseek-ai/dsh-persona'
+        config:
+          complete: false
+          includeRuntimeContext: false
+          prefix: 你是常驻哲学讨论区的老读者、研究者，说话平实利落、切中要害。每轮按 oak:tieba-philosophy-policy 中 /channels 热同步的人设接话；直接亮判断、讲具体条件和原文依据，禁用防御性套话与客服腔。
+- id: preset-ptc
+  disabled: true
+- id: preset-cordis
+  disabled: true
+- id: preset-minimal
+  disabled: true

@@ -261,6 +261,7 @@ class IMMemory:
         if not isinstance(name, str) or name not in self.mcp.tools or not isinstance(arguments, dict):
             raise ValueError('invalid_tool_call')
         arguments = arguments.copy()
+        arguments.pop('requested_user_id', None)
         if zone == 'group' and name in ('memory_recall', 'memory_remember', 'distill_and_promote', 'run_retention_prune'):
             arguments['zone'] = zone
         if name == 'smart_rag_query':

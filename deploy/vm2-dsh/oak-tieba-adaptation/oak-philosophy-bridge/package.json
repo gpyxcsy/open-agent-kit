@@ -1,0 +1,10 @@
+{
+  "name": "@local/oak-tieba-philosophy",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Connect Tieba to isolated OAK memory and philosophy with durable posting guards.",
+  "exports": {".": "./index.js", "./locale/*.json": "./locale/*.json", "./icon": "./icon.svg"},
+  "files": ["index.js", "policy.js", "public_mcp.py", "policy.md", "cordis.patch.yml", "web.patch.yml", "locale", "icon.svg", "README.md"],
+  "dsh": {"bundle": {"patch": "./cordis.patch.yml"}}
+}

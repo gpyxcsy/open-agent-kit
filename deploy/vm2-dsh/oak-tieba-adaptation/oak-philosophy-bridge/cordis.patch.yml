@@ -1,0 +1,102 @@
+- insert:
+    - id: oak-public-philosophy
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: oak_philosophy
+        transport: stdio
+        command: /usr/bin/python3
+        args: [/opt/oak-tieba-philosophy/public_mcp.py]
+        failOnStartupError: true
+        startupTimeoutMs: 15000
+    - id: oak-tieba-policy
+      name: '@local/oak-tieba-philosophy'
+
+- id: system-prompt
+  config:
+    includeHarnessIdentity: false
+    includeRuntimeContext: false
+    personaPrefix: 常驻哲学讨论区的老读者、研究者；按每轮热加载的人设接话，依据原文直说判断与适用条件，不叠甲、不和稀泥。
+- id: agent-default-model
+  config:
+    provider: !!js "(() => { try { const fs = process.getBuiltinModule('node:fs'); const path = process.getBuiltinModule('node:path'); const os = process.getBuiltinModule('node:os'); const f = path.join(process.env.DSH_HOME || path.join(os.homedir(), '.dsh'), 'tieba-duty', 'config.json'); const c = JSON.parse(fs.readFileSync(f, 'utf8')); return c.replyProvider || (c.replyModel && c.replyModel.startsWith('gpt') ? 'vibeai' : 'gemini'); } catch { return 'gemini'; } })()"
+    model: !!js "(() => { try { const fs = process.getBuiltinModule('node:fs'); const path = process.getBuiltinModule('node:path'); const os = process.getBuiltinModule('node:os'); const f = path.join(process.env.DSH_HOME || path.join(os.homedir(), '.dsh'), 'tieba-duty', 'config.json'); const c = JSON.parse(fs.readFileSync(f, 'utf8')); return c.replyModel || 'gemini-4-hydrogen-high-ais'; } catch { return 'gemini-4-hydrogen-high-ais'; } })()"
+- id: llm-pi-ai
+  config:
+    providers:
+      vibeai:
+        api: openai-completions
+        baseURL: https://your-openai-compat.example.com/v1
+        apiKeyEnv: OAK_TIEBA_MODEL_KEY
+        compat:
+          supportsDeveloperRole: false
+          maxTokensField: max_tokens
+        models:
+          - id: gpt-6.2-sol
+            name: gpt-6.2-sol
+            input: [text, image]
+            contextWindow: 128000
+            maxTokens: 8192
+          - id: gpt-6.1-sol
+            name: gpt-6.1-sol
+            input: [text, image]
+            contextWindow: 128000
+            maxTokens: 8192
+      gemini:
+        api: openai-completions
+        baseURL: https://your-gemini-proxy.example.com/v1
+        apiKeyEnv: OAK_TIEBA_GEMINI_KEY
+        models:
+          - id: gemini-4-hydrogen-high-ais
+            name: gemini-4-hydrogen-high-ais
+            input: [text, image]
+          - id: gemini-4-hydrogen-ais
+            name: gemini-4-hydrogen-ais
+            input: [text, image]
+          - id: gemini-3.8-flash-ais
+            name: gemini-3.8-flash-ais
+            input: [text, image]
+          - id: gemini-3.8-flash-high-ais
+            name: gemini-3.8-flash-high-ais
+            input: [text, image]
+          - id: gemini-3.8-flash-low-ais
+            name: gemini-3.8-flash-low-ais
+            input: [text, image]
+          - id: gemini-3.8-flash-medium-ais
+            name: gemini-3.8-flash-medium-ais
+            input: [text, image]
+          - id: gemini-4-hydrogen-low-ais
+            name: gemini-4-hydrogen-low-ais
+          - id: gemini-4-hydrogen-medium-ais
+            name: gemini-4-hydrogen-medium-ais
+          - id: gemini-4-hydrogen-nothing-ais
+            name: gemini-4-hydrogen-nothing-ais
+- id: tool-bash
+  disabled: true
+- id: tool-pwsh
+  disabled: true
+- id: tool-fs
+  disabled: true
+- id: tool-fs-search
+  disabled: true
+- id: tool-working-directory
+  disabled: true
+- id: tool-web
+  disabled: true
+- id: tool-agent-team
+  disabled: true
+- id: tool-subagent
+  disabled: true
+- id: tool-subagent-fork
+  disabled: true
+- id: tool-subagent-control
+  disabled: true
+- id: tool-workflow
+  disabled: true
+- id: tool-skill
+  disabled: true
+- id: tool-goal
+  disabled: true
+- id: tool-todo
+  disabled: true
+- id: tool-jobs
+  disabled: true

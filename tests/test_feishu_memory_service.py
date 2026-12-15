@@ -181,10 +181,15 @@ class FeishuMemoryTests(unittest.TestCase):
         self.assertTrue(self.post(base, '/tool', {**OWNER, **tool_args})['structuredContent']['items'])
         self.assertEqual(self.post(base, '/tool', {**guest, **tool_args})['structuredContent']['items'], [])
         tool_write = self.post(base, '/tool', {**GROUP, 'tool': 'memory_remember',
-                                             'arguments': {'content': '群组故障响应走工单', 'zone': 'personal'}})
+                                             'arguments': {'content': '群组故障响应走工单', 'zone': 'personal',
+                                                           'requested_user_id': 'ou_lin'}})
         self.assertEqual(tool_write['structuredContent']['decision'], 'stored')
         self.assertTrue(isinstance(tool_write['value']['content'], list))
         self.assertEqual(len(service.memory.list_items('group-oc_work', 'group')), 1)
+        rag_group = self.post(base, '/tool', {**GROUP, 'sessionId': 's-group', 'tool': 'smart_rag_query',
+                                              'arguments': {'session_id': 'forged', 'query': '部署',
+                                                            'requested_user_id': 'ou_lin'}})
+        self.assertNotEqual(rag_group['structuredContent'].get('reason'), 'unauthorized_scope')
         payload = {**GROUP, 'sessionId': 'session-a', 'compactionId': 'summary-a', 'summary': '本月发布主线采用分批回滚'}
         self.assertTrue(self.post(base, '/compaction', payload)['queued'])
         self.assertFalse(self.post(base, '/compaction', payload)['queued'])

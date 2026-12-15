@@ -302,6 +302,8 @@ RESTARTABLE_UNITS = {
     'oak-mcp-public': 'oak-mcp-public.service',
     'oak-mcp-philosophy': 'oak-mcp-philosophy.service',
     'oak-admin': 'oak-admin.service',
+    'oak-tieba': 'oak-tieba.service',
+    'oak-tieba-mem': 'oak-tieba-mem.service',
 }
 
 
@@ -309,6 +311,8 @@ def get_system_services():
     enabled = os.environ.get('OAK_SYSTEM_CONTROL_ENABLED') == '1'
     services = []
     for key, unit in RESTARTABLE_UNITS.items():
+        if key in ('oak-tieba', 'oak-tieba-mem') and not (os.environ.get('OAK_TIEBA_ADMIN_SOCKET') or Path('/run/oak-tieba-mem/admin.sock').exists()):
+            continue
         state = 'unknown'
         if enabled:
             try:
@@ -365,7 +369,28 @@ def restart_system_service(service_id):
     return {'restarted': True, 'service': service_id, 'unit': unit, 'state': state, 'delayed': False}
 
 
-def channel_console_call(operation, arguments):
+def _channel_sockets():
+    return {
+        'qq': os.environ.get('OAK_CHANNEL_ADMIN_SOCKET') or os.environ.get('OAK_QQ_ADMIN_SOCKET') or '/run/oak-qq/admin.sock',
+        'tieba': os.environ.get('OAK_TIEBA_ADMIN_SOCKET') or '/run/oak-tieba-mem/admin.sock',
+    }
+
+
+def list_configured_channels():
+    channels = []
+    for channel, path in _channel_sockets().items():
+        configured = (channel == 'qq' or bool(os.environ.get('OAK_TIEBA_ADMIN_SOCKET')) or Path(path).exists())
+        if configured:
+            try:
+                connected = channel_console_call('overview', {}, channel=channel).get('connected') is True
+            except HTTPException:
+                connected = False
+            channels.append({'id': channel, 'label': 'QQ 通道' if channel == 'qq' else '贴吧通道',
+                             'connected': connected, 'native_url': '/api/tieba-dsh/enter' if channel == 'tieba' else '/channels?channel=qq'})
+    return channels
+
+
+def channel_console_call(operation, arguments, channel='qq'):
     if operation not in OPERATIONS:
         raise HTTPException(404, '未知通道管理操作')
     if operation == 'forget' and (arguments.get('confirm') is not True or not arguments.get('chatId')):
@@ -374,7 +399,9 @@ def channel_console_call(operation, arguments):
                          ensure_ascii=False).encode('utf-8') + b'\n'
     if len(request) > MAX_FRAME:
         raise HTTPException(413, '请求过大')
-    socket_path = os.environ.get('OAK_CHANNEL_ADMIN_SOCKET') or os.environ.get('OAK_QQ_ADMIN_SOCKET', '/run/oak-qq/admin.sock')
+    if not isinstance(channel, str) or channel not in _channel_sockets():
+        raise HTTPException(422, '未知通道')
+    socket_path = _channel_sockets()[channel]
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
             client.settimeout(180 if operation in ('extract', 'compress') else 10)

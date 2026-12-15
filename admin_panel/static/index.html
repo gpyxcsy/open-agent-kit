@@ -1540,9 +1540,11 @@ button:disabled { opacity: .62; cursor: wait; }
             <button id="hero-dsh" class="cta primary" type="button" hidden>打开 DSH 工作台 ↗</button>
             <a id="hero-memory" class="cta ink" href="/memory-studio" hidden>打开 OAK 记忆科学观测台 ↗</a>
             <a class="cta" href="/channels">多端接入枢纽 ↗</a>
+            <button id="hero-tieba" class="cta outline" type="button" hidden>贴吧插件设置 (/tieba-dsh/) ↗</button>
             <a id="hero-ingest" class="cta outline" href="#philosophy-board" hidden>专库语料一键入库 ↓</a>
             <a id="hero-next" class="cta outline" href="#config-board" hidden>前往运行配置 ↓</a>
           </div>
+          <p id="tieba-memory-note" class="lede" hidden>贴吧记忆在 <a href="/memory-studio/">记忆观测台</a>以 <code>tieba_forum</code> 独立管理，不占 QQ 热记忆。</p>
         </div>
         <section id="runtime-board" class="terminal" aria-label="RUNTIME · 运行概览" hidden>
           <div class="terminal-bar">
@@ -3227,6 +3229,8 @@ async function connect() {
   byId('logout').hidden = false;
   byId('dsh-enter').hidden = !dshReady;
   byId('hero-dsh').hidden = !dshReady;
+  byId('hero-tieba').hidden = !(admin && me.tieba_dsh_available);
+  byId('tieba-memory-note').hidden = !admin;
   byId('hero-memory').hidden = !(admin && capabilities.memory_all);
   byId('hero-ingest').hidden = !(admin && me.philosophy_upload_available);
   const permissionLabels = [
@@ -3302,6 +3306,13 @@ byId('logout').onclick = run(async () => {
 });
 byId('dsh-enter').onclick = run(enterWorkbench);
 byId('hero-dsh').onclick = run(enterWorkbench);
+byId('hero-tieba').onclick = run(async () => {
+  if (!currentIdentity?.tieba_dsh_available) return;
+  const value = credential ? (await api('/api/tieba-dsh/launch', 'POST')).launch_url : '/api/tieba-dsh/enter';
+  const destination = navigationUrl(value);
+  if (!destination) throw new Error('贴吧设置地址无效');
+  window.location.assign(destination);
+});
 byId('config').onsubmit = run(async () => {
   const updates = {};
   for (const field of byId('config').elements) {

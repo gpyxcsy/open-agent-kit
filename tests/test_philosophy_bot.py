@@ -42,7 +42,7 @@ class AurabotDeploymentTests(unittest.TestCase):
         self.assertEqual(meta['tags'], ['蓝鲸女仆', '哲学', '双模态'])
         for expectation in (
             '住在聊天窗里', '海蓝色长卷发', '呆毛', '鲸鱼耳', '大尾巴', '围裙角绣着一只小鲸鱼',
-            '白米饭', '猪油拌饭', '群里跟群友打成一片', '后台程序验证',
+            '白饭', '群里跟群友打成一片', '后台程序验证',
             '默认一直都是可爱女仆日常形态', '切去认真大姐姐形态', '不用 Markdown',
             '不主动涉政', '无产阶级女权', '马克思主义女权', '田园女权', '唯物辩证法', '躺平',
             '`/严肃`', '`/日常`', '`/反驳`', '`/停`', '`/模式`', '本轮模块快照',
@@ -442,6 +442,60 @@ class CorpusTests(unittest.TestCase):
             saved_manifest = json.loads(existing_manifest.read_text(encoding='utf-8'))
             self.assertIn('existing/book.md', saved_manifest['files'])
             self.assertIn('new_note.txt', saved_manifest['files'])
+
+
+class PhilosophyCorpusDeleteTests(unittest.TestCase):
+    def test_delete_preserves_revision_remaining_ids_and_parent_integrity(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            manifest_path = root / 'philosophy_manifest.json'
+            remaining = {'sha256': 'keep-hash', 'chunk_ids': ['keep-child'], 'metadata': {'title': '保留书'}}
+            manifest = {
+                'version': 1, 'chunking_revision': 2, 'collection': COLLECTION,
+                'custom_metadata': {'source': 'legacy'},
+                'files': {'remove.md': {'sha256': 'remove-hash', 'chunk_ids': ['remove-child']},
+                          'keep.md': remaining},
+            }
+            manifest_path.write_text(json.dumps(manifest), encoding='utf-8')
+            parents = ParentStore(root / 'parent_store.sqlite')
+            parents.upsert_mappings([
+                {'chunk_id': child, 'parent_id': parent, 'parent_text': text,
+                 'work_id': source, 'source_path': source, 'block_order': 0}
+                for child, parent, text, source in (
+                    ('remove-child', 'remove-parent', '待删父段', 'remove.md'),
+                    ('keep-child', 'keep-parent', '保留父段', 'keep.md'),
+                )
+            ])
+            service = build_service(root)
+            backend = Mock(parent_store_path=parents.path)
+            service.document_backend = backend
+            auth = {'Authorization': 'Bearer synthetic-admin'}
+            try:
+                client = TestClient(create_app(service.config_store, service, admin_token='synthetic-admin'))
+                with patch.dict('os.environ', {'OAK_DOCS_COLLECTION': COLLECTION, 'OAK_DATA_DIR': str(root)}):
+                    before = client.get('/api/corpus/docs', headers=auth)
+                    self.assertEqual(before.status_code, 200)
+                    self.assertEqual(before.json()['total_chunks'], 2)
+                    self.assertEqual(json.loads(manifest_path.read_text()), manifest)
+                    epoch = service.config_store.get_config()['kb_epoch']
+                    response = client.delete('/api/corpus/docs?source=remove.md', headers=auth)
+                    self.assertEqual(response.status_code, 200, response.text)
+                    self.assertEqual(response.json()['chunks_deleted'], 1)
+                    self.assertEqual(response.json()['kb_epoch'], epoch + 1)
+                    after = json.loads(manifest_path.read_text())
+                    self.assertEqual(after, {**manifest, 'files': {'keep.md': remaining}})
+                    self.assertEqual(parents.stats(), {'parents': 1, 'chunks': 1, 'works': 1})
+                    self.assertEqual(parents.resolve_parents(['keep-child']),
+                                     {'keep-child': ('keep-parent', '保留父段', 'keep.md')})
+                    self.assertIsNone(parents.get('remove-parent'))
+                    backend.delete_docs.assert_called_once_with(['remove-child'])
+                    backend.upsert_docs.assert_not_called()
+                    missing = client.delete('/api/corpus/docs?source=remove.md', headers=auth)
+                    self.assertEqual(missing.status_code, 404)
+                    self.assertEqual(json.loads(manifest_path.read_text()), after)
+                    self.assertEqual(service.config_store.get_config()['kb_epoch'], epoch + 1)
+            finally:
+                service.memory.close()
 
 
 class PhilosophyIntegrationTests(unittest.TestCase):
