@@ -40,7 +40,7 @@ export const DEFAULTS = {
   ownerIds: ['owner_username', 'owner_nickname', '100000001'], // 主人贴吧账号白名单（用户名/昵称/ID/portrait前缀，可网页自定义）
   replyProvider: 'gemini',   // 回帖模型所属渠道/提供商（默认走 gemini-4-hydrogen-high-ais，不再默认 GPT）
   replyModel: 'gemini-4-hydrogen-high-ais', // 回帖使用的模型，前端实时根据 DSH 渠道下拉选择
-  threadSessions: true,      // 方案B：对参与互动/追问的帖子按 tid 固定专属会话（不占巡逻主会话）
+  threadSessions: false,     // 默认关闭每帖独立会话：所有追问/@共用1个固定互动专席，避免会话碎片化、更容易累计触发压缩归档
   answerQuestions: true,   // 允许回帖里解答别人的疑问
   toneGate: true,          // 拦「客服腔」（只拦几个词，不管长短）
   dedupeDays: 7,           // 读过的帖，多少天内不再推
@@ -117,7 +117,7 @@ export function normalize(raw = {}) {
     autoReply: raw.autoReply === true,
     replyProvider: String(raw.replyProvider || DEFAULTS.replyProvider).trim() || DEFAULTS.replyProvider,
     replyModel: String(raw.replyModel || DEFAULTS.replyModel).trim() || DEFAULTS.replyModel,
-    threadSessions: raw.threadSessions !== false,
+    threadSessions: raw.threadSessions === true,
     answerQuestions: raw.answerQuestions !== false,
     toneGate: raw.toneGate !== false,
     dedupeDays: clampInt(raw.dedupeDays, 1, 60, DEFAULTS.dedupeDays),

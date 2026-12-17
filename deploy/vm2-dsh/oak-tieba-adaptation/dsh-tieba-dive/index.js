@@ -394,7 +394,7 @@ export function apply(ctx, config = {}) {
             const dshHome = process.env.DSH_HOME || path.join(os.homedir(), '.dsh')
             const sessionsRoot = path.join(dshHome, 'sessions')
             const projRoot = path.join(dshHome, 'storages', 'session_projcache', 'sessions')
-            const ids = [before.patrolSessionId, ...Object.values(before.threads || {})].filter(Boolean)
+            const ids = [before.patrolSessionId, before.followUpSessionId, ...Object.values(before.threads || {})].filter(Boolean)
             for (const sid of ids) {
               try {
                 for (const ws of fs.readdirSync(sessionsRoot)) {
@@ -1694,9 +1694,9 @@ export function apply(ctx, config = {}) {
     },
   })
 
-  // ── 方案 B：按帖子 tid 固定专属会话，把每个新互动帖（有 @/评论）分派进该帖固定会话 ──
+  // ── 固定互动跟进专席（默认所有帖子回复/@共用 1 个固定会话；可选按 tid 单独建会话）──
   const dispatchThreadFollowUps = async (cfg) => {
-    if (!cfg.threadSessions || !cfg.autoReply || (!cfg.allowMentionReply && !cfg.allowSubReply)) return []
+    if (!cfg.autoReply || (!cfg.allowMentionReply && !cfg.allowSubReply)) return []
     if (!tieba.hasCookie() || !Array.isArray(cfg.bars) || !cfg.bars.length) return []
     const st = freshState()
     const bars = new Set(cfg.bars)
@@ -1733,10 +1733,11 @@ export function apply(ctx, config = {}) {
       roundRunning = true
       const r0 = startRound(`thread:${item.tid}`)
       try {
-        log(`按帖固定会话跟进：${item.kw}吧 p/${item.tid}`)
+        log(`${cfg.threadSessions === true ? '按帖专楼' : '共享互动专席'}跟进：${item.kw}吧 p/${item.tid}`)
         const r = await runModelRound({
           profile: cfg.headlessProfile, dshBin: cfg.dshBin, roundId: r0.id,
           threadId: item.tid, threadKw: item.kw, threadTitle: item.title,
+          perThreadSession: cfg.threadSessions === true,
         })
         results.push({ tid: item.tid, ok: r.ok, sessionId: r.sessionId })
       } catch (e) {
@@ -1789,8 +1790,9 @@ export function apply(ctx, config = {}) {
       try {
         const r = await runModelRound({
           profile: cfg.headlessProfile, dshBin: cfg.dshBin, roundId: r0.id,
-          threadId: cfg.threadSessions !== false ? item.tid : '',
+          threadId: item.tid,
           threadKw: item.kw, threadTitle: item.title,
+          perThreadSession: cfg.threadSessions === true,
         })
         log(`主人召唤处理结束（p/${item.tid}）：ok=${r.ok}`)
       } catch (e) {

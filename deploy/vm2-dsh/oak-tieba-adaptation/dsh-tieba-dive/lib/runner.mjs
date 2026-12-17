@@ -43,10 +43,11 @@ export function readSessionMap() {
     const j = JSON.parse(fs.readFileSync(sessionsMapFile(), 'utf8'))
     return {
       patrolSessionId: typeof j.patrolSessionId === 'string' && sessionExists(j.patrolSessionId) ? j.patrolSessionId : '',
+      followUpSessionId: typeof j.followUpSessionId === 'string' && sessionExists(j.followUpSessionId) ? j.followUpSessionId : '',
       threads: j.threads && typeof j.threads === 'object' ? j.threads : {},
     }
   } catch {
-    return { patrolSessionId: '', threads: {} }
+    return { patrolSessionId: '', followUpSessionId: '', threads: {} }
   }
 }
 
@@ -54,6 +55,7 @@ export function writeSessionMap(data) {
   fs.mkdirSync(homeDir(), { recursive: true })
   const next = {
     patrolSessionId: typeof data.patrolSessionId === 'string' ? data.patrolSessionId : '',
+    followUpSessionId: typeof data.followUpSessionId === 'string' ? data.followUpSessionId : '',
     threads: data.threads && typeof data.threads === 'object' ? data.threads : {},
     updatedAt: new Date().toISOString(),
   }
@@ -62,7 +64,7 @@ export function writeSessionMap(data) {
 }
 
 export function clearSessionMap() {
-  const empty = { patrolSessionId: '', threads: {} }
+  const empty = { patrolSessionId: '', followUpSessionId: '', threads: {} }
   try { writeSessionMap(empty) } catch { /* ignore */ }
   return empty
 }
@@ -210,29 +212,43 @@ function dutyPrompt() {
 
 /**
  * 起一轮。返回 Promise<{ok, code, log, timedOut, sessionId}>；不会抛（错误也写进日志）。
- * 默认复用固定巡逻专属会话（patrolSessionId）；若传 threadId，则复用/创建该帖子专属会话（方案B）。
+ * 固定会话池模式：
+ *   - 日常巡逻固定复用 `patrolSessionId`；
+ *   - 帖子评论/@ 跟进默认共用 `followUpSessionId`（不按每个 tid 无限裂变会话，累计轮次自然触发压缩归档）；
+ *   - 仅当显式开启 `perThreadSession=true` 时才按 `threads[tid]` 单开专楼会话。
  */
 export function runRound({ profile = 'headless', dshBin = '', timeoutMs = 20 * 60_000, roundId = '',
-  threadId = '', threadKw = '', threadTitle = '', customPrompt = '', reuseSession = true, modelPatch = '' } = {}) {
+  threadId = '', threadKw = '', threadTitle = '', perThreadSession = false, customPrompt = '', reuseSession = true, modelPatch = '' } = {}) {
   const smap = readSessionMap()
   const isThreadMode = Boolean(threadId)
+  const useIsolatedThread = isThreadMode && Boolean(perThreadSession)
   const existingId = reuseSession
-    ? (isThreadMode
+    ? (useIsolatedThread
       ? (sessionExists(smap.threads[String(threadId)]) ? smap.threads[String(threadId)] : '')
-      : smap.patrolSessionId)
+      : (isThreadMode ? smap.followUpSessionId : smap.patrolSessionId))
     : ''
 
   let prompt
   if (customPrompt) {
     prompt = customPrompt
   } else if (isThreadMode) {
-    prompt = existingId
-      ? `【帖子跟进 · ${threadKw}吧 · p/${threadId}】继续处理本帖新评论或追问（先 tieba_replyme / tieba_mentions / tieba_sub_replies 查看最新动态；若遇到质疑或反驳，先查哲学知识库与记忆核对原文论据到底谁正确，不随便认错或轻易让步）。`
-      : [
-          `【贴吧专楼 · ${threadKw}吧 · p/${threadId}】${threadTitle || '帖子跟进'}`,
-          `这是帖子 p/${threadId} 的专属会话。请先调用 tieba_settings、tieba_mentions、tieba_replyme 与 tieba_thread({tid: "${threadId}"}) 读全当前楼层与新评论，遇到质疑或反驳先查哲学知识库原文论据判断是非、不轻易认错，再按人设要求回复（无需写日报）。`,
-          capabilitySection(),
-        ].join('\n')
+    if (useIsolatedThread) {
+      prompt = existingId
+        ? `【帖子跟进 · ${threadKw}吧 · p/${threadId}】继续处理本帖新评论或追问（先 tieba_replyme / tieba_mentions / tieba_sub_replies 查看最新动态；若遇到质疑或反驳，先查哲学知识库与记忆核对原文论据到底谁正确，不随便认错或轻易让步）。`
+        : [
+            `【贴吧专楼 · ${threadKw}吧 · p/${threadId}】${threadTitle || '帖子跟进'}`,
+            `这是帖子 p/${threadId} 的专属会话。请先调用 tieba_settings、tieba_mentions、tieba_replyme 与 tieba_thread({tid: "${threadId}"}) 读全当前楼层与新评论，遇到质疑或反驳先查哲学知识库原文论据判断是非、不轻易认错，再按人设要求回复（无需写日报）。`,
+            capabilitySection(),
+          ].join('\n')
+    } else {
+      prompt = existingId
+        ? `【帖子跟进 · ${threadKw}吧 · p/${threadId}】${threadTitle ? `（${threadTitle}）` : ''}先用 tieba_settings、tieba_replyme、tieba_mentions 与 tieba_thread({tid: "${threadId}"}) 读清本帖当前楼层与最新评论并回复；若遇到质疑或反驳，先查哲学知识库与记忆核对原文论据到底谁正确，不随便认错或轻易让步（无需写日报）。`
+        : [
+            `【贴吧互动跟进专席 · ${threadKw}吧 · p/${threadId}】${threadTitle || '帖子跟进'}`,
+            `这是复用的贴吧评论/@ 互动专属会话（不占用巡逻专席）。请先调用 tieba_settings、tieba_mentions、tieba_replyme 与 tieba_thread({tid: "${threadId}"}) 读全当前楼层与新评论，遇到质疑或反驳先查哲学知识库原文论据判断是非、不轻易认错，再按人设要求回复（无需写日报）。`,
+            capabilitySection(),
+          ].join('\n')
+    }
   } else if (existingId) {
     prompt = [
       `[${localToday()} ${new Date().toTimeString().slice(0, 5)}] 开始新一轮贴吧巡逻（复用固定巡逻会话）。`,
@@ -328,7 +344,8 @@ export function runRound({ profile = 'headless', dshBin = '', timeoutMs = 20 * 6
               capturedSessionId = String(ev.sessionId)
               try {
                 const curMap = readSessionMap()
-                if (isThreadMode) curMap.threads[String(threadId)] = capturedSessionId
+                if (useIsolatedThread) curMap.threads[String(threadId)] = capturedSessionId
+                else if (isThreadMode) curMap.followUpSessionId = capturedSessionId
                 else curMap.patrolSessionId = capturedSessionId
                 writeSessionMap(curMap)
               } catch { /* ignore */ }
@@ -362,10 +379,13 @@ export function runRound({ profile = 'headless', dshBin = '', timeoutMs = 20 * 6
       clearTimeout(timer)
       if (lineBuf.trim()) { try { fs.writeSync(fd, lineBuf + '\n') } catch { /* ignore */ } }
       // 若复用固定会话失败（如会话损坏/不存在/被浏览器占锁），自动清空映射让下一轮重建唯一会话
-      if (code !== 0 && existingId && !isThreadMode && (!errorCode || errorCode === 'SESSION_LOCKED')) {
+      if (code !== 0 && existingId && !useIsolatedThread && (!errorCode || errorCode === 'SESSION_LOCKED')) {
         try {
           const curMap = readSessionMap()
-          if (curMap.patrolSessionId === existingId) {
+          if (isThreadMode && curMap.followUpSessionId === existingId) {
+            curMap.followUpSessionId = ''
+            writeSessionMap(curMap)
+          } else if (!isThreadMode && curMap.patrolSessionId === existingId) {
             curMap.patrolSessionId = ''
             writeSessionMap(curMap)
           }

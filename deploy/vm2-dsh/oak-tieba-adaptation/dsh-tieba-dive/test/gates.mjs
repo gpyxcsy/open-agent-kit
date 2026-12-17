@@ -294,7 +294,7 @@ ok(js.voice.samples.length === 1, '导出：JSON 也脱敏')
   ok(normalize({ intervalEnabled: true, intervalMin: 5 }).intervalMin === 15, '配置：巡逻间隔下限夹到15分钟')
   ok(normalize({ intervalMin: 180 }).intervalMin === 180, '配置：巡逻间隔支持自定义180分钟')
   ok(DEFAULTS.replyProvider === 'gemini' && DEFAULTS.replyModel === 'gemini-4-hydrogen-high-ais', '配置：默认回帖模型为 gemini-4-hydrogen-high-ais')
-  ok(DEFAULTS.threadSessions === true && normalize({ threadSessions: false }).threadSessions === false, '配置：方案B按帖子固定会话默认开、可关闭')
+  ok(DEFAULTS.threadSessions === false && normalize({ threadSessions: true }).threadSessions === true, '配置：按帖独立会话默认关闭，共用固定互动专席、可按需打开')
   ok(Array.isArray(DEFAULTS.ownerIds) && DEFAULTS.ownerIds.includes('owner_username') && normalize({ ownerIds: '测试主人,123' }).ownerIds.length === 2, '配置：贴吧主人白名单解析正常')
 }
 
