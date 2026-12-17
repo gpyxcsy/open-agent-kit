@@ -243,6 +243,7 @@ test('independent extractionModel handles AI extraction and history compression 
       apiKey: 'synthetic-rotated-key',
       temperature: 0.4,
       maxTokens: 2048,
+      reasoningEffort: 'high',
     },
   });
   assert.equal(rotated.modelId, 'gpt-6.1-sol');
@@ -255,6 +256,18 @@ test('independent extractionModel handles AI extraction and history compression 
   assert.equal(modelCalls.at(-1).body.model, 'gpt-6.1-sol');
   assert.equal(modelCalls.at(-1).body.temperature, 0.4);
   assert.equal(modelCalls.at(-1).body.max_tokens, 2048);
+  assert.equal(modelCalls.at(-1).body.reasoning_effort, 'high');
+  assert.equal(rotated.reasoningEffort, 'high');
+  assert.equal(JSON.parse(readFileSync(join(dataDir, 'config.json'), 'utf8')).model.reasoningEffort, 'high');
+  const kept = await admin.call('console', { operation: 'save-model', arguments: { temperature: 0.5 } });
+  assert.equal(kept.reasoningEffort, 'high');
+  await assert.rejects(admin.call('console', { operation: 'save-model', arguments: { reasoningEffort: 'invalid', apiKey: 'must-not-be-saved' } }), /OAK QQ RPC failed/);
+  assert.equal(readFileSync(join(dataDir, 'model.key'), 'utf8').trim(), 'synthetic-rotated-key');
+  const reset = await admin.call('console', { operation: 'save-model', arguments: { reasoningEffort: '' } });
+  assert.equal(reset.reasoningEffort, '');
+  host.hooks.get('message')({ ...dm, text: '默认档位提炼测试，确认没有额外参数', messageId: 'direct-3' });
+  await admin.call('console', { operation: 'extract', arguments: { chatId: dm.chatId } });
+  assert.equal('reasoning_effort' in modelCalls.at(-1).body, false);
   adminSocket.destroy();
 });
 

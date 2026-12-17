@@ -21,6 +21,8 @@ import { writeReport, readReport, listReports, reportsDir } from './lib/reports.
 import { toneCheck } from './lib/tone.mjs'
 import { runRound, readLog, logFile, stopRound, startHeartbeat, heartbeatFresh, heartbeatAt, readSessionMap, clearSessionMap } from './lib/runner.mjs'
 import { roundAlive } from './lib/round-state.mjs'
+import { prepareModelMapping, modelMappingPublicError } from './lib/model-mapping.mjs'
+import { readLastRun, writeLastRun, publicRunError } from './lib/run-result.mjs'
 import { isValley, nextValley, peakLabel, currentWindow } from './lib/peak.mjs'
 import { localStamp } from './lib/time.mjs'
 import { checkOutbound } from './lib/guard.mjs'
@@ -160,6 +162,35 @@ export function apply(ctx, config = {}) {
     tieba.setBreakerEnabled(c.breakerEnabled !== false)
     tieba.setBreakerMinutes(c.breakerMin)
     return c
+  }
+
+  // All manual, scheduled, owner and per-thread rounds use the same model mapping.
+  const runModelRound = async (options) => {
+    const cfg = cfgOf()
+    const active = freshState().round
+    const startedAt = options.startedAt || active?.startedAt || Date.now()
+    let mapping
+    let result
+    try {
+      mapping = await prepareModelMapping({ ctx, profile: options.profile || cfg.headlessProfile,
+        provider: cfg.replyProvider, model: cfg.replyModel })
+      result = await runRound({ ...options, modelPatch: mapping.patchFile })
+    } catch (error) {
+      result = { ok: false, code: -1, errorCode: 'MODEL_MAPPING_FAILED',
+        error: publicRunError('MODEL_MAPPING_FAILED') }
+      // Mapping errors are intentionally bounded; no raw provider response or credential is retained.
+      if (typeof error?.code === 'string' && error.code.startsWith('MODEL_MAPPING_')) {
+        result.errorCode = error.code
+        result.error = modelMappingPublicError(error)
+      }
+    } finally { try { await mapping?.cleanup() } catch {} }
+    const lastRun = { roundId: options.roundId || active?.id || '', startedAt, finishedAt: Date.now(),
+      ok: result.ok === true, code: result.code ?? -1, errorCode: result.errorCode || '',
+      error: result.error || '', model: mapping?.selection || { provider: cfg.replyProvider, model: cfg.replyModel } }
+    try { writeLastRun(lastRun) } catch { log('无法保存最近轮次状态，请检查磁盘权限或空间') }
+    if (!lastRun.ok) noteError('后台模型轮', lastRun.error)
+    else if (lastError?.where === '后台模型轮') lastError = null
+    return result
   }
 
   /** 开一轮：重置本轮计数（每轮上限靠它硬拦） */
@@ -544,9 +575,21 @@ export function apply(ctx, config = {}) {
               headless: checkHeadless(cfg),
               integrations: detect(),
               lastError,
+        lastRun: readLastRun(),
             })
           }
           if (sub === '/ping') return sendJson(res, 200, { ok: true, pong: true, version: '0.1.4' })
+          if (sub === '/model-check' && req.method === 'POST') {
+            let mapping
+            try {
+              const current = cfgOf()
+              mapping = await prepareModelMapping({ ctx, profile: current.headlessProfile,
+                provider: current.replyProvider, model: current.replyModel })
+              return sendJson(res, 200, { ok: true, model: mapping.selection, checkedAt: Date.now() })
+            } catch (error) {
+              return sendJson(res, 422, { ok: false, error: modelMappingPublicError(error) })
+            } finally { try { await mapping?.cleanup() } catch {} }
+          }
           if (sub === '/models' && req.method === 'GET') {
             try {
               const llm = ctx.get('llm')
@@ -560,7 +603,7 @@ export function apply(ctx, config = {}) {
                     result.push({ provider: p.id, providerName: p.name || p.id, id: m.id, name: m.name || m.id })
                   }
                 } catch (e) {
-                  result.push({ provider: p.id, providerName: p.name || p.id, id: p.id, name: `${p.id} (${e.message})` })
+                  log(`模型列表暂不可用：${p.id}`)
                 }
               }
               return sendJson(res, 200, { ok: true, source: 'llm-service', count: result.length, models: result })
@@ -578,6 +621,7 @@ export function apply(ctx, config = {}) {
               curl: checkCurl(),
               cooldown: (() => { const cd = tieba.readCooldown(); return { ...cd, leftMin: Math.max(0, Math.ceil((cd.until - Date.now()) / 60000)) } })(),
               lastError,
+        lastRun: readLastRun(),
               cookieFile: tieba.cookieFile(),
               today: today(),
               repliesToday: st.replies,
@@ -635,22 +679,27 @@ export function apply(ctx, config = {}) {
               return sendJson(res, 409, { ok: false, error: `今天的回帖额度已经用完（${qPre.usedToday}/${qPre.effectiveDailyLimit}），先不跑模型轮了` })
             }
             roundRunning = true
-            const roundId = startRound('manual').id
+            const manualRound = startRound('manual')
+            const roundId = manualRound.id
             const logPath = logFile()
             ;(async () => {
               // 手动跑一轮前，也先按方案 B 固定会话处理帖子里的待回复 @/评论
               roundRunning = false
               await dispatchThreadFollowUps(cfg)
               roundRunning = true
-              return runRound({ profile: cfg.headlessProfile, dshBin: cfg.dshBin, roundId })
+              // Follow-up rounds have their own state; restore a fresh patrol heartbeat window.
+              const patrolState = freshState()
+              patrolState.round = { ...manualRound, startedAt: Date.now() }
+              writeState(patrolState)
+              return runModelRound({ profile: cfg.headlessProfile, dshBin: cfg.dshBin, roundId })
             })()
               .then((r) => log(`一轮结束：ok=${r.ok} code=${r.code ?? '-'}`))
               .catch((e) => log(`一轮出错：${e?.message ?? e}`))
               .finally(() => { roundRunning = false; endRound(roundId) })
             // 立刻返回：模型那一轮在后台跑，界面别挂着
             return sendJson(res, 200, {
-              ok: true, started: true, log: logPath,
-              hint: '模型那一轮在后台跑（几分钟），跑完点「看最近日报」，中途可以「看运行日志」',
+              ok: true, started: true, startedAt: manualRound.startedAt, roundId, log: logPath,
+              hint: '后台任务已启动，尚未完成；本页会显示成功或失败结果。',
             })
           }
           if (sub === '/run-status' && req.method === 'GET') {
@@ -682,6 +731,7 @@ export function apply(ctx, config = {}) {
               round: freshState().round,
               busy: roundRunning || collecting,
               lastRunDate: st.lastRunDate || '',
+              lastRun: readLastRun(),
               repliesToday: st.replies,
               quota: quotaSnapshot(cfg),
               nextRunAt,
@@ -800,6 +850,7 @@ export function apply(ctx, config = {}) {
         dirs: { writable: checkDirWritable(tieba.homeDir()) },
         headless: checkHeadless(cfg),
         lastError,
+        lastRun: readLastRun(),
       })
     },
   })
@@ -1319,7 +1370,7 @@ export function apply(ctx, config = {}) {
       roundRunning = true
       const r0 = startRound('chat')
       const logPath = logFile()
-      runRound({ profile: cfg.headlessProfile, dshBin: cfg.dshBin, roundId: r0.id })
+      runModelRound({ profile: cfg.headlessProfile, dshBin: cfg.dshBin, roundId: r0.id })
         .then((r) => log(`聊天触发的一轮结束：ok=${r.ok} code=${r.code ?? '-'}`))
         .catch((e) => log(`聊天触发的一轮出错：${e?.message ?? e}`))
         .finally(() => { roundRunning = false; endRound(r0.id) })
@@ -1338,7 +1389,8 @@ export function apply(ctx, config = {}) {
       const st = freshState()
       return json({
         ok: true, running: roundRunning, collecting, round: st.round || null,
-        repliesToday: st.replies, lastRunDate: st.lastRunDate || '', log: logFile(),
+        repliesToday: st.replies, lastRunDate: st.lastRunDate || '',
+        lastRun: readLastRun(), log: logFile(),
       })
     },
   })
@@ -1682,7 +1734,7 @@ export function apply(ctx, config = {}) {
       const r0 = startRound(`thread:${item.tid}`)
       try {
         log(`按帖固定会话跟进：${item.kw}吧 p/${item.tid}`)
-        const r = await runRound({
+        const r = await runModelRound({
           profile: cfg.headlessProfile, dshBin: cfg.dshBin, roundId: r0.id,
           threadId: item.tid, threadKw: item.kw, threadTitle: item.title,
         })
@@ -1735,7 +1787,7 @@ export function apply(ctx, config = {}) {
       roundRunning = true
       const r0 = startRound(`owner:${item.tid}`)
       try {
-        const r = await runRound({
+        const r = await runModelRound({
           profile: cfg.headlessProfile, dshBin: cfg.dshBin, roundId: r0.id,
           threadId: cfg.threadSessions !== false ? item.tid : '',
           threadKw: item.kw, threadTitle: item.title,
@@ -1795,7 +1847,7 @@ export function apply(ctx, config = {}) {
     try {
       sched.lastRunAt = Date.now(); writeSchedule(sched)
       log(`自动跑一轮：mode=${cfg.intervalEnabled ? `interval(${cfg.intervalMin}m)` : (cfg.peakValley ? 'peakValley' : 'daily')} profile=${cfg.headlessProfile}`)
-      const r = await runRound({ profile: cfg.headlessProfile, dshBin: cfg.dshBin, roundId: r0.id })
+      const r = await runModelRound({ profile: cfg.headlessProfile, dshBin: cfg.dshBin, roundId: r0.id })
       if (r.ok) { const s2 = freshState(); s2.lastRunDate = today(); s2.round = null; writeState(s2); log('一轮跑成功了') }
       else { endRound() }
       log(`一轮结束：ok=${r.ok} code=${r.code ?? '-'} 日志=${r.log}`)

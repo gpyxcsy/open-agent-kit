@@ -29,6 +29,55 @@ window.__ModuleLoader__.load({
       body: JSON.stringify(body || {}),
     }))
 
+    // Pure state transitions stay inside the client factory; no shared DSH model state.
+    const runTime = (value) => Number(value) || Date.parse(value) || 0
+    const runResultKey = (result) => result && result.finishedAt
+      ? `${result.startedAt || ''}:${result.finishedAt}:${result.ok}` : ''
+    const beginRunFeedback = (previous, response, prefix = '', collectionOk = true) => ({
+      phase: 'pending',
+      startedAt: runTime(response.startedAt || (response.round && response.round.startedAt)),
+      resultKey: previous.resultKey || '', prefix, collectionOk,
+    })
+    const advanceRunFeedback = (previous, snapshot) => {
+      if (!snapshot || snapshot.ok === false) return previous
+      const startedAt = runTime(snapshot.round && snapshot.round.startedAt)
+      const result = snapshot.lastRun
+      const resultKey = runResultKey(result)
+      // Collection has its own live badge and does not produce a model lastRun.
+      if (snapshot.collecting && !snapshot.running) return previous
+      if (snapshot.running || snapshot.busy) {
+        if (startedAt && startedAt < (previous.startedAt || 0)) return previous
+        const phase = snapshot.collecting ? 'collecting' : 'running'
+        if (phase === previous.phase && (!startedAt || startedAt === previous.startedAt)) return previous
+        const context = startedAt > (previous.startedAt || 0) ? { resultKey: previous.resultKey || '' } : previous
+        return { ...context, phase, startedAt: startedAt || previous.startedAt || 0 }
+      }
+      // An old persisted result must never complete a newer accepted/running round.
+      if (resultKey && resultKey !== previous.resultKey
+        && (typeof result.ok === 'boolean')
+        && runTime(result.startedAt) >= (previous.startedAt || 0)) {
+        return { ...previous, phase: result.ok ? 'completed' : 'failed',
+          startedAt: runTime(result.startedAt), resultKey, result }
+      }
+      return previous
+    }
+    const runFeedbackMessage = (feedback) => {
+      const prefix = feedback.prefix ? feedback.prefix + '\n\n' : ''
+      if (feedback.phase === 'pending' || feedback.phase === 'running' || feedback.phase === 'collecting') {
+        return { tone: 'info', ok: null, text: prefix + (feedback.phase === 'collecting'
+          ? '采集中，尚未完成。' : '模型轮已在后台启动，尚未完成；正在等待运行结果。') }
+      }
+      const result = feedback.result
+      if (!result) return null
+      const model = result.model && result.model.model
+        ? `\n本轮模型：${result.model.provider || '?'} / ${result.model.model}` : ''
+      const code = result.code == null ? '' : `（退出码 ${result.code}）`
+      return feedback.phase === 'failed'
+        ? { tone: 'err', ok: false, text: prefix + '模型轮失败' + code + '：' + (result.error || '后台执行失败，请查看运行日志') + model }
+        : { tone: feedback.collectionOk === false ? 'err' : 'ok', ok: feedback.collectionOk !== false,
+          text: prefix + '模型轮已完成。' + model }
+    }
+
     const CSS = `
       .tb {
         --tb-bg: #f4f7fb;
@@ -93,6 +142,11 @@ window.__ModuleLoader__.load({
         background: rgba(254, 242, 242, 0.96);
         border: 1px solid var(--tb-err-border);
         color: var(--tb-err);
+      }
+      .tb-toast.info, .tb-msg.info {
+        background: var(--tb-primary-soft);
+        border: 1px solid var(--tb-primary-border);
+        color: var(--tb-primary);
       }
       .tb-toast-close {
         border: 0;
@@ -898,6 +952,24 @@ window.__ModuleLoader__.load({
       const [report, setReport] = React.useState(null)
       const [diary, setDiary] = React.useState(null)
       const [availableModels, setAvailableModels] = React.useState([])
+      const [modelsError, setModelsError] = React.useState('')
+      const [runFeedback, setRunFeedback] = React.useState({ phase: 'idle', resultKey: '' })
+      const runFeedbackRef = React.useRef(runFeedback)
+      const runRequestRef = React.useRef(0)
+      const updateRunFeedback = (next) => {
+        runFeedbackRef.current = next
+        setRunFeedback(next)
+      }
+      const launchRun = async () => {
+        runRequestRef.current++
+        try { return await jpost('/run-headless', {}) }
+        finally { runRequestRef.current++ }
+      }
+      const acceptRun = (response, prefix = '', collectionOk = true) => {
+        if (!response.started) throw new Error(response.error || '模型轮未启动')
+        updateRunFeedback(beginRunFeedback(runFeedbackRef.current, response, prefix, collectionOk))
+        setMsg(runFeedbackMessage(runFeedbackRef.current))
+      }
       const [runLog, setRunLog] = React.useState(null)
       const [health, setHealth] = React.useState(null)
       const [proposals, setProposals] = React.useState([])
@@ -958,8 +1030,13 @@ window.__ModuleLoader__.load({
       const loadModels = React.useCallback(async () => {
         try {
           const r = await jget('/models')
-          if (r && Array.isArray(r.models)) setAvailableModels(r.models)
-        } catch { /* ignore */ }
+          if (!r || r.ok === false || !Array.isArray(r.models)) throw new Error((r && r.error) || '模型列表不可用')
+          setAvailableModels(r.models)
+          setModelsError(r.models.length ? '' : 'Web 模型列表为空，请检查此插件所在 Web 配置的模型。')
+        } catch (e) {
+          setAvailableModels([])
+          setModelsError('读取 Web 模型列表失败：' + String(e.message || e))
+        }
       }, [])
       React.useEffect(() => { loadModels() }, [loadModels])
 
@@ -1022,15 +1099,31 @@ window.__ModuleLoader__.load({
       React.useEffect(() => {
         let alive = true
         let n = 0
+        let polling = false
         const tick = async () => {
+          if (polling) return
+          polling = true
+          const request = runRequestRef.current
           try {
             const st = await jget('/run-status')
-            if (alive) setLive(st)
+            if (alive && request % 2 === 0 && request === runRequestRef.current) {
+              setLive(st)
+              const previous = runFeedbackRef.current
+              const next = advanceRunFeedback(previous, st)
+              if (next !== previous) {
+                updateRunFeedback(next)
+                setMsg(runFeedbackMessage(next))
+              }
+            }
             if (n++ % 5 === 0) {
               const s2 = await jget('/status')
               if (alive && s2 && s2.cfg) { setStatus(s2); setCfg((cur) => cur || s2.cfg) }
             }
-          } catch { /* 等接口 */ }
+          } catch (e) {
+            if (alive && request === runRequestRef.current && ['pending', 'running', 'collecting'].includes(runFeedbackRef.current.phase)) {
+              setMsg({ tone: 'info', ok: null, text: '暂时无法读取运行结果，尚未确认完成；将继续轮询。\n' + String(e.message || e) })
+            }
+          } finally { polling = false }
         }
         tick(); const t = setInterval(tick, 3000)
         return () => { alive = false; clearInterval(t) }
@@ -1089,30 +1182,34 @@ window.__ModuleLoader__.load({
       }
 
       const runRound = async () => {
-        setBusy(true); setMsg({ ok: true, text: '采集中…（每读一个贴约 1 秒）' })
+        setBusy(true); setMsg({ tone: 'info', ok: null, text: '采集中…（每读一个贴约 1 秒，尚未完成）' })
         try {
           const r = await jpost('/run', {})
-          const lines = (r.bars || []).map((b) => b.error
+          if (r.ok === false) throw new Error(r.error || '采集失败')
+          const bars = r.bars || []
+          const lines = bars.map((b) => b.error
             ? '✗ ' + b.kw + '：' + b.error
             : '✓ ' + b.kw + '：读到 ' + b.read + ' 个贴（新帖 ' + b.fresh + ' 个）')
-          let tail = ''
+          const collectionOk = bars.every((b) => !b.error)
+          const summary = lines.join('\n') || '没有可采集的吧'
           const c = cfg || {}
           if (c.autoReply && (c.replyPerRound ?? 1) > 0) {
-            setMsg({ ok: true, text: lines.join('\n') + '\n\n接着让模型跑一轮…' })
-            const rr = await jpost('/run-headless', {})
-            tail = '\n模型轮：' + (rr.started ? '已在后台启动' : (rr.error || '没启动')) + '（日志见下方自动化卡）'
+            setMsg({ tone: 'info', ok: null, text: summary + '\n\n正在启动模型轮，尚未完成…' })
+            const rr = await launchRun()
+            acceptRun(rr, summary, collectionOk)
+          } else {
+            setMsg({ ok: collectionOk, text: summary + '\n采集已完成。' })
           }
-          setMsg({ ok: (r.bars || []).every((b) => !b.error), text: lines.join('\n') + tail })
           await refresh()
         } catch (e) { setMsg({ ok: false, text: String(e.message || e) }) } finally { setBusy(false) }
       }
 
       const runModel = async () => {
         if (!window.confirm('跑一轮会起一个 headless 子进程，让模型读帖、写日报、按设置回帖，可能要几分钟。现在跑？')) return
-        setBusy(true); setMsg(null)
+        setBusy(true); setMsg({ tone: 'info', ok: null, text: '正在启动模型轮，尚未完成…' })
         try {
-          const r = await jpost('/run-headless', {})
-          setMsg({ ok: !!r.started, text: (r.started ? '模型轮已在后台跑。' : (r.error || '没启动。')) + '\n' + (r.hint || '') })
+          const r = await launchRun()
+          acceptRun(r)
         } catch (e) { setMsg({ ok: false, text: String(e.message || e) }) } finally { setBusy(false) }
       }
 
@@ -1174,7 +1271,11 @@ window.__ModuleLoader__.load({
       }
 
       const c = cfg || { bars: [], readPerRound: 5, replyPerRound: 1, replyPerDay: 3, replyGapSec: 30, requestGapMs: 1200, signHour: 9, runHour: 21 }
-      const running = !!(live && live.busy)
+      const running = !!(live && (live.busy || live.running || live.collecting))
+        || ['pending', 'running', 'collecting'].includes(runFeedback.phase)
+      const runNotice = runFeedbackMessage(runFeedback)
+      const selectedModel = `${c.replyProvider || ''}:${c.replyModel || ''}`
+      const selectedModelAvailable = availableModels.some((m) => `${m.provider}:${m.id}` === selectedModel)
       const hasCookie = !!(status && status.hasCookie)
       const barCount = (c.bars || []).filter(Boolean).length
       const repliesToday = status ? (status.repliesToday || 0) : 0
@@ -1184,7 +1285,7 @@ window.__ModuleLoader__.load({
 
       return h('div', { className: 'tb' }, [
         // ── 顶部即时浮动消息 ──
-        msg ? h('div', { key: 'toast', className: 'tb-toast ' + (msg.ok ? 'ok' : 'err') }, [
+        msg ? h('div', { key: 'toast', className: 'tb-toast ' + (msg.tone || (msg.ok ? 'ok' : 'err')) }, [
           h('span', { key: 'txt' }, msg.text),
           h('button', { key: 'cls', className: 'tb-toast-close', title: '关闭提示', onClick: () => setMsg(null) }, '×'),
         ]) : null,
@@ -1270,6 +1371,9 @@ window.__ModuleLoader__.load({
           ]),
         ]) : null,
 
+        runNotice ? h('div', { key: 'run-result', className: 'tb-msg ' + runNotice.tone,
+          role: runNotice.ok === false ? 'alert' : 'status', style: { marginBottom: 14 } }, runNotice.text) : null,
+
         // ── 最近一次错误（有就显示，能折叠）──
         (status && status.lastError) ? h('details', { key: 'err', className: 'tb-card', style: { borderColor: '#fecaca', background: '#fffafa', marginBottom: 14 } }, [
           h('summary', { key: 's', style: { color: '#b91c1c', fontWeight: 600, cursor: 'pointer' } },
@@ -1328,7 +1432,7 @@ window.__ModuleLoader__.load({
             ]),
             h('textarea', {
               key: 'oa', className: 'tb-ta', style: { minHeight: 54 },
-              placeholder: '例如：\nowner_username\nowner_nickname\n100000001',
+              placeholder: '例如：\n游戏哲学44\n洛克和梅叶\n588663440',
               value: (c.ownerIds || []).join('\n'),
               onChange: (e) => setCfg({ ...c, ownerIds: e.target.value.split(/[\n,，]/) }),
             }),
@@ -1435,7 +1539,7 @@ window.__ModuleLoader__.load({
               running ? h('button', { key: 's', className: 'tb-btn danger-ghost', disabled: busy,
                 onClick: async () => {
                   setBusy(true)
-                  try { const r = await jpost('/run/stop', {}); setMsg({ ok: true, text: r.ok ? '已发送停止信号，本轮结束' : (r.error || '没停掉') }) }
+                  try { const r = await jpost('/run/stop', {}); setMsg({ tone: r.ok ? 'info' : 'err', ok: r.ok ? null : false, text: r.ok ? '已发送停止信号，正在等待本轮结束。' : (r.error || '没停掉') }) }
                   catch (e) { setMsg({ ok: false, text: String(e.message || e) }) }
                   finally { setBusy(false); setTimeout(refresh, 800) }
                 } }, '⏹ 停止本轮') : null,
@@ -1693,27 +1797,41 @@ window.__ModuleLoader__.load({
             h('div', { key: 'model-row', className: 'tb-row', style: { justifyContent: 'space-between', marginTop: 10, marginBottom: 12, padding: '10px 14px', background: '#f8fafc', borderRadius: 8, border: '1px solid #e2e8f0' } }, [
               h('div', { key: 'ml' }, [
                 h('div', { key: 'mt', style: { fontWeight: 600, fontSize: 13, color: '#1e293b' } }, '🤖 自动回帖模型（AI）'),
-                h('div', { key: 'ms', className: 'tb-kv', style: { marginTop: 2 } }, '选择后台巡逻与自动回帖使用的 AI 模型，随时下拉即时切换'),
+                h('div', { key: 'ms', className: 'tb-kv', style: { marginTop: 2 } }, '仅用于贴吧后台巡逻与自动回帖；保存后在下一轮应用。选项来自此 Web 配置，不与主 DSH 共享。'),
               ]),
               h('select', {
                 key: 'msel',
                 className: 'tb-in',
                 style: { width: 'auto', minWidth: 260, fontWeight: 500 },
-                value: `${c.replyProvider || 'vibeai'}:${c.replyModel || 'gpt-6.2-sol'}`,
+                value: selectedModelAvailable ? selectedModel : '',
+                disabled: busy || !availableModels.length,
                 onChange: (e) => {
                   const [p, ...mParts] = e.target.value.split(':')
                   const m = mParts.join(':')
                   save({ replyProvider: p, replyModel: m })
                 },
-              }, availableModels.length ? availableModels.map((m, idx) =>
-                h('option', { key: 'm_' + idx, value: `${m.provider}:${m.id}` },
-                  `${m.name || m.id}（渠道：${m.providerName || m.provider}）`)
-              ) : [
-                h('option', { key: 'm1', value: 'vibeai:gpt-6.2-sol' }, 'gpt-6.2-sol（渠道：vibeai · 默认）'),
-                h('option', { key: 'm2', value: 'vibeai:gpt-6.1-sol' }, 'gpt-6.1-sol（渠道：vibeai）'),
-                h('option', { key: 'm3', value: 'gemini:gemini-4-hydrogen-high-ais' }, 'gemini-4-hydrogen-high-ais（渠道：gemini）'),
-                h('option', { key: 'm4', value: 'gemini:gemini-4-hydrogen-ais' }, 'gemini-4-hydrogen-ais（渠道：gemini）'),
+              }, [
+                !selectedModelAvailable ? h('option', { key: 'unavailable', value: '', disabled: true },
+                  availableModels.length ? '当前配置未出现在 Web 模型列表中，请重新选择' : '模型列表尚不可用') : null,
+                ...availableModels.map((m, idx) =>
+                  h('option', { key: 'm_' + idx, value: `${m.provider}:${m.id}` },
+                    `${m.name || m.id}（渠道：${m.providerName || m.provider}）`)),
               ]),
+              h('div', { key: 'mapping', className: 'tb-kv', style: { flexBasis: '100%' } },
+                '已配置：' + (c.replyProvider || '未设置') + ' / ' + (c.replyModel || '未设置')
+                + '。每轮启动时应用模型映射并校验后台能力；结果以上方运行反馈和日志为准。'),
+              modelsError ? h('div', { key: 'merr', className: 'tb-msg err', role: 'alert', style: { flexBasis: '100%' } }, modelsError) : null,
+              h('button', { key: 'reload-models', className: 'tb-btn ghost sm', disabled: busy, onClick: loadModels }, '刷新模型列表'),
+              h('button', { key: 'check-model', className: 'tb-btn ghost sm', disabled: busy, onClick: async () => {
+                setBusy(true)
+                try {
+                  const result = await jpost('/model-check', {})
+                  setMsg({ ok: result.ok === true, text: result.ok
+                    ? '后台模型映射检查通过。渠道、模型和凭据引用可用；此检查不调用模型、不发送帖子。'
+                    : result.error || '后台模型映射检查失败' })
+                } catch (e) { setMsg({ ok: false, text: '检查失败，请稍后重试。' }) }
+                finally { setBusy(false) }
+              } }, '检查后台模型映射'),
             ]),
             h(Sw, { key: 'q', on: c.answerQuestions !== false, onChange: (v) => save({ answerQuestions: v }),
               text: '允许解答别人的疑问（关掉则只接话 / 共鸣 / 玩梗）' }),
@@ -1876,7 +1994,7 @@ window.__ModuleLoader__.load({
                 `会话映射：巡逻专席 ${status.sessions.patrolSessionId ? '已绑定' : '待建立'} · 已绑定帖子专楼 ${Object.keys(status.sessions.threads || {}).length} 个`
               ) : null,
               h('div', { key: 'r', className: 'tb-row', style: { marginBottom: 0 } }, [
-                h('button', { key: 'r', className: 'tb-btn soft sm', disabled: busy, onClick: runModel }, '🤖 现在跑一轮（模型）'),
+                h('button', { key: 'r', className: 'tb-btn soft sm', disabled: busy || running, onClick: runModel }, '🤖 现在跑一轮（模型）'),
                 h('button', { key: 'l', className: 'tb-btn ghost sm', disabled: busy, onClick: showLog }, '📋 看运行日志'),
                 h('button', { key: 'rs', className: 'tb-btn ghost sm', disabled: busy, onClick: async () => {
                   if (!window.confirm('清空当前贴吧绑定的巡逻会话与帖子专楼映射并删除对应后台历史会话？')) return

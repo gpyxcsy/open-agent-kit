@@ -38,11 +38,14 @@ const frontMatter = /^(?:\uFEFF)?---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/u;
 const personaBody = (raw) => raw.replace(frontMatter, '').trim();
 const versionOf = (text) => createHash('sha256').update(text).digest('hex');
 
+const REASONING_EFFORTS = ['', 'low', 'medium', 'high'];
+
 function safeModelConfig(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
   const out = {};
   if (typeof raw.baseUrl === 'string' && raw.baseUrl.trim()) out.baseUrl = raw.baseUrl.trim();
   if (typeof raw.modelId === 'string' && raw.modelId.trim()) out.modelId = raw.modelId.trim();
+  if (REASONING_EFFORTS.includes(raw.reasoningEffort)) out.reasoningEffort = raw.reasoningEffort;
   if (typeof raw.temperature === 'number' && Number.isFinite(raw.temperature) && raw.temperature >= 0 && raw.temperature <= 2) {
     out.temperature = raw.temperature;
   }
@@ -154,6 +157,7 @@ export async function startOakQQ({ socketPath, adminSocketPath, adminGid = proce
         apiKey: key,
         defaultTemperature: liveModelConfig.temperature,
         defaultMaxTokens: liveModelConfig.maxTokens,
+        reasoningEffort: liveModelConfig.reasoningEffort,
       });
       modelMode = 'independent';
       modelId = liveModelConfig.modelId;
@@ -163,7 +167,7 @@ export async function startOakQQ({ socketPath, adminSocketPath, adminGid = proce
       modelId = liveModelConfig.modelId || '';
     }
   };
-  if (liveModelConfig.baseUrl && liveModelConfig.modelId && resolveKey().key && !ask) refreshLiveModel();
+  if (liveModelConfig.baseUrl && liveModelConfig.modelId && resolveKey().key) refreshLiveModel();
   const publicModelInfo = () => {
     const { key, source } = resolveKey();
     return {
@@ -171,6 +175,8 @@ export async function startOakQQ({ socketPath, adminSocketPath, adminGid = proce
       modelId: liveModelConfig.modelId || modelId || '',
       temperature: liveModelConfig.temperature ?? 0.2,
       maxTokens: liveModelConfig.maxTokens ?? 1200,
+      reasoningEffort: liveModelConfig.reasoningEffort ?? '',
+      reasoningEfforts: REASONING_EFFORTS,
       hasApiKey: Boolean(key || customAsk),
       keySource: key ? source : (customAsk ? 'injected' : 'none'),
       modelMode,
@@ -328,6 +334,8 @@ export async function startOakQQ({ socketPath, adminSocketPath, adminGid = proce
             const nextModelId = typeof args.modelId === 'string' ? args.modelId.trim() : liveModelConfig.modelId || '';
             const temperature = args.temperature === undefined || args.temperature === '' ? (liveModelConfig.temperature ?? 0.2) : Number(args.temperature);
             const maxTokens = args.maxTokens === undefined || args.maxTokens === '' ? (liveModelConfig.maxTokens ?? 1200) : Number(args.maxTokens);
+            const reasoningEffort = args.reasoningEffort === undefined ? (liveModelConfig.reasoningEffort ?? '') : args.reasoningEffort;
+            if (!REASONING_EFFORTS.includes(reasoningEffort)) throw new Error('不支持的 reasoningEffort 档位');
             if (!baseUrl || !nextModelId) throw new Error('请填写中转站地址（Base URL）与模型 ID');
             if (!Number.isFinite(temperature) || temperature < 0 || temperature > 2) throw new Error('temperature 须在 0 到 2 之间');
             if (!Number.isInteger(maxTokens) || maxTokens < 200 || maxTokens > 8192) throw new Error('maxTokens 须为 200 到 8192 的整数');
@@ -340,9 +348,9 @@ export async function startOakQQ({ socketPath, adminSocketPath, adminGid = proce
             if (!effectiveKey) throw new Error('请提供 API 密钥，或确保服务已挂载系统凭据');
             // Validate URL and build client before persisting
             const candidate = extractionModel({ baseUrl, model: nextModelId, apiKey: effectiveKey,
-              defaultTemperature: temperature, defaultMaxTokens: maxTokens });
+              defaultTemperature: temperature, defaultMaxTokens: maxTokens, reasoningEffort });
             const cfg = readStoredConfig();
-            liveModelConfig = { baseUrl, modelId: nextModelId, temperature, maxTokens };
+            liveModelConfig = { baseUrl, modelId: nextModelId, temperature, maxTokens, reasoningEffort };
             cfg.model = liveModelConfig;
             atomicWrite(join(dataDir, 'config.json'), JSON.stringify(cfg, null, 2) + '\n');
             customAsk = candidate;
@@ -414,7 +422,8 @@ export async function startOakQQ({ socketPath, adminSocketPath, adminGid = proce
   } };
 }
 
-export function extractionModel({ baseUrl, model, apiKey, defaultTemperature, defaultMaxTokens }) {
+export function extractionModel({ baseUrl, model, apiKey, defaultTemperature, defaultMaxTokens, reasoningEffort = '' }) {
+  if (!REASONING_EFFORTS.includes(reasoningEffort)) throw new Error('不支持的 reasoningEffort 档位');
   if (!baseUrl || !model || !apiKey) return undefined;
   const url = URL.parse(`${baseUrl.replace(/\/+$/, '')}/chat/completions`);
   if (!url || url.username || url.password || (url.protocol !== 'https:'
@@ -428,6 +437,7 @@ export function extractionModel({ baseUrl, model, apiKey, defaultTemperature, de
       method: 'POST', redirect: 'error', signal: AbortSignal.timeout(60_000),
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
       body: JSON.stringify({ model, max_tokens: resolvedMax, ...(resolvedTemp === undefined ? {} : { temperature: resolvedTemp }),
+        ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
         messages: [{ role: 'system', content: system }, { role: 'user', content: text }] }),
     }).catch(() => { throw new Error('OAK channel model request failed'); });
     if (!response.ok) throw new Error(`OAK channel model HTTP ${response.status}`);

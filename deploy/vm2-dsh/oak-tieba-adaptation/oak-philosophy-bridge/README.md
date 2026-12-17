@@ -8,6 +8,6 @@
 
 普通回复校验包括插件可能追加的 @ 昵称；图片被拒绝。@ 回复必须先调用 tieba_mentions，门禁从真实只读结果缓存确认 tid 和吧名。同帖上限跨日保留，每日总量按东八区零点重置。更低的 replyPerDay 仍然生效。
 
-独立 Web 入口 https://oak.example.local/tieba-dsh/ ，统一 Authelia 管理员密码登录。Caddy 对 tieba 页面与插件 API 对称改写独立 Cookie 前缀，Path=/、Secure；本机仅需浏览器与已信任的 VM135 Caddy CA，无 SSH 隧道。
+独立 Web 入口 https://portal.example.invalid/tieba-dsh/ ，统一 Authelia 管理员密码登录。Caddy 对 tieba 页面与插件 API 对称改写独立 Cookie 前缀，Path=/、Secure；本机仅需浏览器与已信任的网关 CA，无 SSH 隧道。
 
 离线验证：在父目录运行 `python test_public_mcp.py` 和 `node --test test_policy.mjs`。无真实贴吧发送测试，发送开关维持关闭。

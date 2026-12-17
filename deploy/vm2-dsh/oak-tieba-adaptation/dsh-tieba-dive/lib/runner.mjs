@@ -20,6 +20,7 @@ import { fileURLToPath } from 'node:url'
 import { homeDir } from './tieba.js'
 import { localToday } from './time.mjs'
 import { capabilitySection } from './integrations.mjs'
+import { publicRunError } from './run-result.mjs'
 
 const lockFile = () => path.join(homeDir(), 'round.lock')
 const sessionsMapFile = () => path.join(homeDir(), 'sessions.json')
@@ -212,7 +213,7 @@ function dutyPrompt() {
  * 默认复用固定巡逻专属会话（patrolSessionId）；若传 threadId，则复用/创建该帖子专属会话（方案B）。
  */
 export function runRound({ profile = 'headless', dshBin = '', timeoutMs = 20 * 60_000, roundId = '',
-  threadId = '', threadKw = '', threadTitle = '', customPrompt = '', reuseSession = true } = {}) {
+  threadId = '', threadKw = '', threadTitle = '', customPrompt = '', reuseSession = true, modelPatch = '' } = {}) {
   const smap = readSessionMap()
   const isThreadMode = Boolean(threadId)
   const existingId = reuseSession
@@ -226,10 +227,10 @@ export function runRound({ profile = 'headless', dshBin = '', timeoutMs = 20 * 6
     prompt = customPrompt
   } else if (isThreadMode) {
     prompt = existingId
-      ? `【帖子跟进 · ${threadKw}吧 · p/${threadId}】继续处理本帖新评论或追问（先 tieba_replyme / tieba_mentions / tieba_sub_replies 查看最新动态，核对原文后回复）。`
+      ? `【帖子跟进 · ${threadKw}吧 · p/${threadId}】继续处理本帖新评论或追问（先 tieba_replyme / tieba_mentions / tieba_sub_replies 查看最新动态；若遇到质疑或反驳，先查哲学知识库与记忆核对原文论据到底谁正确，不随便认错或轻易让步）。`
       : [
           `【贴吧专楼 · ${threadKw}吧 · p/${threadId}】${threadTitle || '帖子跟进'}`,
-          `这是帖子 p/${threadId} 的专属会话。请先调用 tieba_settings、tieba_mentions、tieba_replyme 与 tieba_thread({tid: "${threadId}"}) 读全当前楼层与新评论，再按人设要求核对原文并回复（无需写日报）。`,
+          `这是帖子 p/${threadId} 的专属会话。请先调用 tieba_settings、tieba_mentions、tieba_replyme 与 tieba_thread({tid: "${threadId}"}) 读全当前楼层与新评论，遇到质疑或反驳先查哲学知识库原文论据判断是非、不轻易认错，再按人设要求回复（无需写日报）。`,
           capabilitySection(),
         ].join('\n')
   } else if (existingId) {
@@ -252,8 +253,9 @@ export function runRound({ profile = 'headless', dshBin = '', timeoutMs = 20 * 6
   }
 
   let bin = resolveDshBin(dshBin || process.env.DSH_BIN || '')
-  const extraFlags = existingId ? ['--session-id', existingId, '--json'] : ['--json']
-  let args = [profile, ...extraFlags, prompt]
+  // Bootstrap flags must precede session flags; otherwise rc.5 forwards --patch to the headless parser.
+  const extraFlags = ['--profile', profile, ...(modelPatch ? ['--patch', modelPatch] : []), ...(existingId ? ['--session-id', existingId] : []), '--json']
+  let args = [...extraFlags, prompt]
 
   if (process.platform === 'win32') {
     const pf = path.join(logsDir(), `prompt-${Date.now()}.md`)
@@ -262,11 +264,11 @@ export function runRound({ profile = 'headless', dshBin = '', timeoutMs = 20 * 6
     const instruction = `读取文件 ${pf} ，严格按那里的说明完成这一轮。`
     const q = (v) => '"' + String(v).replace(/"/g, '""') + '"'
     if (/\.(cmd|bat)$/i.test(bin) || !path.extname(bin)) {
-      const sidPart = existingId ? ` --session-id ${q(existingId)}` : ''
-      bin = `${q(bin)} ${q(profile)}${sidPart} --json ${q(instruction)}`
+      const flagPart = extraFlags.map(q).join(' ')
+      bin = `${q(bin)} ${flagPart} ${q(instruction)}`
       args = []
     } else {
-      args = [profile, ...extraFlags, instruction]
+      args = [...extraFlags, instruction]
     }
   }
   const spawnAt = Date.now()
@@ -292,10 +294,19 @@ export function runRound({ profile = 'headless', dshBin = '', timeoutMs = 20 * 6
     } catch (e) {
       fs.writeSync(fd, `spawn 失败：${e.message}\n`)
       fs.closeSync(fd)
-      return resolve({ ok: false, code: -1, log: f, error: e.message })
+      releaseLock()
+      return resolve({ ok: false, code: -1, log: f, errorCode: 'SPAWN_FAILED', error: publicRunError('SPAWN_FAILED') })
     }
 
     let timedOut = false
+    let errorCode = ''
+    let stderrTail = ''
+    const captureError = (text) => {
+      const hit = String(text).match(/(?:dsh:\s*|\b)(NO_ADAPTER|MISSING_CREDENTIAL|MODEL_SWITCH_COMPACTION_FAILED|TIMEOUT|RATE_LIMIT|SERVER|TRANSPORT)\b/)
+      if (hit) errorCode = hit[1]
+      if (/unknown option|unrecognized option/i.test(String(text))) errorCode = 'CLI_ARGUMENT'
+      if (/already owned by an active write handle|session "[^"]+" is live in this process/i.test(String(text))) errorCode = 'SESSION_LOCKED'
+    }
     let capturedSessionId = existingId
     let lineBuf = ''
     const timer = setTimeout(() => {
@@ -327,6 +338,7 @@ export function runRound({ profile = 'headless', dshBin = '', timeoutMs = 20 * 6
             } else if (ev.type === 'final' && ev.text) {
               fs.writeSync(fd, `${ev.text}\n`)
             } else if (ev.type === 'error' && ev.message) {
+              captureError(ev.message)
               fs.writeSync(fd, `[error] ${ev.message}\n`)
             }
             continue
@@ -337,19 +349,20 @@ export function runRound({ profile = 'headless', dshBin = '', timeoutMs = 20 * 6
     }
 
     child.stdout.on('data', (d) => { try { handleStdout(d) } catch { /* 盘满 */ } })
-    child.stderr.on('data', (d) => { try { fs.writeSync(fd, d) } catch { /* 盘满 */ } })
+    child.stderr.on('data', (d) => { stderrTail = (stderrTail + d.toString('utf8')).slice(-4096); captureError(stderrTail); try { fs.writeSync(fd, d) } catch { /* 盘满 */ } })
     child.on('error', (e) => {
       clearTimeout(timer)
       try { fs.writeSync(fd, `子进程错误：${e.message}\n`) } catch { /* ignore */ }
       try { fs.closeSync(fd) } catch { /* ignore */ }
-      resolve({ ok: false, code: -1, log: f, error: e.message })
+      releaseLock()
+      resolve({ ok: false, code: -1, log: f, errorCode: 'SPAWN_FAILED', error: publicRunError('SPAWN_FAILED') })
     })
     child.on('exit', () => { current = null })
     child.on('close', async (code) => {
       clearTimeout(timer)
       if (lineBuf.trim()) { try { fs.writeSync(fd, lineBuf + '\n') } catch { /* ignore */ } }
-      // 若复用固定会话失败（如会话损坏/不存在），自动清空映射让下一轮重建唯一会话
-      if (code !== 0 && existingId && !isThreadMode) {
+      // 若复用固定会话失败（如会话损坏/不存在/被浏览器占锁），自动清空映射让下一轮重建唯一会话
+      if (code !== 0 && existingId && !isThreadMode && (!errorCode || errorCode === 'SESSION_LOCKED')) {
         try {
           const curMap = readSessionMap()
           if (curMap.patrolSessionId === existingId) {
@@ -363,7 +376,8 @@ export function runRound({ profile = 'headless', dshBin = '', timeoutMs = 20 * 6
       current = null
       releaseLock()
       if (!timedOut) await waitHeartbeatDone(spawnAt, deadline, roundId)
-      resolve({ ok: code === 0 && !timedOut, code, log: f, timedOut, sessionId: capturedSessionId })
+      resolve({ ok: code === 0 && !timedOut, code, log: f, timedOut, sessionId: capturedSessionId,
+        errorCode, error: code === 0 && !timedOut ? '' : publicRunError(errorCode, timedOut) })
     })
   })
 }

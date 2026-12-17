@@ -12,8 +12,10 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 
@@ -62,33 +64,81 @@ def read_disks(paths):
     return rows
 
 
-def check_units(units):
+def check_units(units, *, keys=None, label=''):
     bad = []
     for u in units:
         if not u:
             continue
-        res = subprocess.run(['systemctl', 'is-active', u], capture_output=True, text=True)
-        state = res.stdout.strip() or 'unknown'
+        try:
+            res = subprocess.run(['systemctl', 'is-active', u], capture_output=True, text=True, timeout=5)
+            state = res.stdout.strip() or 'unknown'
+        except subprocess.TimeoutExpired:
+            state = 'timeout'
         if state != 'active':
             bad.append(f'{u}={state}')
+            if keys is not None:
+                keys.append(f'unit:{label}:{u}')
     return bad
 
 
-def check_urls(urls):
+class _SameOriginRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Keep a probe's bearer token from following a cross-origin redirect."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        def origin(url):
+            parts = urllib.parse.urlsplit(url)
+            return parts.scheme, parts.hostname, parts.port or (443 if parts.scheme == 'https' else 80)
+
+        if origin(req.full_url) != origin(newurl):
+            raise urllib.error.HTTPError(req.full_url, code, 'Cross-origin authenticated redirect refused', headers, fp)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def check_urls(urls, bearer_env=None, *, keys=None, label=''):
+    """Probe URLs; ENVNAME@http(s)://... overrides the default bearer env name.
+
+    --bearer-env / OAK_WATCHDOG_BEARER_ENV applies to plain URL entries.
+    Tokens are read only from the environment and never included in diagnostics.
+    """
     bad = []
-    for u in urls:
-        if not u:
+    default_env = bearer_env if bearer_env is not None else os.environ.get('OAK_WATCHDOG_BEARER_ENV', '')
+    for spec in urls:
+        if not spec:
             continue
+        u = spec
+        env_name = default_env
+        if not spec.startswith(('http://', 'https://')):
+            prefix, separator, candidate = spec.partition('@')
+            if separator and candidate.startswith(('http://', 'https://')):
+                env_name, u = prefix, candidate
         try:
-            with urllib.request.urlopen(u, timeout=4) as r:
+            headers = {}
+            if env_name:
+                token = os.environ.get(env_name)
+                if not token:
+                    bad.append(f'{u} (bearer environment variable {env_name} is missing or empty)')
+                    if keys is not None:
+                        keys.append(f'url:{label}:{u}')
+                    continue
+                headers['Authorization'] = f'Bearer {token}'
+            req = urllib.request.Request(u, headers=headers)
+            open_url = (urllib.request.build_opener(_SameOriginRedirectHandler()).open
+                        if headers else urllib.request.urlopen)
+            with open_url(req, timeout=4) as r:
                 if r.status >= 400:
                     bad.append(f'{u} HTTP {r.status}')
+                else:
+                    continue
+        except urllib.error.HTTPError as e:
+            bad.append(f'{u} HTTP {e.code}')
         except Exception as e:
             bad.append(f'{u} ({type(e).__name__})')
+        if keys is not None:
+            keys.append(f'url:{label}:{u}')
     return bad
 
 
-def check_remote_hosts(specs):
+def check_remote_hosts(specs, *, keys=None):
     """specs: list of 'label|ssh_target|port|paths_csv|urls_csv'"""
     alerts = []
     summaries = []
@@ -123,15 +173,19 @@ def check_remote_hosts(specs):
             res = subprocess.run(cmd, input=remote_py, capture_output=True, text=True, timeout=15)
             if res.returncode != 0:
                 alerts.append(f'[{label}] SSH 巡检失败 (rc={res.returncode})')
+                if keys is not None:
+                    keys.append(f'remote:{label}:{target}:{port}')
                 continue
             data = json.loads(res.stdout.strip())
             summaries.append((label, data))
         except Exception as e:
             alerts.append(f'[{label}] 巡检异常: {type(e).__name__}')
+            if keys is not None:
+                keys.append(f'remote:{label}:{target}:{port}')
     return alerts, summaries
 
 
-def check_metrics_urls(specs):
+def check_metrics_urls(specs, *, keys=None):
     """specs: list of 'label|http://host:port/' returning json {mem_pct, avail_mb, swap_pct, disk_pct, free_gb, bad_containers}"""
     alerts = []
     summaries = []
@@ -149,10 +203,31 @@ def check_metrics_urls(specs):
                 'swap_pct': data.get('swap_pct', 0),
                 'disks': [{'path': '/', 'used_pct': data.get('disk_pct', 0), 'free_gb': data.get('free_gb', 0)}],
                 'bad_urls': [f"容器异常:{','.join(data['bad_containers'])}"] if data.get('bad_containers') else [],
+                'bad_url_keys': [f'container:{label}:{name}' for name in (data.get('bad_containers') or [])],
             }))
         except Exception as e:
             alerts.append(f'[{label}] 指标拉取失败: {type(e).__name__}')
+            if keys is not None:
+                keys.append(f'metrics:{label}')
     return alerts, summaries
+
+
+def write_state(path, state):
+    """Replace a complete JSON snapshot atomically on the same filesystem."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=path.parent,
+                                         prefix=f'.{path.name}.', suffix='.tmp', delete=False) as stream:
+            temp_path = Path(stream.name)
+            json.dump(state, stream, ensure_ascii=False)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temp_path, path)
+    finally:
+        if temp_path is not None:
+            temp_path.unlink(missing_ok=True)
 
 
 def send_qq(text, *, owner_qq, napcat_cfg_path='/var/lib/napcat/config/onebot11.example.json'):
@@ -219,7 +294,10 @@ def main():
     p.add_argument('--mem-threshold', type=float, default=90.0)
     p.add_argument('--swap-threshold', type=float, default=85.0)
     p.add_argument('--units', default='')
-    p.add_argument('--urls', default='')
+    p.add_argument('--urls', default='', help='Comma-separated URLs or ENVNAME@http(s)://... entries')
+    p.add_argument('--bearer-env', default=None,
+                   help='Environment variable containing the bearer token for plain --urls entries '
+                        '(default: OAK_WATCHDOG_BEARER_ENV)')
     p.add_argument('--remote', action='append', default=[])
     p.add_argument('--metrics-url', action='append', default=[])
     p.add_argument('--channel', choices=['qq', 'feishu', 'none'], default='none')
@@ -236,10 +314,12 @@ def main():
 
     mem = read_meminfo()
     disks = read_disks([x.strip() for x in args.disk_paths.split(',') if x.strip()])
-    bad_units = check_units([x.strip() for x in args.units.split(',') if x.strip()])
-    bad_urls = check_urls([x.strip() for x in args.urls.split(',') if x.strip()])
-    rem_alerts, rem_summaries = check_remote_hosts(args.remote)
-    m_alerts, m_summaries = check_metrics_urls(args.metrics_url)
+    keys = []
+    bad_units = check_units([x.strip() for x in args.units.split(',') if x.strip()], keys=keys, label=args.label)
+    bad_urls = check_urls([x.strip() for x in args.urls.split(',') if x.strip()], args.bearer_env,
+                          keys=keys, label=args.label)
+    rem_alerts, rem_summaries = check_remote_hosts(args.remote, keys=keys)
+    m_alerts, m_summaries = check_metrics_urls(args.metrics_url, keys=keys)
     rem_alerts.extend(m_alerts)
     rem_summaries.extend(m_summaries)
 
@@ -247,10 +327,13 @@ def main():
     for d in disks:
         if d['used_pct'] >= args.disk_threshold or d['free_gb'] <= args.min_free_gb:
             alerts.append(f"[{args.label}] 磁盘告警 {d['path']} 已用 {d['used_pct']}%（仅剩 {d['free_gb']} GB）")
+            keys.append(f"disk:{args.label}:{d['path']}")
     if mem['mem_used_pct'] >= args.mem_threshold:
         alerts.append(f"[{args.label}] 内存告警 已用 {mem['mem_used_pct']}%（可用 {mem['mem_avail_mb']} MB / {mem['mem_total_mb']} MB）")
+        keys.append(f'mem:{args.label}')
     if mem['swap_total_mb'] > 0 and mem['swap_used_pct'] >= args.swap_threshold:
         alerts.append(f"[{args.label}] Swap 告警 已用 {mem['swap_used_pct']}%")
+        keys.append(f'swap:{args.label}')
     if bad_units:
         alerts.append(f"[{args.label}] 服务异常: {', '.join(bad_units)}")
     if bad_urls:
@@ -261,13 +344,18 @@ def main():
         for d in rdata.get('disks', []):
             if d['used_pct'] >= args.disk_threshold or d['free_gb'] <= args.min_free_gb:
                 alerts.append(f"[{rlabel}] 磁盘告警 {d['path']} 已用 {d['used_pct']}%（仅剩 {d['free_gb']} GB）")
+                keys.append(f"disk:{rlabel}:{d['path']}")
         if rdata.get('mem_pct', 0) >= args.mem_threshold:
             alerts.append(f"[{rlabel}] 内存告警 已用 {rdata['mem_pct']}%（可用 {rdata['avail_mb']} MB）")
+            keys.append(f'mem:{rlabel}')
         if rdata.get('swap_pct', 0) >= args.swap_threshold:
             alerts.append(f"[{rlabel}] Swap 告警 已用 {rdata['swap_pct']}%")
+            keys.append(f'swap:{rlabel}')
         if rdata.get('bad_urls'):
             alerts.append(f"[{rlabel}] 接口异常: {', '.join(rdata['bad_urls'])}")
+            keys.extend(rdata.get('bad_url_keys', [f'url:{rlabel}:{url}' for url in rdata['bad_urls']]))
 
+    keys = sorted(set(keys))
     now = time.time()
     state_p = Path(args.state_file)
     try:
@@ -281,6 +369,7 @@ def main():
         rds = ' '.join(f"{d['path']} {d['used_pct']}% (剩{d['free_gb']}G)" for d in rdata.get('disks', []))
         rem_lines.append(f"- {rlabel}: 内存已用 {rdata['mem_pct']}% (剩 {rdata['avail_mb']}MB), Swap {rdata['swap_pct']}%, 磁盘 {rds}")
 
+    recovering = not alerts and bool(prev.get('keys') or prev.get('sig')) and not args.test_alert
     if args.test_alert:
         msg = (
             f"【系统资源监控自检 · {args.label}】\n"
@@ -290,8 +379,9 @@ def main():
             + f"告警阈值：磁盘 ≥{args.disk_threshold}% 或剩余 ≤{args.min_free_gb}G，内存 ≥{args.mem_threshold}%，Swap ≥{args.swap_threshold}%。"
         )
     elif alerts:
-        sig = '|'.join(sorted(alerts))
-        if prev.get('sig') == sig and (now - prev.get('sent_at', 0)) < args.cooldown_sec:
+        # Old snapshots remain readable; the first new alert migrates them to resource keys.
+        same_alerts = prev.get('keys') == keys if 'keys' in prev else prev.get('sig') == '|'.join(sorted(alerts))
+        if same_alerts and (now - prev.get('sent_at', 0)) < args.cooldown_sec:
             print(f"ALERTS (suppressed by cooldown): {alerts}")
             return 0
         msg = (
@@ -300,6 +390,8 @@ def main():
             + f"\n\n当前快照：\n- {args.label}: 内存已用 {mem['mem_used_pct']}% (剩 {mem['mem_avail_mb']}MB), 磁盘 {disk_summary}"
             + ('\n' + '\n'.join(rem_lines) if rem_lines else '')
         )
+    elif recovering:
+        msg = f"✅【系统已恢复正常 · {args.label}】\n- {args.label}: 内存已用 {mem['mem_used_pct']}%, 磁盘 {disk_summary}"
     elif args.always_report:
         msg = (
             f"【系统每日巡检 · {args.label}】全部正常\n"
@@ -308,34 +400,30 @@ def main():
         )
     else:
         print(f"OK [{args.label}] mem={mem['mem_used_pct']}% swap={mem['swap_used_pct']}% disk=[{disk_summary}]")
-        if prev.get('sig'):
-            # Recovery notice if previously alerting!
-            msg = f"✅【系统已恢复正常 · {args.label}】\n- {args.label}: 内存已用 {mem['mem_used_pct']}%, 磁盘 {disk_summary}"
-            prev = {}
-            state_p.parent.mkdir(parents=True, exist_ok=True)
-            state_p.write_text(json.dumps(prev), encoding='utf-8')
-        else:
-            return 0
+        return 0
 
     if args.channel == 'qq':
         if not args.qq_owner:
             raise ValueError('--qq-owner is required for QQ alerts')
-        send_qq(msg, owner_qq=args.qq_owner, napcat_cfg_path=args.napcat_cfg)
+        if not send_qq(msg, owner_qq=args.qq_owner, napcat_cfg_path=args.napcat_cfg):
+            raise RuntimeError('QQ notification was not sent')
         print("Sent alert/notice via QQ")
     elif args.channel == 'feishu':
-        send_feishu(
+        if not send_feishu(
             msg,
             app_id=args.feishu_app_id,
             secret_ref=args.feishu_secret_ref,
             open_ids=args.feishu_open_ids.split(','),
-        )
+        ):
+            raise RuntimeError('Feishu notification was not sent')
         print("Sent alert/notice via Feishu")
     else:
         print(msg)
 
-    if alerts and not args.test_alert:
-        state_p.parent.mkdir(parents=True, exist_ok=True)
-        state_p.write_text(json.dumps({'sig': '|'.join(sorted(alerts)), 'sent_at': now}), encoding='utf-8')
+    if recovering:
+        write_state(state_p, {})
+    elif alerts and not args.test_alert:
+        write_state(state_p, {'keys': keys, 'sent_at': now})
     return 0
 
 

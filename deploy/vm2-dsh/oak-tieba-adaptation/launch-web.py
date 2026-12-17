@@ -14,8 +14,8 @@ if gemini_cred.is_file():
     os.environ['OAK_TIEBA_GEMINI_KEY'] = gemini_cred.read_text().strip()
 command = ['/usr/local/bin/dsh', '--profile', 'web', '--patch', '/opt/oak-tieba-philosophy/web.patch.yml',
            '--host', '127.0.0.1', '--port', '3081', '--no-open',
-           '--public-url', 'https://oak.example.local/tieba-dsh/',
-           '--trusted-host', 'oak.example.local', '--trusted-host', '127.0.0.1:3081']
+           '--public-url', 'https://portal.example.invalid/tieba-dsh/',
+           '--trusted-host', 'portal.example.invalid', '--trusted-host', '127.0.0.1:3081']
 launch.unlink(missing_ok=True)
 try:
     with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as child:

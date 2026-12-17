@@ -17,8 +17,10 @@ export const DEFENSIVE_PHRASES = Object.freeze(['但这并不代表', '这并不
   '综上所述', '总的来说', '总而言之', '简而言之', '值得注意的是', '作为AI', '作为助手',
   '希望对你有帮助', '如有疑问', '库里没翻到', '只能按已有资料说到这', '资料库中暂无对应原文',
   '早就讲透了', '早就说透了', '讲得很明白', '说得很明白', '写得很清楚', '写得清清楚楚',
-  '应当收回', '收回前面的观点', '收回之前的话', '算笔账', '这本账', '算一算账',
-  '算明白账', '看清', '看透', '摸到门道', '归根结底']);
+  '应当收回', '收回前面的观点', '收回之前的话', '我承认我错了', '确实是我说错了', '确实是我写错了',
+  '刚才写得太略', '确实写得太略', '算笔账', '这本账', '算一算账',
+  '算明白账', '看清', '看透', '摸到门道', '归根结底',
+  '死死', '压根', '稳稳', '根子在', '挖根子', '顺着这个']);
 
 export function denial(name, input, allowSend = process.env.OAK_TIEBA_ALLOW_SEND === '1') {
   if (typeof name !== 'string' || (!name.startsWith('tieba_') && !MEMORY.has(name)))
@@ -69,6 +71,25 @@ function contentDenial(name, input, cfg, { strictPunctuation = true, isOwner = f
   // Reject old inline quote+paren-citation pattern like “……”（《书名》） across all public replies!
   if (/[“"][^“”\n]{4,240}[”"]\s*[（(][^\n）)]*《[^》\n]+》[^\n）)]*[）)]/u.test(body)) {
     return '禁止使用“……”（《》）这种行内括号引文格式！主楼请用 [E1]、[E2] 标在句末并在最末尾列 E1 —— 出处；楼中楼请直接用自己的话表达，不带括号引文。';
+  }
+  // Reject any quotation marks or colons in the reply body (title lines E1 —— 出处 are excluded).
+  // Quotes/colons in this error message are only explanatory and are not examples to copy.
+  const bodyWithoutTail = body.replace(/^E\d+\s*[—–-]{1,2}\s*[^\n]*$/gm, '');
+  const quoteChars = (bodyWithoutTail.match(/[“”"‘’]/g) || []).length;
+  const colonCount = (bodyWithoutTail.match(/[：:]/g) || []).length;
+  if (quoteChars > 0) {
+    return '正文不能使用引号。请去掉双引号和单引号，普通词直接写出来，书名用书名号《》后重试。';
+  }
+  if (colonCount > 0) {
+    return '正文不能使用冒号。请改成连贯的逗号和句号大白话，不要用冒号引出解释或并列条目后重试。';
+  }
+  // Reject opening with a verdict / summary / conclusion; start from concrete facts or examples.
+  const firstLine = bodyWithoutTail.trim().split(/\n/)[0].trim();
+  const firstSentence = firstLine.split(/[。！？]/)[0].trim();
+  const openingConclusion = /^(?:批驳|戳破|抨击)[^。！？\n]{0,40}(?:方向很准|很扎实|切入点)|^你这(?:三点|篇|种说法|观点)[^。！？\n]{0,35}(?:踩在|滑出|混为一谈|搞反|错)|^把[^。！？\n]{0,50}(?:理解成|等同于|混为一谈|混成一团|看成|说成)[^。！？\n]{0,40}(?:本身|就已经|就是|是先把|是把|就)|^你遇到的[^。！？\n]{0,40}(?:其实|正好)|^拿[^。！？\n]{0,40}(?:确实戳中|这其实)|^你(?:的理解|这个说法|这句|的直觉)[^。！？\n]{0,20}(?:是对的|准确|正确|没错|非常准|很准)/u.test(firstSentence)
+    || /其实(?:就是|是把|是|对应|非常|很)|往往是因为|说白了就是|本质上就是|本身就是|其实是|看反了|搞反了|踩偏了|说偏了|站不住脚|不成立|荒谬的|错了|很扎实|很准|非常准|说得对|有道理|切中|一针见血|给改写掉了|是先把/u.test(firstSentence);
+  if ((name === 'tieba_reply' || FOLLOW_UPS.has(name)) && openingConclusion) {
+    return '第一句话就下了判断、定性或结论，违反开头不先摆结论的要求。请直接删掉这句总结定性，从具体事实、生活场景、历史背景或问题细节切入，把结论放到后面自然推出来。';
   }
   // Enforce E1/E2 bibliography pairing on main replies whenever [E1] is used or sources are cited
   if (name === 'tieba_reply') {

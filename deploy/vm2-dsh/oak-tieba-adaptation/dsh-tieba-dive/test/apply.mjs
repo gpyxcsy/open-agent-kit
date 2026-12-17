@@ -143,6 +143,14 @@ ok(c3.calls.routes.includes('/api/tieba-duty'), 'webServer 就绪后自动挂上
   ok(up.ok && up.image && up.image.id, '/images 上传接口可用（body 不二次解析）', up.error || '')
   const ls = await call('GET', '/api/tieba-duty/images')
   ok(ls.ok && ls.images.length === 1, '/images 列表能读到刚上传的图', String(ls.images && ls.images.length))
+  const check = await call('POST', '/api/tieba-duty/model-check', {})
+  ok(check.ok === false && /模型映射失败/.test(check.error), '模型预检失败明确返回且不启动进程')
+  const accepted = await call('POST', '/api/tieba-duty/run-headless', {})
+  ok(accepted.started === true && accepted.startedAt > 0, '后台启动响应包含服务器时间关联标识')
+  await new Promise((r) => setTimeout(r, 30))
+  const failedRun = await call('GET', '/api/tieba-duty/run-status')
+  ok(failedRun.running === false && failedRun.lastRun?.ok === false && failedRun.lastRun?.errorCode === 'MODEL_MAPPING_LLM', '后台预检失败落盘并在运行状态报告失败')
+  ok(!fs.existsSync(path.join(tmp, 'tieba-duty', 'round.lock')), '预检失败不抢占后台运行锁')
 }
 
 fs.rmSync(tmp, { recursive: true, force: true })
