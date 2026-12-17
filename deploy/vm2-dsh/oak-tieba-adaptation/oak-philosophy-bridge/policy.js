@@ -60,8 +60,8 @@ function contentDenial(name, input, cfg, { strictPunctuation = true, isOwner = f
   const phrase = DEFENSIVE_PHRASES.find(item => tone.includes(item.toLowerCase()));
   if (phrase || /首先[\s\S]*其次/.test(tone))
     return `回复含防御性套话或客服腔“${phrase || '首先…其次…'}”，请直接写具体判断、依据和成立条件后重试。`;
-  // Reject classic AI "不是……而是……" / "既不……更不……" formulaic antithesis templates (including comma-split "并不是……，而是……")
-  const notButMatches = body.match(/(?:并|可|而)?不是[^。！？\n]{1,50}(?:，|,)?\s*而是|既不[^。！？\n]{1,35}(?:也|更)不/gu) || [];
+  // Reject classic AI "不是……而是……" / "不是……却是……" / "既不……更不……" formulaic antithesis templates
+  const notButMatches = body.match(/(?:并|可|而)?不是[^。！？\n]{1,50}(?:，|,)?\s*(?:而是|却是)|既不[^。！？\n]{1,35}(?:也|更)不/gu) || [];
   if (notButMatches.length >= 1) {
     return '回复使用了“不是……而是……”或“既不……更不……”这类先否定再转折的 AI 八股对比句式，请改用平实的正面陈述或生活切入重写。';
   }
@@ -93,7 +93,10 @@ function contentDenial(name, input, cfg, { strictPunctuation = true, isOwner = f
   if ((name === 'tieba_reply' || FOLLOW_UPS.has(name)) && openingConclusion) {
     return '第一段就下了判断、定性或概括性总结（如“主帖描绘的……正好触及……”“这个感觉背后其实……”），违反开头不先摆结论的要求。请删掉开篇总结句，只保留具体事实、现象或问题本身，把结论放到最后再出。';
   }
-  // Enforce E1/E2 bibliography pairing on main replies whenever [E1] is used or sources are cited
+  // Enforce E1/E2 bibliography pairing on main replies, and forbid [E1]/tail lists in sub-replies/mentions
+  if (FOLLOW_UPS.has(name) && (/\[E\d+\]/.test(body) || /^E\d+\s*[—–-]{1,2}\s*\S+/m.test(body))) {
+    return '楼中楼与 @ 回复要简洁直接，不能带 [E1] 标注或末尾出处清单，请把论据直接融进大白话里。';
+  }
   if (name === 'tieba_reply') {
     const inlineTags = [...new Set((body.match(/\[E(\d+)\]/g) || []).map(m => m.slice(2, -1)))];
     const tailTags = [...new Set((body.match(/^E(\d+)\s*[—–-]{1,2}\s*\S+/gm) || []).map(l => /^E(\d+)/.exec(l)[1]))];
