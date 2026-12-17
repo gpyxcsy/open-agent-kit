@@ -166,6 +166,15 @@ test('defensive phrases and customer-service tone rejected before reserving send
   assert.match(setup().preflight(exec('20', 'tieba_reply_sub', {
     pid: '991', content: '把人人平等和反对无偿加班等同于吃大锅饭，是先把按劳分配的本来意思给改写掉了。'
   })), /开头不先摆结论/);
+  assert.match(setup().preflight(exec('21', 'tieba_reply', {
+    content: '马克思早就拆穿了这种尴尬处境，并不是生活资料多到消化不了，而是资本生产为了利润。\n\n所以危机爆发。'
+  })), /防御性套话/);
+  assert.match(setup().preflight(exec('22', 'tieba_reply', {
+    content: '工人的工资受生活资料成本制约，并不是市场供求决定一切，而是生产资料归属决定分配。\n\n具体看历史。'
+  })), /先否定再转折/);
+  assert.match(setup().preflight(exec('23', 'tieba_reply', {
+    content: '一百个人的车间缩成十个人，仓库里的货指望卖出去换现金。主帖描绘的这个现实经济画面，正好触及资本主义生产方式最尖锐的一道内部冲突。\n\n具体从不变资本说起。'
+  })), /开头不先摆结论/);
 });
 test('persona hot reloads on every assembly while fixed tool policy remains', () => {
   const g = setup(); const file = path.join(g.home, 'persona.md');

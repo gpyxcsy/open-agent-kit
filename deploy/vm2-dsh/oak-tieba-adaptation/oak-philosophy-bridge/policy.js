@@ -17,10 +17,11 @@ export const DEFENSIVE_PHRASES = Object.freeze(['但这并不代表', '这并不
   '综上所述', '总的来说', '总而言之', '简而言之', '值得注意的是', '作为AI', '作为助手',
   '希望对你有帮助', '如有疑问', '库里没翻到', '只能按已有资料说到这', '资料库中暂无对应原文',
   '早就讲透了', '早就说透了', '讲得很明白', '说得很明白', '写得很清楚', '写得清清楚楚',
+  '早就拆穿了', '早就点破了', '早就说破了',
   '应当收回', '收回前面的观点', '收回之前的话', '我承认我错了', '确实是我说错了', '确实是我写错了',
   '刚才写得太略', '确实写得太略', '算笔账', '这本账', '算一算账',
   '算明白账', '看清', '看透', '摸到门道', '归根结底',
-  '死死', '压根', '稳稳', '根子在', '挖根子', '顺着这个']);
+  '死死', '压根', '稳稳', '根子在', '挖根子', '顺着这个', '顺着问', '老死结', '死结']);
 
 export function denial(name, input, allowSend = process.env.OAK_TIEBA_ALLOW_SEND === '1') {
   if (typeof name !== 'string' || (!name.startsWith('tieba_') && !MEMORY.has(name)))
@@ -59,9 +60,9 @@ function contentDenial(name, input, cfg, { strictPunctuation = true, isOwner = f
   const phrase = DEFENSIVE_PHRASES.find(item => tone.includes(item.toLowerCase()));
   if (phrase || /首先[\s\S]*其次/.test(tone))
     return `回复含防御性套话或客服腔“${phrase || '首先…其次…'}”，请直接写具体判断、依据和成立条件后重试。`;
-  // Reject classic AI "不是……而是……" / "既不……更不……" formulaic antithesis templates when overused or opening the reply
-  const notButMatches = body.match(/不是[^。！？\n]{1,40}而是|既不[^。！？\n]{1,30}(?:也|更)不/gu) || [];
-  if (notButMatches.length >= 2 || /^(?:[^\n。！？]{0,18})?不是[^。！？\n]{1,35}而是/u.test(body)) {
+  // Reject classic AI "不是……而是……" / "既不……更不……" formulaic antithesis templates (including comma-split "并不是……，而是……")
+  const notButMatches = body.match(/(?:并|可|而)?不是[^。！？\n]{1,50}(?:，|,)?\s*而是|既不[^。！？\n]{1,35}(?:也|更)不/gu) || [];
+  if (notButMatches.length >= 1) {
     return '回复使用了“不是……而是……”或“既不……更不……”这类先否定再转折的 AI 八股对比句式，请改用平实的正面陈述或生活切入重写。';
   }
   if (/\b(?:10(?:\.\d{1,3}){3}|127(?:\.\d{1,3}){3}|192\.168(?:\.\d{1,3}){2}|172\.(?:1[6-9]|2\d|3[01])(?:\.\d{1,3}){2}|169\.254(?:\.\d{1,3}){2}|11(?:\.\d{1,3}){3}|0\.0\.0\.0)\b|localhost|(?:fc|fd)[0-9a-f]{2}:|fe80:|::1\b/i.test(body))
@@ -83,13 +84,14 @@ function contentDenial(name, input, cfg, { strictPunctuation = true, isOwner = f
   if (colonCount > 0) {
     return '正文不能使用冒号。请改成连贯的逗号和句号大白话，不要用冒号引出解释或并列条目后重试。';
   }
-  // Reject opening with a verdict / summary / conclusion; start from concrete facts or examples.
-  const firstLine = bodyWithoutTail.trim().split(/\n/)[0].trim();
-  const firstSentence = firstLine.split(/[。！？]/)[0].trim();
+  // Reject opening with a verdict / summary / conclusion in the first paragraph; start from concrete facts or examples.
+  const firstPara = bodyWithoutTail.trim().split(/\n\s*\n/)[0].trim();
+  const firstSentence = firstPara.split(/[。！？]/)[0].trim();
   const openingConclusion = /^(?:批驳|戳破|抨击)[^。！？\n]{0,40}(?:方向很准|很扎实|切入点)|^你这(?:三点|篇|种说法|观点)[^。！？\n]{0,35}(?:踩在|滑出|混为一谈|搞反|错)|^把[^。！？\n]{0,50}(?:理解成|等同于|混为一谈|混成一团|看成|说成)[^。！？\n]{0,40}(?:本身|就已经|就是|是先把|是把|就)|^你遇到的[^。！？\n]{0,40}(?:其实|正好)|^拿[^。！？\n]{0,40}(?:确实戳中|这其实)|^你(?:的理解|这个说法|这句|的直觉)[^。！？\n]{0,20}(?:是对的|准确|正确|没错|非常准|很准)/u.test(firstSentence)
-    || /其实(?:就是|是把|是|对应|非常|很)|往往是因为|说白了就是|本质上就是|本身就是|其实是|看反了|搞反了|踩偏了|说偏了|站不住脚|不成立|荒谬的|错了|很扎实|很准|非常准|说得对|有道理|切中|一针见血|给改写掉了|是先把/u.test(firstSentence);
+    || /其实(?:就是|是把|是|对应|非常|很)|往往是因为|说白了就是|本质上就是|本身就是|其实是|看反了|搞反了|踩偏了|说偏了|站不住脚|不成立|荒谬的|错了|很扎实|很准|非常准|说得对|有道理|切中|一针见血|给改写掉了|是先把/u.test(firstSentence)
+    || /(?:主帖|楼主|这个画面|这个问题|这种感觉|这件事)[^。！？\n]{0,35}(?:正好触及|恰恰说明|背后其实|正好说明|揭示了|反映出|指向了|矛盾|冲突)/u.test(firstPara);
   if ((name === 'tieba_reply' || FOLLOW_UPS.has(name)) && openingConclusion) {
-    return '第一句话就下了判断、定性或结论，违反开头不先摆结论的要求。请直接删掉这句总结定性，从具体事实、生活场景、历史背景或问题细节切入，把结论放到后面自然推出来。';
+    return '第一段就下了判断、定性或概括性总结（如“主帖描绘的……正好触及……”“这个感觉背后其实……”），违反开头不先摆结论的要求。请删掉开篇总结句，只保留具体事实、现象或问题本身，把结论放到最后再出。';
   }
   // Enforce E1/E2 bibliography pairing on main replies whenever [E1] is used or sources are cited
   if (name === 'tieba_reply') {
