@@ -380,19 +380,23 @@ class TiebaMemoryService:
         lines = []
         for item in result.get('items', [])[:6]:
             content = item.get('content', item.get('summary', ''))
-            if (item.get('zone', zone) != zone or not isinstance(content, str)
-                    or not content.strip() or clean(content) != content.strip()):
+            if item.get('zone', zone) != zone or not isinstance(content, str):
                 continue
-            lines.append('- ' + content.strip())
+            cleaned = clean(content)
+            if not cleaned or '[redacted]' in cleaned or unsafe_reason(content):
+                continue
+            lines.append('- ' + cleaned)
         return '\n'.join(lines)[:6000]
 
     def recall(self, data):
         sid = safe_identifier(data.get('sessionId'))
         query = data.get('query')
-        if (not isinstance(query, str) or not query.strip() or len(query) > 2000
-                or query.strip().startswith('/') or unsafe_reason(query) or clean(query) != query.strip()):
+        if not isinstance(query, str) or len(query) > 2000:
             return {'context': ''}
-        result = self.proxy.call('memory_recall', {'query': query, 'zone': 'personal', 'limit': 6, 'max_tokens': 900})
+        cleaned = clean(query)
+        if not cleaned or cleaned.startswith('/') or '[redacted]' in cleaned:
+            return {'context': ''}
+        result = self.proxy.call('memory_recall', {'query': cleaned, 'zone': 'personal', 'limit': 6, 'max_tokens': 900})
         # Never bypass an upstream ACL/runtime refusal with precomputed context.
         if result.get('decision') != 'recalled':
             return {'context': ''}

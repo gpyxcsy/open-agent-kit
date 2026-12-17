@@ -186,8 +186,8 @@ class HistoryTests(unittest.TestCase):
         self.assertIn('预计算的历史压缩', result['context'])
         self.assertNotIn('其他分区', result['context'])
         self.assertNotIn('unsafe-cookie', result['context'])
-        self.assertNotIn('预计算的历史压缩', self.service.recall({'sessionId': 'session-1', 'query': '实践问题'})['context'])
-        self.proxy.call.assert_called_with('memory_recall', {'query': '实践问题', 'zone': 'personal', 'limit': 6, 'max_tokens': 900})
+        self.assertNotIn('预计算的历史压缩', self.service.recall({'sessionId': 'session-1', 'query': '实践问题：如何看待？'})['context'])
+        self.proxy.call.assert_called_with('memory_recall', {'query': '实践问题:如何看待?', 'zone': 'personal', 'limit': 6, 'max_tokens': 900})
         with self.service.history.db() as db:
             self.assertEqual(db.execute("SELECT state FROM tieba_compactions WHERE session_id='other'").fetchone()[0], 'ready')
         self.proxy.call.reset_mock()
