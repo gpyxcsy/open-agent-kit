@@ -29,7 +29,7 @@ function plainText(blocks) {
 export function memoryInput(text) {
   text = text.trim();
   if (text.startsWith('【贴吧24h固定巡逻专席】')) return '[固定巡逻启动]';
-  if (/^(?:\[|【)贴吧专楼\s*·/u.test(text) && /能力清单|请先调用\s*tieba_settings/u.test(text)) {
+  if (/^(?:\[|【)(?:贴吧专楼|贴吧互动跟进专席)\s*·/u.test(text) && /能力清单|请先调用\s*tieba_settings/u.test(text)) {
     return text.split(/\r?\n/u, 1)[0].slice(0, 300);
   }
   return text.slice(0, 4000);

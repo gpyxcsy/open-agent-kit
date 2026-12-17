@@ -175,6 +175,9 @@ test('defensive phrases and customer-service tone rejected before reserving send
   assert.match(setup().preflight(exec('23', 'tieba_reply', {
     content: '一百个人的车间缩成十个人，仓库里的货指望卖出去换现金。主帖描绘的这个现实经济画面，正好触及资本主义生产方式最尖锐的一道内部冲突。\n\n具体从不变资本说起。'
   })), /开头不先摆结论/);
+  assert.match(setup().preflight(exec('24', 'tieba_reply', {
+    content: '刷手机时很多人都会生出一种风向变了的感觉。这个感觉背后其实夹着两件事，一件是算法，另一件是社会意识。\n\n具体看历史。'
+  })), /开头不先摆结论/);
 });
 test('persona hot reloads on every assembly while fixed tool policy remains', () => {
   const g = setup(); const file = path.join(g.home, 'persona.md');
