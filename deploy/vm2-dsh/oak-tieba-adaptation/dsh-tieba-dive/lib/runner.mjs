@@ -318,7 +318,7 @@ export function runRound({ profile = 'headless', dshBin = '', timeoutMs = 20 * 6
     let errorCode = ''
     let stderrTail = ''
     const captureError = (text) => {
-      const hit = String(text).match(/(?:dsh:\s*|\b)(NO_ADAPTER|MISSING_CREDENTIAL|MODEL_SWITCH_COMPACTION_FAILED|TIMEOUT|RATE_LIMIT|SERVER|TRANSPORT)\b/)
+      const hit = String(text).match(/(?:dsh:\s*|\b)(NO_ADAPTER|MISSING_CREDENTIAL|MODEL_SWITCH_COMPACTION_FAILED|CONTEXT_WINDOW_EXCEEDED|TIMEOUT|RATE_LIMIT|SERVER|TRANSPORT)\b/)
       if (hit) errorCode = hit[1]
       if (/unknown option|unrecognized option/i.test(String(text))) errorCode = 'CLI_ARGUMENT'
       if (/already owned by an active write handle|session "[^"]+" is live in this process/i.test(String(text))) errorCode = 'SESSION_LOCKED'
@@ -378,8 +378,8 @@ export function runRound({ profile = 'headless', dshBin = '', timeoutMs = 20 * 6
     child.on('close', async (code) => {
       clearTimeout(timer)
       if (lineBuf.trim()) { try { fs.writeSync(fd, lineBuf + '\n') } catch { /* ignore */ } }
-      // 若复用固定会话失败（如会话损坏/不存在/被浏览器占锁），自动清空映射让下一轮重建唯一会话
-      if (code !== 0 && existingId && !useIsolatedThread && (!errorCode || errorCode === 'SESSION_LOCKED')) {
+      // 若复用固定会话失败（如会话损坏/不存在/被占锁/上下文溢出），自动清空对应映射让下一轮干净重建，避免死循环
+      if (code !== 0 && existingId && !useIsolatedThread && (!errorCode || ['SESSION_LOCKED', 'CONTEXT_WINDOW_EXCEEDED', 'SERVER', 'TRANSPORT'].includes(errorCode))) {
         try {
           const curMap = readSessionMap()
           if (isThreadMode && curMap.followUpSessionId === existingId) {

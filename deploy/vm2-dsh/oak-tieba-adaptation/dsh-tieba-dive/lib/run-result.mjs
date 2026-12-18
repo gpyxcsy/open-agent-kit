@@ -12,6 +12,7 @@ export function publicRunError(code, timedOut = false) {
     NO_ADAPTER: '后台未注册所选模型渠道，请检查模型映射。',
     MISSING_CREDENTIAL: '所选模型缺少可用凭据，请在 DSH 模型设置中保存密钥。',
     MODEL_SWITCH_COMPACTION_FAILED: '切换模型时历史压缩失败，请查看模型可用性和运行日志。',
+    CONTEXT_WINDOW_EXCEEDED: '固定会话上下文已超限，已自动重置映射，下一轮将新建干净会话。',
     TIMEOUT: '模型服务连接或响应超时，本轮未完成。',
     RATE_LIMIT: '模型服务限流，本轮未完成。',
     SERVER: '模型上游服务异常，本轮未完成。',
