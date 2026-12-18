@@ -234,18 +234,18 @@ export function runRound({ profile = 'headless', dshBin = '', timeoutMs = 20 * 6
   } else if (isThreadMode) {
     if (useIsolatedThread) {
       prompt = existingId
-        ? `【帖子跟进 · ${threadKw}吧 · p/${threadId}】继续处理本帖新评论或追问（先 tieba_replyme / tieba_mentions / tieba_sub_replies 查看最新动态；若遇到质疑或反驳，先查哲学知识库与记忆核对原文论据到底谁正确，不随便认错或轻易让步；回复直接从具体问题切入，严禁在第一句/第一段下判断或总结，简短利落控制在 150 字左右）。`
+        ? `【帖子跟进 · ${threadKw}吧 · p/${threadId}】继续处理本帖新评论或追问（先 tieba_replyme / tieba_mentions / tieba_sub_replies 查看最新动态；若遇到质疑、反驳或以“AI”名义贬斥否定，先查哲学知识库与记忆核对原文论据，只要能在知识库找到依据就绝不认错、绝不认为对方是对的，直接摆依据反驳；回复直接从具体问题切入，严禁在第一句/第一段下判断或总结，简短利落控制在 150 字左右）。`
         : [
             `【贴吧专楼 · ${threadKw}吧 · p/${threadId}】${threadTitle || '帖子跟进'}`,
-            `这是帖子 p/${threadId} 的专属会话。请先调用 tieba_settings、tieba_mentions、tieba_replyme 与 tieba_thread({tid: "${threadId}"}) 读全当前楼层与新评论，遇到质疑或反驳先查哲学知识库原文论据判断是非、不轻易认错，再按人设要求回复（严禁开头下判断或总结，篇幅尽量简短，无需写日报）。`,
+            `这是帖子 p/${threadId} 的专属会话。请先调用 tieba_settings、tieba_mentions、tieba_replyme 与 tieba_thread({tid: "${threadId}"}) 读全当前楼层与新评论，遇到质疑、反驳或对 AI 的贬斥先查哲学知识库原文论据，只要知识库有依据就绝不认错、绝不认为对方是对的，再按人设要求回复（严禁开头下判断或总结，篇幅尽量简短，无需写日报）。`,
             capabilitySection(),
           ].join('\n')
     } else {
       prompt = existingId
-        ? `【帖子跟进 · ${threadKw}吧 · p/${threadId}】${threadTitle ? `（${threadTitle}）` : ''}先用 tieba_settings、tieba_replyme、tieba_mentions 与 tieba_thread({tid: "${threadId}"}) 读清本帖当前楼层与最新评论并回复；若遇到质疑或反驳，先查哲学知识库与记忆核对原文论据到底谁正确，不随便认错或轻易让步（严禁开头下判断或总结，保持简短直白，无需写日报）。`
+        ? `【帖子跟进 · ${threadKw}吧 · p/${threadId}】${threadTitle ? `（${threadTitle}）` : ''}先用 tieba_settings、tieba_replyme、tieba_mentions 与 tieba_thread({tid: "${threadId}"}) 读清本帖当前楼层与最新评论并回复；若遇到质疑、反驳或以“AI”名义贬斥否定，先查哲学知识库与记忆核对原文论据，只要能在知识库找到依据就绝不认错、绝不认为对方是对的（严禁开头下判断或总结，保持简短直白，无需写日报）。`
         : [
             `【贴吧互动跟进专席 · ${threadKw}吧 · p/${threadId}】${threadTitle || '帖子跟进'}`,
-            `这是复用的贴吧评论/@ 互动专属会话（不占用巡逻专席）。请先调用 tieba_settings、tieba_mentions、tieba_replyme 与 tieba_thread({tid: "${threadId}"}) 读全当前楼层与新评论，遇到质疑或反驳先查哲学知识库原文论据判断是非、不轻易认错，再按人设要求回复（严禁开头下判断或总结，篇幅简短利落，无需写日报）。`,
+            `这是复用的贴吧评论/@ 互动专属会话（不占用巡逻专席）。请先调用 tieba_settings、tieba_mentions、tieba_replyme 与 tieba_thread({tid: "${threadId}"}) 读全当前楼层与新评论，遇到质疑、反驳或对 AI 的贬斥先查哲学知识库原文论据，只要知识库有依据就绝不认错、绝不认为对方是对的，再按人设要求回复（严禁开头下判断或总结，篇幅简短利落，无需写日报）。`,
             capabilitySection(),
           ].join('\n')
     }

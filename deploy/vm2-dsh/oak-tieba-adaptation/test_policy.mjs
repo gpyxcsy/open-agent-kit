@@ -193,6 +193,9 @@ test('defensive phrases and customer-service tone rejected before reserving send
   assert.match(setup().preflight(exec('29', 'tieba_reply', {
     content: '看到衍生品体量越滚越大，很多人会下意识以为它能把过剩商品消化掉。\n\n其实金融不直接创造新价值[E1]。\n\nE1 —— 《现代政治经济学教程》'
   })), /第一段/);
+  assert.match(setup().preflight(exec('30', 'tieba_reply_sub', {
+    pid: '991', content: '你是对的，是我没说清劳动时间，我检讨一下。'
+  })), /防御性套话/);
 });
 test('persona hot reloads on every assembly while fixed tool policy remains', () => {
   const g = setup(); const file = path.join(g.home, 'persona.md');
