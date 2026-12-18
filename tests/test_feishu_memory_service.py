@@ -100,6 +100,8 @@ class FeishuMemoryTests(unittest.TestCase):
         self.assertRegex(facts[0].content, r'^\[\d{4}-\d{2}-\d{2}\] 小林: 采用蓝绿部署$')
         self.assertEqual(self.memory.engine.status()[key]['pending'], 0)
         self.assertIn('蓝绿部署', self.memory.recall({**GROUP, 'chatType': 'thread', 'query': '部署'})['context'])
+        self.assertIn('蓝绿部署', self.memory.recall({**GROUP, 'query': '部署'}).get('recentGroupContext', ''))
+        self.assertIn('蓝绿部署', self.memory.recent(GROUP).get('recentGroupContext', ''))
         self.assertEqual(self.memory.recall({**GROUP, 'chatId': 'oc_other', 'query': '部署'})['context'], '')
 
     def test_owner_work_recall_across_channels_and_sessions(self):

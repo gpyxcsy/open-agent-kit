@@ -15,9 +15,11 @@ test('Feishu host prepends recall once, captures final turns and scopes MCP tool
     for await (const chunk of req) chunks.push(chunk)
     requests.push([req.url, JSON.parse(Buffer.concat(chunks).toString()), req.headers.authorization])
     const result = req.url === '/recall'
-      ? { context: '已知记忆', speakerPrompt: '当前发言人称呼：林工' }
-      : req.url === '/tool'
-        ? { value: { decision: 'recalled' }, content: [{ type: 'text', text: 'scoped' }] } : {}
+      ? { context: '已知记忆', speakerPrompt: '当前发言人称呼：林工', recentGroupContext: '【本群最近聊天记录】\n- 小林: 刚发了日志' }
+      : req.url === '/recent'
+        ? { speakerPrompt: '当前发言人称呼：林工', recentGroupContext: '【本群最近聊天记录】\n- 小林: 刚发了日志' }
+        : req.url === '/tool'
+          ? { value: { decision: 'recalled' }, content: [{ type: 'text', text: 'scoped' }] } : {}
     res.setHeader('Content-Type', 'application/json')
     res.end(JSON.stringify(result))
   })
@@ -46,9 +48,11 @@ test('Feishu host prepends recall once, captures final turns and scopes MCP tool
   assert.equal(out.messages[0], input)
   assert.equal(out.messages[1].source.kind, 'plugin:dsh-im')
   assert.equal(out.messages[1].source.form, 'notice')
-  assert.equal(out.messages[1].content[0].text, '已知记忆')
+  assert.match(out.messages[1].content[0].text, /本群最近聊天记录/)
   assert.equal(out.messages[2].source.kind, 'plugin:dsh-im')
-  assert.equal(out.messages[2].content[0].text, '当前发言人称呼：林工')
+  assert.equal(out.messages[2].content[0].text, '已知记忆')
+  assert.equal(out.messages[3].source.kind, 'plugin:dsh-im')
+  assert.equal(out.messages[3].content[0].text, '当前发言人称呼：林工')
   assert.equal(out.startsRequestSeries, true)
   const event = (type, data, surfaceOp) => listeners.get('session/event')(session, { type, data, surfaceOp, time: 100000 })
   event('turn/start', { turn: 1 })
@@ -59,9 +63,11 @@ test('Feishu host prepends recall once, captures final turns and scopes MCP tool
   event('turn/end', { turn: 1, reason: { kind: 'completed' } })
   event('compaction/summary', { compactionId: 'summary', summary: [{ type: 'text', text: '摘要' }] })
   await step(1)
-  assert.deepEqual(requests.map(([path]) => path), ['/recall', '/capture', '/capture', '/compaction', '/recall'])
-  assert.equal(requests[0][1].query, '部署流程？')
-  assert.equal(requests[2][1].messageId, 'final')
+  // `recall` waits for prior `/capture` & `/compaction` deliveries while `/recent` runs immediately in parallel.
+  assert.deepEqual(requests.map(([path]) => path).filter(p => p !== '/recent'), ['/recall', '/capture', '/capture', '/compaction', '/recall'])
+  assert.equal(requests.filter(([path]) => path === '/recent').length, 2)
+  assert.equal(requests.find(([path]) => path === '/recall')[1].query, '部署流程？')
+  assert.equal(requests.filter(([path]) => path === '/capture')[1][1].messageId, 'final')
   assert.ok(requests.every(([, , auth]) => auth === 'Bearer fixture-token'))
   const tool = listeners.get('tools/execute')
   const execution = { agent: { session }, name: 'mcp__open-agent-kit__memory_recall', arguments: { query: '部署', requested_user_id: 'ou_lin' }, signal }
