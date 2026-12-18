@@ -80,7 +80,13 @@ test('QQ adapter preserves behavior over a separate OAK process boundary without
   assert.doesNotMatch(host.hooks.get('persona')('upstream'), /upstream/);
   assert.match(await host.commands.get('严肃').run('', group), /严肃/);
   assert.match(await host.commands.get('反驳').run('引用论点', { ...group, replyId: '1' }), /已记录/);
+  // Re-issuing /反驳 for the same targetQQ deduplicates instead of stacking duplicate directives,
+  // and mentioning that targetQQ activates explicit rebuttal prompt forbidding [沉默]!
+  assert.match(await host.commands.get('反驳').run('', { ...group, atTargets: [{ qq: '10002', name: '同群引用' }] }), /已记录/);
   assert.match(await host.commands.get('模式').run('', group), /serious.*1 项/);
+  const targetTurn = await host.hooks.get('prompt')([{ type: 'text', text: '测试闲聊猜测' }],
+    { chat: group, sessionId: 'test-session', queryText: '测试闲聊猜测', senderId: '10002' });
+  assert.match(targetTurn.at(-1).text, /本轮触发反驳执行 · 禁止回 \[沉默\]/);
   assert.match(await host.commands.get('记住').run('测试事实', dm), /已深度/);
   assert.equal(calls.at(-1).headers['x-user-id'], owner);
   assert.equal(calls.at(-1).headers.authorization, 'Bearer synthetic-test-token');

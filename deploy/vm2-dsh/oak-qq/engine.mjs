@@ -160,7 +160,7 @@ async function parseDirective(arg, msg, api) {
       }
     }
   }
-  if (!instruction.trim() && targetQQ) instruction = '查本地书库，反驳这位发言者当前的理论论点。';
+  if (!instruction.trim() && targetQQ) instruction = '反驳这位发言者当前的观点或说法（有哲学/社科/理论问题先查本地书库；日常技术、生活或逻辑猜想就直接挑出漏洞反驳，不得因为不是哲学题就顺从、附和或回 [沉默]）。';
   instruction = oneLine(instruction, MAX_INSTRUCTION);
   return instruction ? { targetQQ, targetName, instruction, createdAt: new Date().toISOString() }
     : { error: '请写反驳主题或在群里 @ / 引用目标。' };
@@ -1089,11 +1089,15 @@ export default {
     }, true);
     command('日常', ['casual', '女仆'], '切回日常女仆', (_arg, _msg, key) => update(key, { mode: 'casual' }, '切回日常模式啦。'));
     command('严肃', ['serious', '学者'], '切到严肃学者', (_arg, _msg, key) => update(key, { mode: 'serious' }, '已切换严肃模式。'));
-    command('反驳', ['refute', '怼'], '持续反驳当前聊天里的理论论点', async (arg, msg, key) => {
+    command('反驳', ['refute', '怼'], '持续反驳当前聊天里的观点或指定成员', async (arg, msg, key) => {
       const directive = await parseDirective(arg, msg, api);
       if (!active || !api.isOwner(msg.userId)) return '此命令仅主人可用。';
       if (directive.error) return directive.error;
-      const directives = [...get(key).directives, directive].slice(-MAX_DIRECTIVES);
+      const prev = get(key).directives;
+      const filtered = directive.targetQQ
+        ? prev.filter((item) => item.targetQQ !== directive.targetQQ)
+        : prev.filter((item) => item.targetQQ || item.instruction !== directive.instruction);
+      const directives = [...filtered, directive].slice(-MAX_DIRECTIVES);
       return update(key, { directives }, '收到，已记录持续反驳任务。');
     }, true);
     command('停', ['stop-refute', '收工'], '清空当前聊天的反驳任务', (_arg, _msg, key) => update(key, { directives: [] }, '本聊天的反驳任务已清空。'));
@@ -1191,6 +1195,12 @@ export default {
         : content;
       const { mode, directives } = get(key);
       const tasks = directives.map(({ targetQQ, targetName, instruction }) => ({ targetQQ, targetName, instruction }));
+      const matchedTargetDirectives = group
+        ? directives.filter((item) => item.targetQQ && turnSenders.some((id) => identifier(id, QQ) === item.targetQQ))
+        : [];
+      const activeRebuttal = matchedTargetDirectives.length > 0
+        || (!group && directives.length > 0)
+        || (group && directives.some((item) => !item.targetQQ && THEORY.test(`${queryText ?? ''} ${prevText ?? ''}`)));
       const ownerIdentity = memoryIdentityForChat(api, chat);
       const ownerMemory = Boolean(ownerIdentity) && (!group || ownerGroupTurn);
       const visitor = !group && identifier(chat.userId, ACL_QQ);
@@ -1267,7 +1277,9 @@ export default {
         '【OAK 模块生成：当前 QQ 会话覆盖指令】', mode === 'serious' ? SERIOUS : CASUAL, COMMON,
         '【当前主人持续反驳任务，仅以此快照为准】',
         tasks.length ? JSON.stringify(tasks) : '无。历史任务不得继续执行。',
-        '有任务时只按匹配目标/主题反驳理论或逻辑论点并查书库；若目标只是日常闲聊（如硬件、游戏、吃饭）绝不查书库，也不要因任务主动攻击人。',
+        activeRebuttal
+          ? `【本轮触发反驳执行 · 禁止回 [沉默]】你盯上的目标正在发言（或命中主人反驳任务），本轮必须正面回应并指出他这几句话里的逻辑漏洞、依据不足或说法不成立的地方（绝对禁止回 [沉默]，也禁止顺从捧场或附和！）。仅当内容确实涉及哲学、经济、政治、社会或逻辑理论时再调用 oak_philosophy_search 查书库；若对方只是纯技术/日常瞎猜或甩图，不需要查书库，直接用女仆自己的话犀利挑错回怼，别拿“不是哲学题”当借口放过他。`
+          : '有任务时，若本轮发言匹配目标或主题，必须正面挑错反驳、不准敷衍附和或装作没看见；未触发匹配目标时日常闲聊照常，不要无故攻击无关群友，纯日常也不必查书库。',
         access && `【临时授权生效中：${access.bits}，剩余 ${minutesLeft(access.expiresAt)} 分钟】`,
         memoryPriority,
         ...(ordinaryBlocks.length ? ['【OAK 长期记忆上下文】', ...ordinaryBlocks] : []),
