@@ -198,10 +198,16 @@ test('defensive phrases and customer-service tone rejected before reserving send
   })), /防御性套话/);
   assert.match(setup().preflight(exec('31', 'tieba_reply', {
     content: '帖子底下有人聊起网左很少批判自由主义，还认为自由主义如今只剩下身份政治。\n\n资产阶级自由主义从诞生起就围绕私有财产展开[E1]。\n\nE1 —— 《马克思主义原理学科辞典》'
-  })), /概述/);
+  })), /第一段违反/);
   assert.match(setup().preflight(exec('32', 'tieba_reply', {
     content: '中学时拿语录套现实，后来读《希望的原理》，这就是主帖摆出的整条思考线索。\n\n西方马克思主义把唯物史观曲解成经济决定论[E1]。\n\nE1 —— 《被肢解的马克思》'
-  })), /概述/);
+  })), /第一段违反/);
+  assert.match(setup().preflight(exec('33', 'tieba_reply', {
+    content: '把历史当作胜利者随意捏造的剧本，确实滑进了主观唯心主义；反过来认为只要有客观历史规律，偏见就无足轻重，同样漏掉了精神生产受统治关系支配这一面。\n\n具体看文献[E1]。\n\nE1 —— 《马克思列宁主义基本问题》'
+  })), /第一段违反/);
+  assert.match(setup().preflight(exec('34', 'tieba_reply', {
+    content: '在阶级社会里，统治者把史料筛选一遍，把民众反抗抹掉，把特权美化，还把历史说成天意[E1]。\n\nE1 —— 《马克思列宁主义基本问题》'
+  })), /“把”字句过多/);
 });
 test('persona hot reloads on every assembly while fixed tool policy remains', () => {
   const g = setup(); const file = path.join(g.home, 'persona.md');

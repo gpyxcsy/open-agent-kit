@@ -252,11 +252,11 @@ export function runRound({ profile = 'headless', dshBin = '', timeoutMs = 20 * 6
   } else if (existingId) {
     prompt = [
       `[${localToday()} ${new Date().toTimeString().slice(0, 5)}] 开始新一轮贴吧巡逻（复用固定巡逻会话）。`,
-      '请先调用 `tieba_settings` 查看最新配置与今日剩余额度（`quota`），依次查 `tieba_mentions` 与 `tieba_replyme` 必回评论，再按配置读新帖、写日报并按需回复。注意：发帖人与读者都看过原帖，严禁在开头第一段复述或概述原帖写了什么（例如不要写“帖子底下有人聊起……”），也严禁在开头句或第一段下判断做总结；直接从核心事实、历史条件或关键问题开聊，普通帖子控制在 120–280 字内讲清即可。',
+      '请先调用 `tieba_settings` 查看最新配置与今日剩余额度（`quota`），依次查 `tieba_mentions` 与 `tieba_replyme` 必回评论，再按配置读新帖、写日报并按需回复。注意：严禁在第一段用“把……当作/说成……”“帖子底下有人聊起……”来开头定性或复述原帖，少用“把”字句，直接从具体的历史事实或核心道理切入；一般帖子 120–280 字两段内讲清即可，绝不硬凑三段长文。',
     ].join('\n')
   } else {
     prompt = [
-      '【贴吧24h固定巡逻专席】请先 `tieba_settings` 看配置，再照下面的说明完成本轮巡逻（回帖严禁在开头复述概括原帖内容或先下判断总结，直接切入核心事实或问题，普通问题 120–280 字讲清即可）。',
+      '【贴吧24h固定巡逻专席】请先 `tieba_settings` 看配置，再照下面的说明完成本轮巡逻（回帖严禁第一段总结定性或复述原帖、少用“把”字句，普通问题 120–280 字讲清即可）。',
       '',
       dutyPrompt(),
       capabilitySection(),
