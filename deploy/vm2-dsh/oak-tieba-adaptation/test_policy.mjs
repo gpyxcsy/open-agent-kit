@@ -184,6 +184,15 @@ test('defensive phrases and customer-service tone rejected before reserving send
   assert.match(setup().preflight(exec('26', 'tieba_reply_sub', {
     pid: '991', content: '资本不会自动把效率收益变成工人的休息时间[E1]。\n\nE1 —— 《资本论》'
   })), /楼中楼与 @ 回复要简洁直接/);
+  assert.match(setup().preflight(exec('27', 'tieba_reply', {
+    content: '把养老金全押在技术跃迁上，很容易给人一种在跟时代对赌的感觉。\n\n具体来看分配制度[E1]。\n\nE1 —— 《哥达纲领批判》'
+  })), /第一段/);
+  assert.match(setup().preflight(exec('28', 'tieba_reply', {
+    content: '把日光和空气划成共有，能看得出是在认真琢磨公有制落地。\n\n但生产资料占有才是核心[E1]。\n\nE1 —— 《资本论》'
+  })), /第一段/);
+  assert.match(setup().preflight(exec('29', 'tieba_reply', {
+    content: '看到衍生品体量越滚越大，很多人会下意识以为它能把过剩商品消化掉。\n\n其实金融不直接创造新价值[E1]。\n\nE1 —— 《现代政治经济学教程》'
+  })), /第一段/);
 });
 test('persona hot reloads on every assembly while fixed tool policy remains', () => {
   const g = setup(); const file = path.join(g.home, 'persona.md');

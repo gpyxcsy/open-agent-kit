@@ -234,29 +234,29 @@ export function runRound({ profile = 'headless', dshBin = '', timeoutMs = 20 * 6
   } else if (isThreadMode) {
     if (useIsolatedThread) {
       prompt = existingId
-        ? `【帖子跟进 · ${threadKw}吧 · p/${threadId}】继续处理本帖新评论或追问（先 tieba_replyme / tieba_mentions / tieba_sub_replies 查看最新动态；若遇到质疑或反驳，先查哲学知识库与记忆核对原文论据到底谁正确，不随便认错或轻易让步）。`
+        ? `【帖子跟进 · ${threadKw}吧 · p/${threadId}】继续处理本帖新评论或追问（先 tieba_replyme / tieba_mentions / tieba_sub_replies 查看最新动态；若遇到质疑或反驳，先查哲学知识库与记忆核对原文论据到底谁正确，不随便认错或轻易让步；回复直接从具体问题切入，严禁在第一句/第一段下判断或总结，简短利落控制在 150 字左右）。`
         : [
             `【贴吧专楼 · ${threadKw}吧 · p/${threadId}】${threadTitle || '帖子跟进'}`,
-            `这是帖子 p/${threadId} 的专属会话。请先调用 tieba_settings、tieba_mentions、tieba_replyme 与 tieba_thread({tid: "${threadId}"}) 读全当前楼层与新评论，遇到质疑或反驳先查哲学知识库原文论据判断是非、不轻易认错，再按人设要求回复（无需写日报）。`,
+            `这是帖子 p/${threadId} 的专属会话。请先调用 tieba_settings、tieba_mentions、tieba_replyme 与 tieba_thread({tid: "${threadId}"}) 读全当前楼层与新评论，遇到质疑或反驳先查哲学知识库原文论据判断是非、不轻易认错，再按人设要求回复（严禁开头下判断或总结，篇幅尽量简短，无需写日报）。`,
             capabilitySection(),
           ].join('\n')
     } else {
       prompt = existingId
-        ? `【帖子跟进 · ${threadKw}吧 · p/${threadId}】${threadTitle ? `（${threadTitle}）` : ''}先用 tieba_settings、tieba_replyme、tieba_mentions 与 tieba_thread({tid: "${threadId}"}) 读清本帖当前楼层与最新评论并回复；若遇到质疑或反驳，先查哲学知识库与记忆核对原文论据到底谁正确，不随便认错或轻易让步（无需写日报）。`
+        ? `【帖子跟进 · ${threadKw}吧 · p/${threadId}】${threadTitle ? `（${threadTitle}）` : ''}先用 tieba_settings、tieba_replyme、tieba_mentions 与 tieba_thread({tid: "${threadId}"}) 读清本帖当前楼层与最新评论并回复；若遇到质疑或反驳，先查哲学知识库与记忆核对原文论据到底谁正确，不随便认错或轻易让步（严禁开头下判断或总结，保持简短直白，无需写日报）。`
         : [
             `【贴吧互动跟进专席 · ${threadKw}吧 · p/${threadId}】${threadTitle || '帖子跟进'}`,
-            `这是复用的贴吧评论/@ 互动专属会话（不占用巡逻专席）。请先调用 tieba_settings、tieba_mentions、tieba_replyme 与 tieba_thread({tid: "${threadId}"}) 读全当前楼层与新评论，遇到质疑或反驳先查哲学知识库原文论据判断是非、不轻易认错，再按人设要求回复（无需写日报）。`,
+            `这是复用的贴吧评论/@ 互动专属会话（不占用巡逻专席）。请先调用 tieba_settings、tieba_mentions、tieba_replyme 与 tieba_thread({tid: "${threadId}"}) 读全当前楼层与新评论，遇到质疑或反驳先查哲学知识库原文论据判断是非、不轻易认错，再按人设要求回复（严禁开头下判断或总结，篇幅简短利落，无需写日报）。`,
             capabilitySection(),
           ].join('\n')
     }
   } else if (existingId) {
     prompt = [
       `[${localToday()} ${new Date().toTimeString().slice(0, 5)}] 开始新一轮贴吧巡逻（复用固定巡逻会话）。`,
-      '请先调用 `tieba_settings` 查看最新配置与今日剩余额度（`quota`），依次查 `tieba_mentions` 与 `tieba_replyme` 必回评论，再按配置读新帖、写日报并按需回复。',
+      '请先调用 `tieba_settings` 查看最新配置与今日剩余额度（`quota`），依次查 `tieba_mentions` 与 `tieba_replyme` 必回评论，再按配置读新帖、写日报并按需回复。注意：回帖时严禁在开头句或第一段下判断、做总结或夸人，直接从具体问题切入，普通帖子控制在 120–280 字内讲清即可，绝不硬凑长文。',
     ].join('\n')
   } else {
     prompt = [
-      '【贴吧24h固定巡逻专席】请先 `tieba_settings` 看配置，再照下面的说明完成本轮巡逻。',
+      '【贴吧24h固定巡逻专席】请先 `tieba_settings` 看配置，再照下面的说明完成本轮巡逻（回帖严禁在开头句或第一段下判断/做总结，普通问题 120–280 字讲清即可）。',
       '',
       dutyPrompt(),
       capabilitySection(),
