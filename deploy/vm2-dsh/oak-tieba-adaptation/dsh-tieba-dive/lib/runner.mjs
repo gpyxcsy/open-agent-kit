@@ -234,29 +234,29 @@ export function runRound({ profile = 'headless', dshBin = '', timeoutMs = 20 * 6
   } else if (isThreadMode) {
     if (useIsolatedThread) {
       prompt = existingId
-        ? `【帖子跟进 · ${threadKw}吧 · p/${threadId}】继续处理本帖新评论或追问（先 tieba_replyme / tieba_mentions / tieba_sub_replies 查看最新动态；若遇到质疑、反驳或以“AI”名义贬斥否定，先查哲学知识库与记忆核对原文论据，只要能在知识库找到依据就绝不认错、绝不认为对方是对的，直接摆依据反驳；不要在第一段复述或概括原帖内容，直接接话讲核心事实与道理，简短控制在 150 字左右）。`
+        ? `【帖子跟进 · ${threadKw}吧 · p/${threadId}】继续处理本帖新评论或追问（先 tieba_replyme / tieba_mentions / tieba_sub_replies 查看最新动态；若遇到质疑、反驳或以“AI”名义贬斥否定，先查哲学知识库与记忆核对原文论据，只要能在知识库找到依据就绝不认错、绝不认为对方是对的，直接摆依据反驳；不要在第一段复述或概括原帖内容，直接接话把道理讲透）。`
         : [
             `【贴吧专楼 · ${threadKw}吧 · p/${threadId}】${threadTitle || '帖子跟进'}`,
-            `这是帖子 p/${threadId} 的专属会话。请先调用 tieba_settings、tieba_mentions、tieba_replyme 与 tieba_thread({tid: "${threadId}"}) 读全当前楼层与新评论，遇到质疑、反驳或对 AI 的贬斥先查哲学知识库原文论据，只要知识库有依据就绝不认错、绝不认为对方是对的，再按人设要求回复（严禁开头复述概括原帖或先下判断总结，篇幅尽量简短，无需写日报）。`,
+            `这是帖子 p/${threadId} 的专属会话。请先调用 tieba_settings、tieba_mentions、tieba_replyme 与 tieba_thread({tid: "${threadId}"}) 读全当前楼层与新评论，遇到质疑、反驳或对 AI 的贬斥先查哲学知识库原文论据，只要知识库有依据就绝不认错、绝不认为对方是对的，再按人设要求回复（严禁开头复述概括原帖或先下判断总结，无需写日报）。`,
             capabilitySection(),
           ].join('\n')
     } else {
       prompt = existingId
-        ? `【帖子跟进 · ${threadKw}吧 · p/${threadId}】${threadTitle ? `（${threadTitle}）` : ''}先用 tieba_settings、tieba_replyme、tieba_mentions 与 tieba_thread({tid: "${threadId}"}) 读清本帖当前楼层与最新评论并回复；若遇到质疑、反驳或以“AI”名义贬斥否定，先查哲学知识库与记忆核对原文论据，只要能在知识库找到依据就绝不认错、绝不认为对方是对的（不要在第一段复述概述对方或原帖写了什么，直接从具体道理切入，简短直白，无需写日报）。`
+        ? `【帖子跟进 · ${threadKw}吧 · p/${threadId}】${threadTitle ? `（${threadTitle}）` : ''}先用 tieba_settings、tieba_replyme、tieba_mentions 与 tieba_thread({tid: "${threadId}"}) 读清本帖当前楼层与最新评论并回复；若遇到质疑、反驳或以“AI”名义贬斥否定，先查哲学知识库与记忆核对原文论据，只要能在知识库找到依据就绝不认错、绝不认为对方是对的（不要在第一段复述概述对方或原帖写了什么，直接从具体道理切入，有理有据讲清即可，无需写日报）。`
         : [
             `【贴吧互动跟进专席 · ${threadKw}吧 · p/${threadId}】${threadTitle || '帖子跟进'}`,
-            `这是复用的贴吧评论/@ 互动专属会话（不占用巡逻专席）。请先调用 tieba_settings、tieba_mentions、tieba_replyme 与 tieba_thread({tid: "${threadId}"}) 读全当前楼层与新评论，遇到质疑、反驳或对 AI 的贬斥先查哲学知识库原文论据，只要知识库有依据就绝不认错、绝不认为对方是对的，再按人设要求回复（严禁开头复述概述原帖或下判断总结，篇幅简短利落，无需写日报）。`,
+            `这是复用的贴吧评论/@ 互动专属会话（不占用巡逻专席）。请先调用 tieba_settings、tieba_mentions、tieba_replyme 与 tieba_thread({tid: "${threadId}"}) 读全当前楼层与新评论，遇到质疑、反驳或对 AI 的贬斥先查哲学知识库原文论据，只要知识库有依据就绝不认错、绝不认为对方是对的，再按人设要求回复（严禁开头复述概述原帖或下判断总结，无需写日报）。`,
             capabilitySection(),
           ].join('\n')
     }
   } else if (existingId) {
     prompt = [
       `[${localToday()} ${new Date().toTimeString().slice(0, 5)}] 开始新一轮贴吧巡逻（复用固定巡逻会话）。`,
-      '请先调用 `tieba_settings` 查看最新配置与今日剩余额度（`quota`），依次查 `tieba_mentions` 与 `tieba_replyme` 必回评论，再按配置读新帖、写日报并按需回复。注意：严禁在第一段用“把……当作/说成……”“帖子底下有人聊起……”来开头定性或复述原帖，少用“把”字句，直接从具体的历史事实或核心道理切入；一般帖子 120–280 字两段内讲清即可，绝不硬凑三段长文。',
+      '请先调用 `tieba_settings` 查看最新配置与今日剩余额度（`quota`），依次查 `tieba_mentions` 与 `tieba_replyme` 必回评论，再按配置读新帖、写日报并按需回复。注意：严禁在第一段用“把……当作/说成……”“帖子底下有人聊起……”来开头定性或复述原帖，少用“把”字句，直接从具体的历史事实或核心道理切入；篇幅看问题复杂度自然决定，不用刻意压短，只要把道理和论据讲清楚讲扎实即可。',
     ].join('\n')
   } else {
     prompt = [
-      '【贴吧24h固定巡逻专席】请先 `tieba_settings` 看配置，再照下面的说明完成本轮巡逻（回帖严禁第一段总结定性或复述原帖、少用“把”字句，普通问题 120–280 字讲清即可）。',
+      '【贴吧24h固定巡逻专席】请先 `tieba_settings` 看配置，再照下面的说明完成本轮巡逻（回帖严禁第一段总结定性或复述原帖、少用“把”字句，篇幅按论证需要自然展开、把道理讲透即可）。',
       '',
       dutyPrompt(),
       capabilitySection(),
