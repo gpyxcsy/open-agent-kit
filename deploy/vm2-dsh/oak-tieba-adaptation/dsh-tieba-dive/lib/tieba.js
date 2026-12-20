@@ -665,7 +665,7 @@ export function encodeAddPost({ tid, fid, kw, content, tbs, bduss, quoteId, subP
     pbMsg(1, common), pbStr(4, tbs), pbStr(19, content),
     pbStr(26, String(fid)), pbStr(30, kw), pbStr(45, String(tid)),
     pbStr(46, String(quoteId)), pbStr(49, String(quoteId)),   // repostid 也要，否则只是平铺
-    pbStr(50, String(subPostId)), pbStr(20, String(replyUid)),
+    pbStr(50, String(subPostId || '')), pbStr(20, String(replyUid || '')),
     pbStr(48, '0'), pbStr(6, '1'), pbStr(18, '1'), pbStr(16, '12'),
     ...(nameShow ? [pbStr(58, nameShow)] : []),
   ])
@@ -729,6 +729,15 @@ export function parseAddPostResponse(buf) {
   return { errno, errmsg, pid }
 }
 
+export function directedReplyText({ content, replyName, replyPortrait, replyUid }) {
+  const name = String(replyName || '').replace(/[()\r\n]/g, '').trim()
+  const portrait = String(replyPortrait || '').trim()
+  if (!name || !portrait || !/^[1-9]\d*$/.test(String(replyUid || ''))) {
+    throw new Error('缺少被回复者的昵称、头像标识或 uid，暂缓发送，避免丢失回复对象')
+  }
+  return `回复 #(reply, ${portrait}, ${name}) :${content}`
+}
+
 /** 回复楼中楼（app protobuf /c/c/post/add?cmd=309731） */
 export async function replySub({ tid, kw, quoteId, subPostId, replyUid, content, replyName, replyPortrait }) {
   syncJar()
@@ -736,13 +745,9 @@ export async function replySub({ tid, kw, quoteId, subPostId, replyUid, content,
   const t = await tbs()
   let nameShow = ''
   try { nameShow = (await selfInfo()).nameShow } catch { /* 没有也能发 */ }
-  let text = content
-  if (subPostId) {
-    const nm = String(replyName || '').replace(/[()]/g, '')
-    const pt = String(replyPortrait || '')
-    if (!nm || !pt) throw new Error('缺少被回复者的昵称/头像，无法挂楼')
-    text = `回复 #(reply, ${pt}, ${nm}) :${content}`
-  }
+  // Both parent-floor replies and child-comment replies must identify the recipient.
+  // subPostId controls child targeting, not whether the recipient is rendered.
+  const text = directedReplyText({ content, replyName, replyPortrait, replyUid })
   const body = encodeAddPost({
     tid, fid: bar.fid, kw, content: text, tbs: t, nameShow,
     bduss: getCookie().replace(/^BDUSS=/, ''), quoteId, subPostId, replyUid,
