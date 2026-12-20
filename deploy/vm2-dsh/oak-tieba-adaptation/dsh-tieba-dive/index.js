@@ -13,6 +13,7 @@
  */
 import { defineTool as hostDefineTool } from './lib/toolkit.mjs'
 import * as tieba from './lib/tieba.js'
+import { resolveNotificationTarget } from './lib/reply-target.mjs'
 import { readConfig, writeConfig, DEFAULTS, configFile } from './lib/config.mjs'
 import { freshState, writeState, audit, pruneSeen, today } from './lib/state.mjs'
 import { readSchedule, writeSchedule } from './lib/schedule.mjs'
@@ -1304,8 +1305,10 @@ export function apply(ctx, config = {}) {
       if ((st.mentionReplied && st.mentionReplied[at.pid]) || (st.subReplied && st.subReplied[at.pid])) {
         return json({ ok: false, error: '这条 @ 或评论已经回过了' })
       }
-      const targetPid = at.quotePid || at.pid
-      const floorKey = `${at.tid}:${targetPid}`
+      let target
+      try { target = await resolveNotificationTarget(at, tieba) }
+      catch (error) { return json({ ok: false, error: error.message }) }
+      const floorKey = `${at.tid}:${target.quoteId}`
       const isOwner = tieba.isTiebaOwner(at.replyer, cfg.ownerIds)
       const maxLen = isOwner ? 500 : 300
       if (text.length > maxLen) return json({ ok: false, error: `正文要 4~${maxLen} 字` })
@@ -1314,28 +1317,13 @@ export function apply(ctx, config = {}) {
         return json({ ok: false, error: `该帖此楼（${floorKey}）已回复 ${q.followUpPerFloorLimit} 次，本楼追问额度已满` })
       }
 
-      // 能定位到原楼层就回在楼中楼（挂回 @/评论 下面）；找不到就退回新楼层
-      let r = null
-      let mode = 'floor'
-      if (at.quotePid) {
-        r = await tieba.replySub({
-          tid: at.tid, kw: at.fname, quoteId: at.quotePid, subPostId: at.pid,
-          replyUid: String(at.replyer.id), content: text,
-          replyName: at.replyer.nameShow, replyPortrait: at.replyer.portrait,
-        })
-        mode = 'sub'
-      } else if (!at.isFloor) {
-        const parentPid = await tieba.findFloorOfSubPost(at.tid, at.pid)
-        if (parentPid) {
-          r = await tieba.replySub({
-            tid: at.tid, kw: at.fname, quoteId: parentPid, subPostId: at.pid,
-            replyUid: String(at.replyer.id), content: text,
-            replyName: at.replyer.nameShow, replyPortrait: at.replyer.portrait,
-          })
-          mode = 'sub'
-        }
-      }
-      if (!r) r = await tieba.replyFloor({ kw: at.fname, tid: at.tid, content: text })
+      // Notification replies must stay under the resolved parent, never fall back to a new floor.
+      const mode = 'sub'
+      const r = await tieba.replySub({
+        tid: at.tid, kw: at.fname, ...target,
+        replyUid: String(at.replyer.id), content: text,
+        replyName: at.replyer.nameShow, replyPortrait: at.replyer.portrait,
+      })
       st.mentionReplies = (Number(st.mentionReplies) || 0) + 1
       st.mentionReplied = st.mentionReplied || {}
       st.mentionReplied[at.pid] = Date.now()

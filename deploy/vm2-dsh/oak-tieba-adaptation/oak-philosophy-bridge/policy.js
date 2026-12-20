@@ -245,7 +245,7 @@ export function createGuard({ home = process.env.DSH_HOME, now = () => Date.now(
       let floorKey = '';
       if (isFollowUp) {
         const rawPid = exec.name === 'tieba_reply_mention'
-          ? String(target.quotePid || target.pid || '').trim()
+          ? String((target.isFloor === true ? target.pid : target.quotePid) || target.pid || '').trim()
           : (input.pid ? String(input.pid).trim() : (input.floor != null ? `floor-${Number(input.floor) || 0}` : ''));
         if (!rawPid || !/^[a-zA-Z0-9_-]+$/.test(rawPid)) return '无法确认该楼层标识，拒绝发送追问回复。';
         floorKey = `${tid}:${rawPid}`;
