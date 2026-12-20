@@ -173,7 +173,7 @@ export function apply(ctx, config = {}) {
     let result
     try {
       mapping = await prepareModelMapping({ ctx, profile: options.profile || cfg.headlessProfile,
-        provider: cfg.replyProvider, model: cfg.replyModel })
+        provider: cfg.replyProvider, model: cfg.replyModel, reasoningEffort: cfg.replyReasoningEffort })
       result = await runRound({ ...options, modelPatch: mapping.patchFile })
     } catch (error) {
       result = { ok: false, code: -1, errorCode: 'MODEL_MAPPING_FAILED',
@@ -584,7 +584,7 @@ export function apply(ctx, config = {}) {
             try {
               const current = cfgOf()
               mapping = await prepareModelMapping({ ctx, profile: current.headlessProfile,
-                provider: current.replyProvider, model: current.replyModel })
+                provider: current.replyProvider, model: current.replyModel, reasoningEffort: current.replyReasoningEffort })
               return sendJson(res, 200, { ok: true, model: mapping.selection, checkedAt: Date.now() })
             } catch (error) {
               return sendJson(res, 422, { ok: false, error: modelMappingPublicError(error) })
@@ -600,7 +600,8 @@ export function apply(ctx, config = {}) {
                 try {
                   const mList = typeof llm.listModels === 'function' ? await llm.listModels(p.id) : []
                   for (const m of mList) {
-                    result.push({ provider: p.id, providerName: p.name || p.id, id: m.id, name: m.name || m.id })
+                    const info = await llm.resolveModelInfo(p.id, m.id).catch(() => null)
+                    result.push({ provider: p.id, providerName: p.name || p.id, id: m.id, name: m.name || m.id, reasoningEfforts: (info?.reasoning?.efforts || []).map(e => ({ id: e.id, name: e.name || e.id })) })
                   }
                 } catch (e) {
                   log(`模型列表暂不可用：${p.id}`)

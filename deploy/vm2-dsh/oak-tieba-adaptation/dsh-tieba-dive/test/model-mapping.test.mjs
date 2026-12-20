@@ -55,6 +55,26 @@ test('switches provider, model and hot endpoint on next round',async t=>{
  assert.equal(first.route.baseURL,'https://example.invalid/v1');assert.equal(f.state.resolutions,3);assert.equal(f.state.creds,3)
  await Promise.all([first.m.cleanup(),b.m.cleanup(),a.m.cleanup()])
 })
+test('projects supported reasoning effort and rejects unsupported values', async t => {
+ const f = await fixture(t)
+ f.services.llm.resolveModelInfo = async (provider, id) => ({ provider, id, reasoning: { efforts: ['low','medium','high'].map(id => ({id})) } })
+ for (const reasoningEffort of ['low','medium','high']) {
+  const {m, rows} = await overlay(f, {reasoningEffort})
+  assert.equal(rows[2].config.reasoningEffort, reasoningEffort)
+  assert.equal(m.selection.reasoningEffort, reasoningEffort)
+  await m.cleanup()
+ }
+ f.services.llm.resolveModelInfo = async (provider,id) => ({provider,id,reasoning:{efforts:[{id:'medium'}],defaultEffort:'medium'}})
+ const defaultMapping = await overlay(f)
+ assert.equal(defaultMapping.rows[2].config.reasoningEffort, 'medium')
+ await defaultMapping.m.cleanup()
+ await assert.rejects(prepareModelMapping({...f.opts, reasoningEffort: 'invalid'}), {code:'MODEL_MAPPING_EFFORT'})
+ f.services.llm.resolveModelInfo = async (provider,id) => ({provider,id})
+ await assert.rejects(prepareModelMapping({...f.opts, reasoningEffort: 'low'}), {code:'MODEL_MAPPING_EFFORT'})
+ const {m,rows} = await overlay(f)
+ assert.equal(Object.hasOwn(rows[2].config, 'reasoningEffort'), false)
+ await m.cleanup()
+})
 test('hot key resolves each time without writing either key',async t=>{
  const f=await fixture(t);const old=f.state.key;const first=await overlay(f);f.state.key='SENTINEL-secret-new-7654321';const second=await overlay(f)
  for(const {m} of [first,second]){const text=await fs.readFile(m.patchFile,'utf8');assert.ok(!text.includes(old));assert.ok(!text.includes(f.state.key));await m.cleanup()}

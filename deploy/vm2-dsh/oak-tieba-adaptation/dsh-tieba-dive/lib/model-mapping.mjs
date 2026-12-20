@@ -70,7 +70,7 @@ async function privateDirectory(dir) {
  * `runtime` is a test seam {boot, anchor}; production locates the installed API.
  * Caller must await cleanup only AFTER the child exits (including spawn errors).
  */
-export async function prepareModelMapping({ ctx, profile = 'headless', provider, model, runtimeDir, credentialsPath, runtime } = {}) {
+export async function prepareModelMapping({ ctx, profile = 'headless', provider, model, reasoningEffort = '', runtimeDir, credentialsPath, runtime } = {}) {
   validateModelProfile(profile)
   if (!nonempty(provider) || !nonempty(model)) fail('MODEL_MAPPING_SELECTION', '模型映射失败：必须同时选择渠道和模型。')
   const llm = ctx?.get('llm')
@@ -79,6 +79,7 @@ export async function prepareModelMapping({ ctx, profile = 'headless', provider,
   let info
   try { info = await llm.resolveModelInfo(provider, model) } catch { fail('MODEL_MAPPING_MODEL', '模型映射失败：所选模型无法在当前渠道解析。') }
   if (!info || info.id !== model || info.provider !== provider) fail('MODEL_MAPPING_MODEL', '模型映射失败：模型解析结果与选择不一致。')
+  if (reasoningEffort && !info.reasoning?.efforts?.some(e => e.id === reasoningEffort)) fail('MODEL_MAPPING_EFFORT', '模型映射失败：所选模型不支持此思考强度，请重新选择或使用模型默认。')
   const directory = llm.listConfigurableProviders().filter(p => p.provider === provider)
   if (directory.length !== 1) fail('MODEL_MAPPING_PROVIDER', '模型映射失败：渠道没有唯一的可读取配置。')
   const entries = [...(ctx.get('loader')?.entries() ?? [])]
@@ -124,7 +125,9 @@ export async function prepareModelMapping({ ctx, profile = 'headless', provider,
   const targetModel = one(target, MODEL, 'MODEL_MAPPING_HEADLESS_MODEL')
   if (targetPi.disabled || targetModel.disabled) fail('MODEL_MAPPING_HEADLESS_PROVIDER', '模型映射失败：目标 profile 的模型插件被禁用或动态控制。')
   if (targetCred.row.id !== 'credentials') fail('MODEL_MAPPING_HEADLESS_CREDENTIAL', '模型映射失败：目标凭据插件不是预期的 credentials entry。')
-  const selection = { provider, model }
+  // Materialize the adapter default so resumed sessions do not retain an older explicit effort.
+  const effectiveEffort = reasoningEffort || info.reasoning?.defaultEffort
+  const selection = { provider, model, ...(effectiveEffort ? { reasoningEffort: effectiveEffort } : {}) }
   const patches = [
     { id: targetPi.row.id, name: PI, config: { providers: { [provider]: route } } },
     { id: targetCred.row.id, name: LOCAL, disabled: false, config: { path: sourcePath, watch: false, ...(targetCred.row.config?.debounceMs === undefined ? {} : { debounceMs: targetCred.row.config.debounceMs }) } },

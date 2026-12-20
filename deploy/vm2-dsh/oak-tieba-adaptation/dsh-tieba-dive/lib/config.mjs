@@ -40,6 +40,7 @@ export const DEFAULTS = {
   ownerIds: ['owner_username', 'owner_nickname', '100000001'], // 主人贴吧账号白名单（用户名/昵称/ID/portrait前缀，可网页自定义）
   replyProvider: 'gemini',   // 回帖模型所属渠道/提供商（默认走 gemini-4-hydrogen-high-ais，不再默认 GPT）
   replyModel: 'gemini-4-hydrogen-high-ais', // 回帖使用的模型，前端实时根据 DSH 渠道下拉选择
+  replyReasoningEffort: '', // 空值使用模型默认思考强度
   threadSessions: false,     // 默认关闭每帖独立会话：所有追问/@共用1个固定互动专席，避免会话碎片化、更容易累计触发压缩归档
   answerQuestions: true,   // 允许回帖里解答别人的疑问
   toneGate: true,          // 拦「客服腔」（只拦几个词，不管长短）
@@ -117,6 +118,7 @@ export function normalize(raw = {}) {
     autoReply: raw.autoReply === true,
     replyProvider: String(raw.replyProvider || DEFAULTS.replyProvider).trim() || DEFAULTS.replyProvider,
     replyModel: String(raw.replyModel || DEFAULTS.replyModel).trim() || DEFAULTS.replyModel,
+    replyReasoningEffort: typeof raw.replyReasoningEffort === 'string' && /^[a-zA-Z0-9_-]{1,64}$/.test(raw.replyReasoningEffort) ? raw.replyReasoningEffort : '',
     threadSessions: raw.threadSessions === true,
     answerQuestions: raw.answerQuestions !== false,
     toneGate: raw.toneGate !== false,

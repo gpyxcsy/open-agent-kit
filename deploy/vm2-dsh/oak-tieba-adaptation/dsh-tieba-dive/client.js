@@ -1808,7 +1808,7 @@ window.__ModuleLoader__.load({
                 onChange: (e) => {
                   const [p, ...mParts] = e.target.value.split(':')
                   const m = mParts.join(':')
-                  save({ replyProvider: p, replyModel: m })
+                  save({ replyProvider: p, replyModel: m, replyReasoningEffort: '' })
                 },
               }, [
                 !selectedModelAvailable ? h('option', { key: 'unavailable', value: '', disabled: true },
@@ -1816,6 +1816,23 @@ window.__ModuleLoader__.load({
                 ...availableModels.map((m, idx) =>
                   h('option', { key: 'm_' + idx, value: `${m.provider}:${m.id}` },
                     `${m.name || m.id}（渠道：${m.providerName || m.provider}）`)),
+              ]),
+              h('label', { key: 'effort', className: 'tb-kv' }, [
+                '思考强度 ',
+                h('select', {
+                  className: 'tb-in',
+                  'aria-label': '思考强度',
+                  value: c.replyReasoningEffort || '',
+                  disabled: busy || !selectedModelAvailable,
+                  onChange: e => save({ replyReasoningEffort: e.target.value }),
+                }, [
+                  h('option', { key: 'default', value: '' }, '模型默认'),
+                  c.replyReasoningEffort && !(availableModels.find(m => `${m.provider}:${m.id}` === selectedModel)?.reasoningEfforts || []).some(e => e.id === c.replyReasoningEffort)
+                    ? h('option', { key: 'stale', value: c.replyReasoningEffort, disabled: true }, `${c.replyReasoningEffort}（已不支持，请选模型默认）`) : null,
+                  ...(availableModels.find(m => `${m.provider}:${m.id}` === selectedModel)?.reasoningEfforts || []).map(e =>
+                    h('option', { key: e.id, value: e.id }, e.id)),
+                ]),
+                h('span', { className: 'tb-kv' }, ' 仅显示模型支持的强度，无可选强度时使用默认。切换模型会重置为默认；保存后下一轮生效。'),
               ]),
               h('div', { key: 'mapping', className: 'tb-kv', style: { flexBasis: '100%' } },
                 '已配置：' + (c.replyProvider || '未设置') + ' / ' + (c.replyModel || '未设置')
