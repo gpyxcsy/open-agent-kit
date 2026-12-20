@@ -103,7 +103,7 @@ export function startHeartbeat(roundId = '') {
   }
   write()
   const t = setInterval(write, 20_000)
-  const stop = () => { clearInterval(t); try { fs.unlinkSync(hbFile()) } catch { /* ignore */ } }
+  const stop = () => { clearInterval(t); removeOwnHeartbeat(process.pid, roundId) }
   process.on('exit', stop)
   return stop
 }
@@ -132,23 +132,40 @@ export const logFile = (date = localToday()) =>
 
 let current = null
 
-/** 停止正在跑的这一轮（SIGTERM，3 秒后 SIGKILL） */
-export function stopRound() {
-  if (!current) return { ok: false, error: '当前没有在跑的轮次' }
-  const c = current
-  const killGroup = (sig) => {
-    if (process.platform === 'win32') {
-      try { spawnSync('taskkill', ['/pid', String(c.pid), '/T', '/F'], { stdio: 'ignore' }) } catch { /* 已经没了 */ }
-      return
-    }
-    try { process.kill(-c.pid, sig) } catch { try { c.kill(sig) } catch { /* 已经没了 */ } }
-  }
-  killGroup('SIGTERM')
-  setTimeout(() => { killGroup('SIGKILL'); try { fs.unlinkSync(hbFile()) } catch { /* ignore */ } }, 3000)
-  return { ok: true, pid: c.pid }
+function removeOwnHeartbeat(pid, roundId) {
+  try {
+    const hb = JSON.parse(fs.readFileSync(hbFile(), 'utf8'))
+    if (Number(hb.pid) === pid && String(hb.roundId || '') === String(roundId || '')) fs.unlinkSync(hbFile())
+  } catch { /* Missing or already replaced by another round. */ }
 }
 
-export const isRunning = () => Boolean(current && current.exitCode === null && !current.killed)
+function killGroup(child, signal) {
+  if (!child?.pid) return
+  if (process.platform === 'win32') {
+    try { spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore' }) } catch {}
+    return
+  }
+  try { process.kill(-child.pid, signal) } catch { try { child.kill(signal) } catch {} }
+}
+
+/** Keep ownership until close, heartbeat cleanup and escalation have completed. */
+export function stopRound() {
+  const run = current
+  if (!run) return { ok: false, error: '当前没有在跑的轮次' }
+  run.stopped = true
+  killGroup(run.child, 'SIGTERM')
+  if (!run.stopTimer) {
+    run.stopTimer = setTimeout(() => {
+      if (current !== run) return
+      killGroup(run.child, 'SIGKILL')
+      removeOwnHeartbeat(run.child.pid, run.roundId)
+      run.stopTimer = null
+    }, 3000)
+  }
+  return { ok: true, pid: run.child.pid }
+}
+
+export const isRunning = () => Boolean(current)
 
 const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms))
 
@@ -188,13 +205,16 @@ export function resolveDshBin(explicit = '') {
 
 /** 等子进程心跳彻底停：先等它出现（最多 20 秒），出现后每 5 秒看一次 */
 async function waitHeartbeatDone(spawnAt, deadline, roundId) {
-  let seen = false
   while (Date.now() < deadline) {
-    const at = heartbeatAt(roundId)
-    if (at > spawnAt) seen = true
-    if (seen && Date.now() - at > 90_000) return
-    if (!seen && Date.now() - spawnAt > 20_000) return   // 旧版子进程不写心跳，别死等
-    await sleepMs(5000)
+    let hb
+    try { hb = JSON.parse(fs.readFileSync(hbFile(), 'utf8')) } catch { return }
+    if (roundId && String(hb.roundId || '') !== String(roundId)) return
+    if (Number(hb.at) < spawnAt || Date.now() - Number(hb.at || 0) > 90_000) return
+    try { process.kill(Number(hb.pid), 0) } catch {
+      removeOwnHeartbeat(Number(hb.pid), hb.roundId)
+      return
+    }
+    await sleepMs(250)
   }
 }
 
@@ -263,6 +283,7 @@ export function runRound({ profile = 'headless', dshBin = '', timeoutMs = 20 * 6
     ].join('\n')
   }
 
+  if (current) return Promise.resolve({ ok: false, errorCode: 'SESSION_LOCKED', error: '上一轮仍在运行或停止清理中，请等待完成。', log: logFile() })
   const lock = acquireLock()
   if (!lock.ok) {
     return Promise.resolve({ ok: false, error: `另一个进程正在跑（pid ${lock.pid}），不重复起轮`, log: logFile() })
@@ -306,7 +327,7 @@ export function runRound({ profile = 'headless', dshBin = '', timeoutMs = 20 * 6
         shell: args.length === 0,
       })
       child.unref()
-      current = child
+      current = { child, roundId, stopped: false, stopTimer: null }
     } catch (e) {
       fs.writeSync(fd, `spawn 失败：${e.message}\n`)
       fs.closeSync(fd)
@@ -314,6 +335,8 @@ export function runRound({ profile = 'headless', dshBin = '', timeoutMs = 20 * 6
       return resolve({ ok: false, code: -1, log: f, errorCode: 'SPAWN_FAILED', error: publicRunError('SPAWN_FAILED') })
     }
 
+    const run = current
+    let spawnFailed = false
     let timedOut = false
     let errorCode = ''
     let stderrTail = ''
@@ -327,7 +350,7 @@ export function runRound({ profile = 'headless', dshBin = '', timeoutMs = 20 * 6
     let lineBuf = ''
     const timer = setTimeout(() => {
       timedOut = true
-      try { child.kill('SIGKILL') } catch { /* 已经没了 */ }
+      killGroup(child, 'SIGKILL')
     }, timeoutMs)
 
     const handleStdout = (chunk) => {
@@ -368,18 +391,16 @@ export function runRound({ profile = 'headless', dshBin = '', timeoutMs = 20 * 6
     child.stdout.on('data', (d) => { try { handleStdout(d) } catch { /* 盘满 */ } })
     child.stderr.on('data', (d) => { stderrTail = (stderrTail + d.toString('utf8')).slice(-4096); captureError(stderrTail); try { fs.writeSync(fd, d) } catch { /* 盘满 */ } })
     child.on('error', (e) => {
-      clearTimeout(timer)
-      try { fs.writeSync(fd, `子进程错误：${e.message}\n`) } catch { /* ignore */ }
-      try { fs.closeSync(fd) } catch { /* ignore */ }
-      releaseLock()
-      resolve({ ok: false, code: -1, log: f, errorCode: 'SPAWN_FAILED', error: publicRunError('SPAWN_FAILED') })
+      spawnFailed = true
+      errorCode = 'SPAWN_FAILED'
+      try { fs.writeSync(fd, `子进程错误：${e.message}\n`) } catch {}
+      // Node emits close after error; only that terminal path releases ownership.
     })
-    child.on('exit', () => { current = null })
     child.on('close', async (code) => {
       clearTimeout(timer)
       if (lineBuf.trim()) { try { fs.writeSync(fd, lineBuf + '\n') } catch { /* ignore */ } }
       // 若复用固定会话失败（如会话损坏/不存在/被占锁/上下文溢出），自动清空对应映射让下一轮干净重建，避免死循环
-      if (code !== 0 && existingId && !useIsolatedThread && (!errorCode || ['SESSION_LOCKED', 'CONTEXT_WINDOW_EXCEEDED', 'SERVER', 'TRANSPORT'].includes(errorCode))) {
+      if (!run.stopped && !timedOut && !spawnFailed && code !== 0 && existingId && !useIsolatedThread && (!errorCode || ['SESSION_LOCKED', 'CONTEXT_WINDOW_EXCEEDED', 'SERVER', 'TRANSPORT'].includes(errorCode))) {
         try {
           const curMap = readSessionMap()
           if (isThreadMode && curMap.followUpSessionId === existingId) {
@@ -393,11 +414,21 @@ export function runRound({ profile = 'headless', dshBin = '', timeoutMs = 20 * 6
       }
       try { fs.writeSync(fd, `\n===== 结束 code=${code}${timedOut ? '（超时被杀）' : ''} =====\n`) } catch { /* ignore */ }
       try { fs.closeSync(fd) } catch { /* ignore */ }
-      current = null
+      // If SIGTERM closed the leader, still finish killing its process group before allowing re-entry.
+      if (run.stopped && run.stopTimer) {
+        clearTimeout(run.stopTimer)
+        run.stopTimer = null
+        killGroup(child, 'SIGKILL')
+        removeOwnHeartbeat(child.pid, roundId)
+      }
+      if (!spawnFailed) await waitHeartbeatDone(spawnAt, deadline, roundId)
+      if (run.stopped) errorCode = 'INTERRUPTED'
+      else if (timedOut) errorCode = 'TIMEOUT'
+      const ok = code === 0 && !timedOut && !run.stopped && !spawnFailed
+      if (current === run) current = null
       releaseLock()
-      if (!timedOut) await waitHeartbeatDone(spawnAt, deadline, roundId)
-      resolve({ ok: code === 0 && !timedOut, code, log: f, timedOut, sessionId: capturedSessionId,
-        errorCode, error: code === 0 && !timedOut ? '' : publicRunError(errorCode, timedOut) })
+      resolve({ ok, code: spawnFailed ? -1 : code, log: f, timedOut, sessionId: capturedSessionId,
+        errorCode, error: ok ? '' : publicRunError(errorCode, timedOut) })
     })
   })
 }

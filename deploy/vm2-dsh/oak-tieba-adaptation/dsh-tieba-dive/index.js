@@ -20,7 +20,7 @@ import { readSchedule, writeSchedule } from './lib/schedule.mjs'
 import { appendDiary, readDiary, diaryStats, diaryFile } from './lib/diary.mjs'
 import { writeReport, readReport, listReports, reportsDir } from './lib/reports.mjs'
 import { toneCheck } from './lib/tone.mjs'
-import { runRound, readLog, logFile, stopRound, startHeartbeat, heartbeatFresh, heartbeatAt, readSessionMap, clearSessionMap } from './lib/runner.mjs'
+import { runRound, readLog, logFile, stopRound, isRunning, startHeartbeat, heartbeatFresh, heartbeatAt, readSessionMap, clearSessionMap } from './lib/runner.mjs'
 import { roundAlive } from './lib/round-state.mjs'
 import { prepareModelMapping, modelMappingPublicError } from './lib/model-mapping.mjs'
 import { readLastRun, writeLastRun, publicRunError } from './lib/run-result.mjs'
@@ -382,9 +382,8 @@ export function apply(ctx, config = {}) {
         try {
           if (sub === '/run/stop' && req.method === 'POST') {
             const r = stopRound()
-            roundRunning = false
-            collecting = false
-            endRound()
+            // Keep the round busy until the child has actually closed and cleanup completed.
+            // Its existing completion handler owns endRound / running-state release.
             log('手动停止本轮：' + (r.ok ? '已发信号' : r.error))
             return sendJson(res, 200, { ok: true, ...r })
           }
@@ -706,7 +705,7 @@ export function apply(ctx, config = {}) {
           }
           if (sub === '/run-status' && req.method === 'GET') {
             const stNow = freshState()
-            if (roundRunning && stNow.round && Date.now() - (stNow.round.startedAt || 0) > 25 * 60_000) {
+            if (roundRunning && !isRunning() && stNow.round && Date.now() - (stNow.round.startedAt || 0) > 25 * 60_000) {
               log('本轮跑了超过 25 分钟，判定卡住，复位')
               roundRunning = false
               endRound()
@@ -714,7 +713,7 @@ export function apply(ctx, config = {}) {
             // 存活判断：优先看子进程心跳（dsh 启动器退出后 node 子进程仍在跑，
             // 用进程句柄会误判成「已结束」）。含启动宽限期 90 秒，避免刚启动就被误复位导致前端动态状态消失。
             const startedAt = Number(stNow.round && stNow.round.startedAt) || 0
-            if (roundRunning && !roundAlive({ running: roundRunning, startedAt, hbAt: heartbeatAt(stNow.round && stNow.round.id) })) {
+            if (roundRunning && !isRunning() && !roundAlive({ running: roundRunning, startedAt, hbAt: heartbeatAt(stNow.round && stNow.round.id) })) {
               log('心跳超过 90 秒没更新，判定本轮结束，复位状态')
               roundRunning = false
               collecting = false
