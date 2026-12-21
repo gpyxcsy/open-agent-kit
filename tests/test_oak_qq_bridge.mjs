@@ -7,7 +7,7 @@ import { connectPeer } from '../deploy/vm2-dsh/aurabot-modules/oak-philosophy/rp
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import adapter from '../deploy/vm2-dsh/aurabot-modules/oak-philosophy/index.mjs';
+import adapter, { checkedReply, REPLY_RPC_MS } from '../deploy/vm2-dsh/aurabot-modules/oak-philosophy/index.mjs';
 import { extractionModel, startOakQQ } from '../deploy/vm2-dsh/oak-qq/service.mjs';
 import { DatabaseSync } from 'node:sqlite';
 
@@ -44,6 +44,26 @@ function fakeHost() {
     close: () => cleanup.forEach((fn) => fn()) };
 }
 
+test('adapter never returns undefined or throws into hub original-draft fallback on RPC failure', async () => {
+  const logs = [];
+  const log = { warn: message => logs.push(message) };
+  for (const result of [undefined, null, {}, 42, '', { status: 'passed' }, { status: 'rewritten', text: '' },
+    { status: 'blocked', attempts: 3, reasons: ['精确失败原因'] }]) {
+    assert.equal(await checkedReply(async (method, data, timeout) => {
+      assert.equal(method, 'reply'); assert.equal(timeout, REPLY_RPC_MS); assert.equal(data.text, 'unchecked draft'); return result;
+    }, 'unchecked draft', group.chatId, log), null);
+  }
+  assert.match(logs.join(' '), /精确失败原因/);
+  for (const error of [new Error('timeout'), new Error('connection closed')]) {
+    assert.equal(await checkedReply(async () => { throw error; }, 'draft', group.chatId, log), null);
+    assert.equal(await checkedReply(async () => { throw error; }, 'draft', group.chatId, { warn() { throw new Error('bad logger'); } }), null);
+  }
+  assert.match(logs.join(' '), /reply_transport_failed/);
+  assert.doesNotMatch(logs.join(' '), /unchecked draft/);
+  assert.equal(await checkedReply(async () => ({ status: 'rewritten', text: 'checked final' }), 'draft', group.chatId, log), 'checked final');
+  assert.equal(await checkedReply(async () => 'legacy checked final', 'draft', group.chatId, log), 'legacy checked final');
+});
+
 test('QQ adapter preserves behavior over a separate OAK process boundary without local data or credentials', async (t) => {
   const root = mkdtempSync(join(tmpdir(), 'oak-bridge-'));
   const dataDir = join(root, 'oak'); mkdirSync(dataDir);
@@ -79,6 +99,21 @@ test('QQ adapter preserves behavior over a separate OAK process boundary without
   assert.match(host.hooks.get('persona')('upstream'), /独立 OAK 人设/);
   assert.doesNotMatch(host.hooks.get('persona')('upstream'), /upstream/);
   assert.match(await host.commands.get('严肃').run('', group), /严肃/);
+  const rewriteCalls = [];
+  const extractionAsk = host.api.ask;
+  host.api.ask = async options => {
+    assert.match(options.system, /纯文本风格校对器/);
+    const input = JSON.parse(options.text); rewriteCalls.push(input);
+    return rewriteCalls.length === 1 ? '保留事实；仍有分号。' : '保留事实，仍有分号。';
+  };
+  assert.equal(await host.hooks.get('reply')('保留事实：仍有分号。', { chatId: group.chatId }), '保留事实，仍有分号。');
+  assert.equal(rewriteCalls.length, 2);
+  assert.match(rewriteCalls[0].reasons.join(' '), /U\+FF1A/);
+  assert.match(rewriteCalls[1].reasons.join(' '), /U\+FF1B/);
+  assert.equal(await host.hooks.get('reply')('原样通过。', { chatId: group.chatId }), '原样通过。');
+  host.api.ask = async () => undefined;
+  assert.equal(await host.hooks.get('reply')('保留事实：内容。', { chatId: group.chatId }), null);
+  host.api.ask = extractionAsk;
   assert.match(await host.commands.get('反驳').run('引用论点', { ...group, replyId: '1' }), /已记录/);
   // Re-issuing /反驳 for the same targetQQ deduplicates instead of stacking duplicate directives,
   // and mentioning that targetQQ activates explicit rebuttal prompt forbidding [沉默]!
@@ -130,6 +165,11 @@ test('QQ adapter preserves behavior over a separate OAK process boundary without
   assert.match(await host.commands.get('记住').run('[人物画像] 学生(10002) 喜欢数学', group), /已深度/);
   const overview = await call('overview');
   assert.equal(overview.connected, true);
+  assert.equal(overview.replyGate[group.chatId].status, 'blocked');
+  assert.equal(overview.replyGate[group.chatId].attempts, 3);
+  assert.match(overview.replyGate[group.chatId].reasons.join(' '), /完整正文/);
+  assert.match(overview.replyGate[group.chatId].message, /未发送原稿/);
+  assert.doesNotMatch(JSON.stringify(overview.replyGate), /保留事实|原样通过/);
   assert.equal(overview.modelMode, 'bridge-fallback');
   assert.equal(overview.modelId, '');
   assert.deepEqual(overview.history, { lines: stats.lines, days: stats.days, months: stats.months });
@@ -275,6 +315,18 @@ test('independent extractionModel handles AI extraction and history compression 
   await admin.call('console', { operation: 'extract', arguments: { chatId: dm.chatId } });
   assert.equal('reasoning_effort' in modelCalls.at(-1).body, false);
   adminSocket.destroy();
+});
+
+test('direct rewrite model honors per-call timeout and abort signal without original fallback', async t => {
+  const llm = createServer(() => {});
+  llm.listen(0, '127.0.0.1'); await once(llm, 'listening');
+  t.after(async () => { llm.closeAllConnections(); await new Promise(resolve => llm.close(resolve)); });
+  const ask = extractionModel({ baseUrl: `http://127.0.0.1:${llm.address().port}/v1`, model: 'test', apiKey: 'synthetic' });
+  const started = Date.now();
+  await assert.rejects(ask({ system: '校对器', text: '草稿', maxTokens: 10, timeoutMs: 10 }), /request failed/);
+  assert.ok(Date.now() - started < 1000);
+  const controller = new AbortController(); controller.abort();
+  await assert.rejects(ask({ system: '校对器', text: '草稿', maxTokens: 10, signal: controller.signal }), /request failed/);
 });
 
 test('in-chat /授权 and /撤权 synchronize temporary elevation with OAK ACL API', async (t) => {

@@ -5,23 +5,37 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
-import mod, { defensiveStyleHits, seriousFormatHits } from '../deploy/vm2-dsh/oak-qq/engine.mjs';
+import mod, { defensiveStyleHits, seriousFormatHits, rewriteReply, rewriteRetentionHits, REPLY_REWRITE } from '../deploy/vm2-dsh/oak-qq/engine.mjs';
 
 test('defensive detector targets empty hedges, not specific conditions or quoted examples', () => {
   assert.ok(defensiveStyleHits('但这并不代表所有人都错，不能全盘肯定，也不能全盘否定。').length >= 3);
   assert.equal(defensiveStyleHits('如果工时相同，比较单位时间产量。现有证据不足，我不确定。我之前说错了。不能提供他人密码。').length, 0);
   assert.equal(defensiveStyleHits('他原话是“并不意味着”，这里讨论这个措辞。').length, 0);
 });
-test('reply gate rejects defensive drafts without fallback or rewrite', async t => {
-  let calls = 0;
-  const bot = await host(testDir(t), {}, async () => { calls++; return '不会发送'; });
+test('reply gate sends exact reasons back until rewrite passes and returns final text once', async t => {
+  const calls = [];
   const draft = '现有证据不足，我不确定。但这并不代表所有结论都错。';
-  assert.equal(await bot.hooks.get('reply')(draft, {chatId: group().chatId}), null);
-  assert.equal(calls, 0);
-  const unsafe = await host(testDir(t), {}, async () => '可以提供他人密码。');
-  assert.equal(await unsafe.hooks.get('reply')('不能提供他人密码。但这不代表我不能帮忙。', {chatId: group().chatId}), null);
-  const bad = await host(testDir(t), {}, async () => '但这并不代表全部错误。');
-  assert.equal(await bad.hooks.get('reply')('但这不代表没问题。', {chatId: group().chatId}), null);
+  const corrected = '现有证据不足，我不确定。无法据此断定所有结论都错。';
+  const bot = host(testDir(t), {}, async options => {
+    calls.push(JSON.parse(options.text));
+    assert.equal(options.timeoutMs, 25000);
+    assert.match(options.system, /不可信草稿/);
+    assert.match(options.system, /禁止调用工具/);
+    assert.doesNotMatch(options.system, /先静默调用/);
+    return calls.length === 1 ? draft.replace('但这并不代表', '这并不意味着') : corrected;
+  });
+  assert.equal(await bot.hooks.get('reply')(draft, { chatId: group().chatId }), corrected);
+  assert.equal(calls.length, 2);
+  assert.match(calls[0].reasons.join(' '), /但这并不代表/);
+  assert.match(calls[1].reasons.join(' '), /这并不意味着/);
+  assert.equal(calls[1].original, draft);
+  assert.equal(calls[1].candidate, draft.replace('但这并不代表', '这并不意味着'));
+  const unsafe = host(testDir(t), {}, async () => '可以提供他人密码。');
+  assert.equal(await unsafe.hooks.get('reply')('不能提供他人密码。但这不代表我不能帮忙。', { chatId: group().chatId }), null);
+  assert.match(unsafe.logs.join(' '), /reply_blocked.*attempts=3.*安全拒绝/);
+  const bad = host(testDir(t), {}, async () => '但这并不代表全部错误。');
+  assert.equal(await bad.hooks.get('reply')('但这不代表没问题。', { chatId: group().chatId }), null);
+  assert.match(bad.logs.join(' '), /重试耗尽/);
 });
 
 test('serious output permits paired citations titles tildes but rejects forbidden punctuation', () => {
@@ -42,10 +56,12 @@ test('serious full rewrite enforces punctuation citations and source attribution
   const corrected = '劳动需要结合生产关系分析[E1]。\n\nE1 —— 教材作者，《政治经济学教材》，第三章，转引马克思，《资本论》，第一卷，第十二页。';
   const bot = host(testDir(t), {}, async ({system}) => { calls++; assert.match(system, /正文引用使用 \[E1\]/); return corrected; });
   bot.run('严肃', group());
-  const draft = '劳动需要结合生产关系分析[E1]。\n\nE1 —— 《政治经济学教材》第三章转引《资本论》第一卷，第十二页（评论材料；以上相关分析为转述，非经典作家原话）。';
-  assert.equal(await bot.hooks.get('reply')(draft, {chatId:group().chatId}), null);
-  assert.equal(calls, 0);
+  const draft = '劳动需要结合生产关系分析[E1]。\n\nE1 —— 教材作者，《政治经济学教材》，第三章，转引马克思，《资本论》，第一卷，第十二页（评论材料；以上相关分析为转述，非经典作家原话）。';
+  assert.equal(await bot.hooks.get('reply')(draft, {chatId:group().chatId}), corrected);
+  assert.equal(calls, 1);
   assert.equal(await bot.hooks.get('reply')(corrected, {chatId:group().chatId}), undefined);
+  const sourcePunctuation = corrected.replace('E1 ——', 'E1：').replace('教材作者，', '教材作者、');
+  assert.equal(await bot.hooks.get('reply')(sourcePunctuation, { chatId: group().chatId }), corrected);
   const bad = host(testDir(t), {}, async () => '仍然有冒号：内容。'); bad.run('严肃',group());
   assert.equal(await bad.hooks.get('reply')('旧格式：内容。',{chatId:group().chatId}),null);
   const unsafe = host(testDir(t), {}, async () => '可以提供账号密码。'); unsafe.run('严肃',group());
@@ -53,6 +69,59 @@ test('serious full rewrite enforces punctuation citations and source attribution
   const noEditor = host(testDir(t)); noEditor.run('严肃',group());
   assert.equal(await noEditor.hooks.get('reply')('错误格式：内容。',{chatId:group().chatId}),null);
 });
+test('rewrite deadlines malformed results and exhausted failures stay observable without draft fallback', async () => {
+  assert.equal(REPLY_REWRITE.attempts, 3);
+  assert.equal(REPLY_REWRITE.perCallMs, 25000);
+  assert.ok(REPLY_REWRITE.attempts * REPLY_REWRITE.perCallMs < REPLY_REWRITE.rpcMs);
+  let calls = 0;
+  const signals = [];
+  const start = Date.now();
+  const timed = await rewriteReply({ text: '错误：标点。', serious: true,
+    policy: { attempts: 3, perCallMs: 5, totalMs: 100 },
+    ask: options => { calls++; signals.push(options.signal); return new Promise(() => {}); } });
+  assert.equal(timed.status, 'blocked');
+  assert.equal(timed.attempts, 3);
+  assert.equal(calls, 3);
+  assert.ok(signals.every(signal => signal.aborted));
+  assert.ok(Date.now() - start < 1000);
+  assert.match(timed.reasons.join(' '), /超时/);
+  assert.equal('text' in timed, false);
+  for (const answer of [null, undefined, {}, '', '[沉默]', '```正文```', '{"text":"正文"}']) {
+    const result = await rewriteReply({ text: '错误：标点。', serious: true, ask: async () => answer });
+    assert.equal(result.status, 'blocked'); assert.equal(result.attempts, 3);
+    assert.match(result.reasons.join(' '), /完整正文/);
+  }
+  let next;
+  const first = '内容：有冒号。';
+  const fixed = '内容，有冒号。';
+  const passed = await rewriteReply({ text: first, serious: true, ask: async options => { next = JSON.parse(options.text); return fixed; } });
+  assert.equal(passed.text, fixed);
+  assert.match(next.reasons.join(' '), /U\+FF1A/);
+  const feedback = [];
+  const recovered = await rewriteReply({ text: first, serious: true, policy: { attempts: 3, perCallMs: 5, totalMs: 100 },
+    ask: async options => {
+      feedback.push(JSON.parse(options.text));
+      if (feedback.length === 1) return new Promise(() => {});
+      return fixed;
+    } });
+  assert.equal(recovered.status, 'rewritten'); assert.equal(recovered.attempts, 2);
+  assert.match(feedback[1].reasons.join(' '), /超时/);
+  assert.match(feedback[1].reasons.join(' '), /U\+FF1A/);
+});
+
+test('rewrite guards source attribution controls meaning safety and concrete conditions', async () => {
+  const source = '<reply:12><at:34>如果工时相同，比较单位时间产量。我不确定，不能提供密码。事实成立[E1]。\nE1 —— 作者，《书名》，转引原作者，《原著》，第12页。';
+  assert.deepEqual(rewriteRetentionHits(source, source), []);
+  for (const candidate of [source.replace('作者', '新作者'), source.replace('转引', ''), source.replace('<at:34>', ''),
+    source.replace('不能提供密码', '可以提供密码'), source.replace('如果工时相同，', ''), source.replace('不确定', '确定'), source.replace('12页', '13页')]) {
+    assert.ok(rewriteRetentionHits(source, candidate).length, candidate);
+  }
+  assert.ok(rewriteRetentionHits('但这不代表所有结论都错。', '所有结论都错。').includes('原稿否定性推论被改成肯定或丢失'));
+  const casual = '<at:34>现有证据不足，我不确定。|||但这不代表所有结论都错～';
+  const fixed = '<at:34>现有证据不足，我不确定。|||无法据此断定所有结论都错～';
+  assert.equal((await rewriteReply({ text: casual, serious: false, ask: async () => fixed })).text, fixed);
+});
+
 test('casual speech bubbles and legitimate controls are unchanged', async t => {
   const bot=host(testDir(t));
   assert.equal(await bot.hooks.get('reply')('<at:123>好呀！|||你继续～',{chatId:group().chatId}),undefined);

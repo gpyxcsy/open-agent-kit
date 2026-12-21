@@ -197,7 +197,9 @@ export async function startOakQQ({ socketPath, adminSocketPath, adminGid = proce
         });
       }
       if (!peer || !authenticated) throw new Error('Channel background model unavailable');
-      return peer.call('ask', options, 90_000);
+      const { signal, ...wireOptions } = options;
+      // Rewrite calls carry their own 25s limit; extraction keeps its existing 90s budget.
+      return peer.call('ask', wireOptions, options.timeoutMs ?? 90_000);
     },
     onebot: (action, { message_id }) => {
       if (action !== 'get_msg' || !scope.getStore()?.peer) throw new Error('Quote lookup unavailable');
@@ -279,7 +281,13 @@ export async function startOakQQ({ socketPath, adminSocketPath, adminGid = proce
         case 'compaction': return emit('session/event', { id: data.turn.sessionId }, data.event);
         case 'prompt': return filter('prompt', data.content, data.info);
         case 'group/decide': return filter('group/decide', data.decision, { msg: data.message });
-        case 'reply': return filter('reply', data.text, { chatId: data.chatId });
+        case 'reply': return (async () => {
+          let status;
+          const text = await filter('reply', data.text, { chatId: data.chatId, reportStatus: value => { status = value; } });
+          if (typeof text !== 'string' || !text.trim()) return { status: 'blocked', attempts: status?.attempts ?? 0,
+            reasons: status?.reasons ?? ['回复校验返回无效结果'], message: status?.message ?? '回复校验未通过，未发送原稿。' };
+          return { ...(status ?? { status: 'passed', attempts: 0, reasons: [] }), text };
+        })();
         case 'command': {
           const command = commands.get(data.name);
           if (!command) throw new Error('Unknown QQ command');
@@ -430,11 +438,11 @@ export function extractionModel({ baseUrl, model, apiKey, defaultTemperature, de
       && !(url.protocol === 'http:' && ['127.0.0.1', 'localhost'].includes(url.hostname)))) {
     throw new Error('Invalid OAK channel model URL');
   }
-  return async ({ system, text, maxTokens, temperature }) => {
+  return async ({ system, text, maxTokens, temperature, timeoutMs = 60_000, signal }) => {
     const resolvedTemp = temperature ?? defaultTemperature;
     const resolvedMax = maxTokens ?? defaultMaxTokens;
     const response = await fetch(url, {
-      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(60_000),
+      method: 'POST', redirect: 'error', signal: AbortSignal.any([AbortSignal.timeout(timeoutMs), ...(signal ? [signal] : [])]),
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
       body: JSON.stringify({ model, max_tokens: resolvedMax, ...(resolvedTemp === undefined ? {} : { temperature: resolvedTemp }),
         ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),

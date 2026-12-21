@@ -3,6 +3,23 @@ import { connectPeer } from './rpc.mjs';
 
 const SOCKET = '/run/oak-qq/bridge.sock';
 const TOOL_UNAVAILABLE = { ok: false, message: 'OAK 当前不可用。' };
+export const REPLY_RPC_MS = 90_000;
+const warnReply = (log, message) => { try { log?.warn?.(message); } catch {} };
+
+// Returning undefined or throwing here makes hub.deliverTurn keep the unchecked original.
+// All failures must instead return null, with a content-free operator-visible reason.
+export async function checkedReply(request, text, chatId, log) {
+  try {
+    const result = await request('reply', { text, chatId }, REPLY_RPC_MS);
+    if (result && ['passed', 'rewritten'].includes(result.status) && typeof result.text === 'string' && result.text.trim()) return result.text;
+    // Accept legacy service text during a rolling upgrade, but never undefined/object/null.
+    if (typeof result === 'string' && result.trim()) return result;
+    warnReply(log, `[oak-style] reply_blocked chat=${chatId} attempts=${Number(result?.attempts) || 0} reasons=${JSON.stringify(result?.reasons ?? ['校验服务无效结果'])}，未发送原稿，查看 OAK 内部状态后重试`);
+  } catch {
+    warnReply(log, `[oak-style] reply_transport_failed chat=${chatId}，校验连接失败或超过 ${REPLY_RPC_MS} 毫秒，未发送原稿，请稍后重试`);
+  }
+  return null;
+}
 
 function messageOf(msg) {
   if (!msg) return undefined;
@@ -44,11 +61,20 @@ export default {
           return true;
         }
         if (method === 'ask') {
-          const { system, text, maxTokens, temperature, model } = data ?? {};
+          const { system, text, maxTokens, temperature, model, timeoutMs } = data ?? {};
           if (typeof system !== 'string' || typeof text !== 'string' || system.length + text.length > 200_000
               || !Number.isInteger(maxTokens) || maxTokens < 1 || maxTokens > 2400) throw new Error('Invalid model request');
-          return api.ask({ system, text, maxTokens, temperature,
-            ...(model && typeof model.provider === 'string' && typeof model.model === 'string' ? { model: { provider: model.provider, model: model.model } } : {}) });
+          if (timeoutMs !== undefined && (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 25_000)) throw new Error('Invalid model deadline');
+          let timer;
+          try {
+            const answer = api.ask({ system, text, maxTokens, temperature,
+              ...(model && typeof model.provider === 'string' && typeof model.model === 'string' ? { model: { provider: model.provider, model: model.model } } : {}) });
+            // Aurabot background ask is text-only but currently has no abort option. Bound the
+            // delegation result locally; late completions have no delivery path or side effects.
+            return await (timeoutMs === undefined ? answer : Promise.race([answer, new Promise((_, reject) => {
+              timer = setTimeout(() => reject(new Error('OAK rewrite model timed out')), timeoutMs);
+            })]));
+          } finally { clearTimeout(timer); }
         }
         const { messageId } = data ?? {};
         if (method !== 'quote') throw new Error('Unsupported QQ request');
@@ -111,10 +137,7 @@ export default {
           if (result) return { ...decision, ...result };
         } catch { return undefined; }
       });
-      api.on('reply', async (text, { chatId } = {}) => {
-        // null explicitly cancels delivery in Aurabot; never fall back to an unchecked draft on timeout.
-        try { return await request('reply', { text, chatId }, 45_000); } catch { return null; }
-      });
+      api.on('reply', (text, { chatId } = {}) => checkedReply(request, text, chatId, api.log));
       for (const command of spec.commands) {
         api.command({ ...command, async run(argument, msg) {
           if (!api.isOwner(msg?.userId)) return '此命令仅主人可用。';
