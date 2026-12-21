@@ -103,6 +103,14 @@ test('1800 main / 300 sub and mention character limits enforced', () => {
   const m = setup({ mentionEvery: true, mention: '吧友' });
   assert.match(m.preflight(exec('2', 'tieba_reply', { content: '字'.repeat(1798) })), /1800/);
 });
+test('defensive boilerplate variants rejected while concrete boundaries remain allowed', () => {
+  for (const content of ['这不代表所有情况都如此。', '并不意味着我们应当全盘否定。', '这也不等于没有价值。', '需要强调的是，不能以偏概全。', '并 不 意 味 着这是唯一解释。']) {
+    assert.match(setup().preflight(exec('1', 'tieba_reply', { content })), /防御性套话/);
+  }
+  for (const content of ['这组数据只覆盖该厂今年一季度。', '目前证据不足，无法确认这个说法。', '我前文引用的年份有误，应为一八六七年。', '不能提供他人的账号密码。']) {
+    assert.equal(setup().preflight(exec('1', 'tieba_reply', { content })), undefined);
+  }
+});
 test('Markdown, external links, internal IP, keys and pictures rejected', () => {
   for (const content of ['**加粗**', '# 标题', '> 引用', '[文字](网址)', '```code```', 'https://example.com', 'www.example.com',
     '内网 ' + ['10', '0', '0', '1'].join('.'), '地址 ' + ['192', '168', '1', '1'].join('.'), '地址 ' + ['172', '16', '0', '10'].join('.'), 'localhost', ['fd00', '', '1'].join(':'), 'api_key=very-secret', 'BDUSS=secret-value',

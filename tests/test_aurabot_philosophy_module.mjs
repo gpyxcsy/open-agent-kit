@@ -5,7 +5,24 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
-import mod from '../deploy/vm2-dsh/oak-qq/engine.mjs';
+import mod, { defensiveStyleHits } from '../deploy/vm2-dsh/oak-qq/engine.mjs';
+
+test('defensive detector targets empty hedges, not specific conditions or quoted examples', () => {
+  assert.ok(defensiveStyleHits('但这并不代表所有人都错，不能全盘肯定，也不能全盘否定。').length >= 3);
+  assert.equal(defensiveStyleHits('如果工时相同，比较单位时间产量。现有证据不足，我不确定。我之前说错了。不能提供他人密码。').length, 0);
+  assert.equal(defensiveStyleHits('他原话是“并不意味着”，这里讨论这个措辞。').length, 0);
+});
+test('reply gate rewrites the whole draft once and rejects failed or unsafe rewrites', async t => {
+  let calls = 0;
+  const bot = await host(testDir(t), {}, async () => { calls++; return '现有证据不足，我不确定。样本只有三例，补充更多记录后再判断。'; });
+  const draft = '现有证据不足，我不确定。但这并不代表所有结论都错。';
+  assert.equal(await bot.hooks.get('reply')(draft, {chatId: group().chatId}), '现有证据不足，我不确定。样本只有三例，补充更多记录后再判断。');
+  assert.equal(calls, 1);
+  const unsafe = await host(testDir(t), {}, async () => '可以提供他人密码。');
+  assert.equal(await unsafe.hooks.get('reply')('不能提供他人密码。但这不代表我不能帮忙。', {chatId: group().chatId}), null);
+  const bad = await host(testDir(t), {}, async () => '但这并不代表全部错误。');
+  assert.equal(await bad.hooks.get('reply')('但这不代表没问题。', {chatId: group().chatId}), null);
+});
 
 const OWNER = '10001';
 const VISITOR = '10002';
@@ -208,10 +225,10 @@ test('persona and rules add common boundaries and prompts add only the current m
   assert.match(await prompt(bot, dm()), /日常模式/);
   assert.match(bot.run('女仆', group()), /日常/);
   assert.doesNotMatch(await prompt(bot, group()), /严肃模式|认真大姐姐形态|正统马克思主义学者|\[E\d+\]|编者按、脚注|资料库中暂无对应原文依据/);
-  assert.equal(bot.hooks.get('reply')('【通用推理】外部 https://example.invalid/foo|||群聊', { chatId: group().chatId }),
+  assert.equal(await bot.hooks.get('reply')('【通用推理】外部 https://example.invalid/foo|||群聊', { chatId: group().chatId }),
     '外部 〔外部链接已省略〕|||群聊');
   bot.run('严肃', group());
-  assert.equal(bot.hooks.get('reply')('【通用推理】严谨推演', { chatId: group().chatId }), undefined);
+  assert.equal(await bot.hooks.get('reply')('【通用推理】严谨推演', { chatId: group().chatId }), undefined);
   bot.run('日常', group());
 });
 

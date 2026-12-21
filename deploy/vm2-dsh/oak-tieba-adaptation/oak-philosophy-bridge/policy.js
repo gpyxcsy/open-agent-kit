@@ -13,6 +13,10 @@ const MEMORY = new Set(['ping', 'smart_rag_query', 'memory_recall', 'memory_reme
 export const chinaDate = (now = Date.now()) => new Date(now + 8 * 3600000).toISOString().slice(0, 10);
 // A draft gets a specific rejection and can be rewritten before any send occurs.
 export const DEFENSIVE_PHRASES = Object.freeze(['但这并不代表', '这并不意味着', '不能一概而论',
+  '这不代表', '这不意味着', '并不代表', '并不意味着', '也不等于', '并不等于',
+  '不必然意味着', '不意味着', '不能据此证明', '不能简单地将', '不能片面地认为',
+  '不能以偏概全', '以偏概全地', '非黑即白地', '需要强调的是', '需要说明的是',
+  '反对必要的逻辑限定', '支持冗余表达', '尚未穷尽所有可能', '并非没有价值',
   '不能简单否定', '不能全盘肯定', '不能全盘否定', '存在一定合理性但也有局限', '需要指出的是',
   '综上所述', '总的来说', '总而言之', '简而言之', '值得注意的是', '作为AI', '作为助手',
   '希望对你有帮助', '如有疑问', '库里没翻到', '只能按已有资料说到这', '资料库中暂无对应原文',

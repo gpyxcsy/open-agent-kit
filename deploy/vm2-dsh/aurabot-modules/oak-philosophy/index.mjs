@@ -112,7 +112,8 @@ export default {
         } catch { return undefined; }
       });
       api.on('reply', async (text, { chatId } = {}) => {
-        try { return await request('reply', { text, chatId }, 1500); } catch { return undefined; }
+        // null explicitly cancels delivery in Aurabot; never fall back to an unchecked draft on timeout.
+        try { return await request('reply', { text, chatId }, 45_000); } catch { return null; }
       });
       for (const command of spec.commands) {
         api.command({ ...command, async run(argument, msg) {
