@@ -200,7 +200,9 @@ export function apply(ctx, config = {}) {
     } finally { try { await mapping?.cleanup() } catch {} }
     const lastRun = { roundId: options.roundId || active?.id || '', startedAt, finishedAt: Date.now(),
       ok: result.ok === true, code: result.code ?? -1, errorCode: result.errorCode || '',
-      error: result.error || '', model: mapping?.selection || { provider: cfg.replyProvider, model: cfg.replyModel } }
+      error: result.error || '', model: mapping?.selection || { provider: cfg.replyProvider, model: cfg.replyModel },
+      ...(result.barResults ? { bars: result.barResults.map(item => ({ bar: item.barKw, ok: item.ok === true,
+        sessionId: item.sessionId || '', errorCode: item.errorCode || '', error: item.error || '' })) } : {}) }
     try { writeLastRun(lastRun) } catch { log('无法保存最近轮次状态，请检查磁盘权限或空间') }
     if (!lastRun.ok) noteError('后台模型轮', lastRun.error)
     else if (lastError?.where === '后台模型轮') lastError = null
@@ -1129,7 +1131,7 @@ export function apply(ctx, config = {}) {
       const cutoff = Date.now() - cfg.dedupeDays * 86400_000
       const marked = all.map((t) => {
         const seenAt = Number(st.seen[`t:${t.id}`] || 0)
-        return { ...t, seen: seenAt > cutoff }
+        return { ...t, seen: seenAt > cutoff, replied: Boolean(st.replied?.[String(t.id)] || st.seen[`reply:${t.id}`]) }
       })
       // 关键词：标题命中的排前面（keywords 以前是死配置，这里接上）
       const kws = (cfg.keywords || []).map((k) => String(k).trim()).filter(Boolean)
@@ -1141,7 +1143,8 @@ export function apply(ctx, config = {}) {
       const fresh = withHit.filter((t) => !t.seen)
       try { st.seen = pruneSeen(st.seen); writeState(st) } catch { /* 清不动就算了 */ }
       const threads = (args.onlyFresh === true ? fresh : withHit).slice(0, 120)
-      return json({ kw, fid, count: all.length, fresh: fresh.length, threads })
+      return json({ kw, fid, count: all.length, fresh: fresh.length, threads,
+        note: 'seen只表示读过，不代表回复过。未读为空时可用pages增加到3至5并onlyFresh false，优先阅读replied false的候选。不要重复已回复帖子，不强行为无实质内容的帖子发言。' })
     },
   })
 

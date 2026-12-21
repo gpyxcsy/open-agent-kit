@@ -101,7 +101,7 @@ test('1800 main / 300 sub and mention character limits enforced', () => {
   assert.match(g.preflight(exec('2', 'tieba_reply', { content: '字'.repeat(1801) })), /1800/);
   assert.match(g.preflight(exec('2', 'tieba_reply_sub', { pid: '991', content: '字'.repeat(301) })), /300/);
   const m = setup({ mentionEvery: true, mention: '吧友' });
-  assert.match(m.preflight(exec('2', 'tieba_reply', { content: '字'.repeat(1798) })), /1800/);
+  assert.equal(m.preflight(exec('2', 'tieba_reply', { content: ('字'.repeat(100) + '\n').repeat(17) + '字'.repeat(83) })), undefined);
 });
 test('defensive boilerplate variants rejected while concrete boundaries remain allowed', () => {
   for (const content of ['这不代表所有情况都如此。', '并不意味着我们应当全盘否定。', '这也不等于没有价值。', '需要强调的是，不能以偏概全。', '并 不 意 味 着这是唯一解释。']) {
@@ -110,6 +110,26 @@ test('defensive boilerplate variants rejected while concrete boundaries remain a
   for (const content of ['这组数据只覆盖该厂今年一季度。', '目前证据不足，无法确认这个说法。', '我前文引用的年份有误，应为一八六七年。', '不能提供他人的账号密码。']) {
     assert.equal(setup().preflight(exec('1', 'tieba_reply', { content })), undefined);
   }
+});
+test('mandatory comma full-stop contract rejects all other punctuation independent of switch', () => {
+  for (const mark of ['：', ':', '；', ';', '、', '？', '?', '！', '!', '"', '\'', '‘', '’', '“', '”', '[', ']', '—', '-', '/', '@', '#', '…', '·', ',', '.', '％', '%', '=', '+', '\t']) {
+    const g = setup();
+    const policy = path.join(g.home, 'policy.json');
+    fs.writeFileSync(policy, JSON.stringify({allowSend:true, strictPunctuation:false}));
+    const unchecked = createGuard({home:g.home, policyFile:policy});
+    assert.match(unchecked.preflight(exec('100', 'tieba_reply', {content:'材料包含' + mark + '符号。'})), /公开回复只用/);
+    assert.equal(fs.existsSync(g.stateFile), false);
+  }
+  assert.equal(setup().preflight(exec('1', 'tieba_reply', {content:'外文书名 Capital Volume 1 可以用普通空格分词，中文用逗号。\n\n下一段继续论证。'})), undefined);
+});
+test('restored citations and annotation punctuation preserve detailed source mapping', () => {
+  const content = '工厂法的形成涉及工人斗争和生产条件[E1]。\n\nE1 —— 甲作者《劳动史研究》，第二章，第3卷，2001年版，第12至15页（该书转引马克思《资本论》第一卷）。';
+  assert.equal(setup().preflight(exec('1', 'tieba_reply', {content})), undefined);
+  assert.equal(setup().preflight(exec('1', 'tieba_reply', {content:'自然接话可以用波浪号~也可以用～。书名《资本论》（注释）(annotation)。'})), undefined);
+  assert.match(setup().preflight(exec('1', 'tieba_reply', {content:'工厂法有历史条件[E1]。'})), /缺少对应/);
+  assert.match(setup().preflight(exec('1', 'tieba_reply', {content:'工厂法有历史条件。\n\nE1 —— 马克思《资本论》。'})), /没有对应正文/);
+  assert.match(setup().preflight(exec('1', 'tieba_reply', {content:'工厂法有历史条件[E1]。\n\nE1 —— 《资本论》。'})), /出处过于简略/);
+  for (const content of ['（评论材料，以上相关分析为转述，非经典作家原话）', '以上相关分析为转述。', '非经典作家原话。']) assert.match(setup().preflight(exec('1', 'tieba_reply', {content})), /防御性套话/);
 });
 test('Markdown, external links, internal IP, keys and pictures rejected', () => {
   for (const content of ['**加粗**', '# 标题', '> 引用', '[文字](网址)', '```code```', 'https://example.com', 'www.example.com',
@@ -127,16 +147,16 @@ test('defensive phrases and customer-service tone rejected before reserving send
   }
   const g = setup();
   assert.equal(g.preflight(exec('2', 'tieba_reply', {
-    content: '拿车间里的具体数据来看，c/v 反映资本价值构成 [E1]。\n\nE1 —— 马克思《资本论》第一卷·第二十三章'
+    content: '拿车间里的具体数据来看，资本价值构成依照文献展开[E1]。\n\nE1 —— 马克思《资本论》，第一卷，第二十三章。'
   })), undefined);
   assert.match(setup().preflight(exec('3', 'tieba_reply', {
     content: '特殊符号😀不允许'
-  })), /特殊符号/);
+  })), /公开回复只用/);
   assert.match(setup().preflight(exec('4', 'tieba_reply', {
     content: '这次库里没翻到马恩列一手原文，只能按已有资料说到这。'
   })), /防御性套话/);
   assert.match(setup().preflight(exec('5', 'tieba_reply', {
-    content: '恩格斯在《反杜林论》里早就讲透了，这件事没有这么简单。'
+    content: '恩格斯在反杜林论里早就讲透了，这件事没有这么简单。'
   })), /防御性套话/);
   assert.match(setup().preflight(exec('7', 'tieba_reply', {
     content: '这一点你说得对，我前面的观点应当收回。'
@@ -151,23 +171,23 @@ test('defensive phrases and customer-service tone rejected before reserving send
     content: '这是超过两百二十个字却完全没有换行的长段落文本。'.repeat(12)
   })), /多换行分段/);
   assert.match(setup().preflight(exec('11', 'tieba_reply', {
-    content: '按照经典论断，“一切已往的道德论归根到底都是当时的社会经济状况的产物”（《马克思恩格斯选集》第3卷）。'
-  })), /禁止使用“……”（《》）/);
+    content: '按照经典论断，“一切已往的道德论归根到底都是当时的社会经济状况的产物”（马克思恩格斯选集第3卷）。'
+  })), /公开回复只用/);
   assert.match(setup().preflight(exec('12', 'tieba_reply_sub', {
-    pid: '991', content: '这里，“消费资料的任何一种分配”（《马克思恩格斯全集》第19卷）已经说得很清楚。'
-  })), /禁止使用“……”（《》）/);
+    pid: '991', content: '这里，“消费资料的任何一种分配”（马克思恩格斯全集第19卷）已经说得很清楚。'
+  })), /公开回复只用/);
   assert.match(setup().preflight(exec('13', 'tieba_reply', {
     content: '这个论证有原著支撑[E1]。\n\n这里故意忘写末尾出处。'
   })), /补齐对应的/);
   assert.match(setup().preflight(exec('14', 'tieba_reply', {
-    content: '这里所谓“内卷”其实是表面说法。'
-  })), /正文不能使用引号/);
+    content: '车间里出现了“内卷”这个词。'
+  })), /公开回复只用/);
   assert.match(setup().preflight(exec('15', 'tieba_reply', {
     content: '问题原因主要有两点，第一是占用问题，第二是分配问题：所以要回到劳动关系上看。'
-  })), /正文不能使用冒号/);
+  })), /公开回复只用/);
   assert.match(setup().preflight(exec('16', 'tieba_reply_sub', {
     pid: '991', content: '简单说：这里把具体劳动和抽象劳动混成一件事了。'
-  })), /正文不能使用冒号/);
+  })), /公开回复只用/);
   assert.match(setup().preflight(exec('17', 'tieba_reply', {
     content: '批驳秦以后没有分封就不是封建社会的方向很准，但后面说错了。'
   })), /开头不先摆结论/);
@@ -195,32 +215,32 @@ test('defensive phrases and customer-service tone rejected before reserving send
   assert.match(setup().preflight(exec('25', 'tieba_reply', {
     content: '仓库里的货积压下来。\n\n这个矛盾不是每家公司立刻破产，却是生产方式周期性危机的条件。'
   })), /先否定再转折/);
-  assert.match(setup().preflight(exec('26', 'tieba_reply_sub', {
-    pid: '991', content: '资本不会自动把效率收益变成工人的休息时间[E1]。\n\nE1 —— 《资本论》'
-  })), /楼中楼与 @ 回复要简洁直接/);
+  assert.equal(setup().preflight(exec('26', 'tieba_reply_sub', {
+    pid: '991', content: '资本不会自动把效率收益变成工人的休息时间，依据一。\n\n依据一，作者，资本论。'
+  })), undefined);
   assert.match(setup().preflight(exec('27', 'tieba_reply', {
-    content: '把养老金全押在技术跃迁上，很容易给人一种在跟时代对赌的感觉。\n\n具体来看分配制度[E1]。\n\nE1 —— 《哥达纲领批判》'
+    content: '把养老金全押在技术跃迁上，很容易给人一种在跟时代对赌的感觉。\n\n具体来看分配制度依据一。\n\n依据一，作者，哥达纲领批判'
   })), /第一段/);
   assert.match(setup().preflight(exec('28', 'tieba_reply', {
-    content: '把日光和空气划成共有，能看得出是在认真琢磨公有制落地。\n\n但生产资料占有才是核心[E1]。\n\nE1 —— 《资本论》'
+    content: '把日光和空气划成共有，能看得出是在认真琢磨公有制落地。\n\n但生产资料占有才是核心依据一。\n\n依据一，作者，资本论'
   })), /第一段/);
   assert.match(setup().preflight(exec('29', 'tieba_reply', {
-    content: '看到衍生品体量越滚越大，很多人会下意识以为它能把过剩商品消化掉。\n\n其实金融不直接创造新价值[E1]。\n\nE1 —— 《现代政治经济学教程》'
+    content: '看到衍生品体量越滚越大，很多人会下意识以为它能把过剩商品消化掉。\n\n其实金融不直接创造新价值依据一。\n\n依据一，作者，现代政治经济学教程'
   })), /第一段/);
   assert.match(setup().preflight(exec('30', 'tieba_reply_sub', {
     pid: '991', content: '你是对的，是我没说清劳动时间，我检讨一下。'
   })), /防御性套话/);
   assert.match(setup().preflight(exec('31', 'tieba_reply', {
-    content: '帖子底下有人聊起网左很少批判自由主义，还认为自由主义如今只剩下身份政治。\n\n资产阶级自由主义从诞生起就围绕私有财产展开[E1]。\n\nE1 —— 《马克思主义原理学科辞典》'
+    content: '帖子底下有人聊起网左很少批判自由主义，还认为自由主义如今只剩下身份政治。\n\n资产阶级自由主义从诞生起就围绕私有财产展开依据一。\n\n依据一，作者，马克思主义原理学科辞典'
   })), /第一段违反/);
   assert.match(setup().preflight(exec('32', 'tieba_reply', {
-    content: '中学时拿语录套现实，后来读《希望的原理》，这就是主帖摆出的整条思考线索。\n\n西方马克思主义把唯物史观曲解成经济决定论[E1]。\n\nE1 —— 《被肢解的马克思》'
+    content: '中学时拿语录套现实，后来读希望的原理，这就是主帖摆出的整条思考线索。\n\n西方马克思主义把唯物史观曲解成经济决定论依据一。\n\n依据一，作者，被肢解的马克思'
   })), /第一段违反/);
   assert.match(setup().preflight(exec('33', 'tieba_reply', {
-    content: '把历史当作胜利者随意捏造的剧本，确实滑进了主观唯心主义；反过来认为只要有客观历史规律，偏见就无足轻重，同样漏掉了精神生产受统治关系支配这一面。\n\n具体看文献[E1]。\n\nE1 —— 《马克思列宁主义基本问题》'
+    content: '把历史当作胜利者随意捏造的剧本，确实滑进了主观唯心主义，反过来认为只要有客观历史规律，偏见就无足轻重，同样漏掉了精神生产受统治关系支配这一面。\n\n具体看文献依据一。\n\n依据一，作者，马克思列宁主义基本问题'
   })), /第一段违反/);
   assert.match(setup().preflight(exec('34', 'tieba_reply', {
-    content: '在阶级社会里，统治者把史料筛选一遍，把民众反抗抹掉，把特权美化，还把历史说成天意[E1]。\n\nE1 —— 《马克思列宁主义基本问题》'
+    content: '在阶级社会里，统治者把史料筛选一遍，把民众反抗抹掉，把特权美化，还把历史说成天意依据一。\n\n依据一，作者，马克思列宁主义基本问题'
   })), /“把”字句过多/);
 });
 test('persona hot reloads on every assembly while fixed tool policy remains', () => {
@@ -272,7 +292,7 @@ test('customizable guard-policy.json overrides thread limit, follow-up floor lim
   const gp = path.join(home, 'guard-policy.json');
   fs.writeFileSync(gp, JSON.stringify({ allowSend: true, dailyReplyLimit: 15, threadReplyLimit: 5, followUpPerFloorLimit: 4, strictPunctuation: false }));
   const g = createGuard({ home, policyFile: gp });
-  for (let i = 0; i < 5; i++) send(g, { token: Symbol(), name: 'tieba_reply', arguments: { tid: '777', kw: '哲学', content: `讨论第${i}点，允许自定义标点！`, confirm: true } });
+  for (let i = 0; i < 5; i++) send(g, { token: Symbol(), name: 'tieba_reply', arguments: { tid: '777', kw: '哲学', content: `讨论第${i}点，额度可以自定义。`, confirm: true } });
   assert.match(g.preflight(exec('777')), /同帖已回复 5 次/);
   // Custom followUpPerFloorLimit = 4
   for (let i = 0; i < 4; i++) send(g, exec('777', 'tieba_reply_sub', { pid: '888', subId: String(i), content: `第${i}次楼层追问。` }));
@@ -281,7 +301,7 @@ test('customizable guard-policy.json overrides thread limit, follow-up floor lim
   fs.writeFileSync(gp, JSON.stringify({ allowSend: true, dailyReplyLimit: 15, threadReplyLimit: 0, followUpPerFloorLimit: 0, strictPunctuation: true }));
   send(g, exec('777'));
   send(g, exec('777', 'tieba_reply_sub', { pid: '888', subId: '100' }));
-  assert.match(g.preflight(exec('777', 'tieba_reply', { content: '特殊符号😀拦截' })), /特殊符号/);
+  assert.match(g.preflight(exec('777', 'tieba_reply', { content: '特殊符号😀拦截' })), /公开回复只用/);
 });
 test('invalid thread counters and stale lock fail closed', () => {
   const g = setup(); send(g, exec());

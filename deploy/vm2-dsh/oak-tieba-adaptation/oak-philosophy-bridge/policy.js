@@ -16,6 +16,7 @@ export const DEFENSIVE_PHRASES = Object.freeze(['但这并不代表', '这并不
   '这不代表', '这不意味着', '并不代表', '并不意味着', '也不等于', '并不等于',
   '不必然意味着', '不意味着', '不能据此证明', '不能简单地将', '不能片面地认为',
   '不能以偏概全', '以偏概全地', '非黑即白地', '需要强调的是', '需要说明的是',
+  '评论材料', '以上相关分析为转述', '非经典作家原话', '并非经典作家原话', '不代表经典作家观点', '仅供参考', '仅作参考', '不构成任何建议',
   '反对必要的逻辑限定', '支持冗余表达', '尚未穷尽所有可能', '并非没有价值',
   '不能简单否定', '不能全盘肯定', '不能全盘否定', '存在一定合理性但也有局限', '需要指出的是',
   '综上所述', '总的来说', '总而言之', '简而言之', '值得注意的是', '作为AI', '作为助手',
@@ -52,17 +53,14 @@ function contentDenial(name, input, cfg, { strictPunctuation = true, isOwner = f
   if (typeof input.content !== 'string' || !input.content.trim()) return '回复正文必须是非空纯文本。';
   let body = input.content.trim();
   if (input.imageId) return '仅允许纯文本，禁止带图回复。';
-  if (name === 'tieba_reply') {
-    const who = String(input.mention || (cfg.mentionEvery ? cfg.mention : '') || '').trim();
-    if (who && !body.includes('@' + who)) body += ' @' + who + ' ';
-  }
   const limit = name === 'tieba_reply' ? 1800 : (THREADS.has(name) ? 2000 : (isOwner ? 500 : 300));
   if ([...body].length > limit) return `回复超过 ${limit} 字硬上限（含追加的 @ 昵称）。`;
   if (/\*\*|(?:^|\n)\s*(?:#{1,6}\s|>\s|[-*+]\s|\d+\.\s)|\[[^\]]*\]\([^)]*\)|```|~~~|`|<\/?[a-z][^>]*>/im.test(body))
     return '仅允许纯文本，禁止 Markdown、代码块或 HTML。';
   if (/https?:\/\/|www\./i.test(body)) return '禁止公开回复包含外链。';
   const tone = body.normalize('NFKC').replace(/[\s\u200b-\u200f\u202a-\u202e\u2060\ufeff]/gu, '').toLowerCase();
-  const phrase = DEFENSIVE_PHRASES.find(item => tone.includes(item.toLowerCase()));
+  const phrase = DEFENSIVE_PHRASES.find(item => tone.includes(item.toLowerCase()))
+    || (/(?:主帖|原帖|楼主|帖子)(?:并未|未|没有|没)(?:给出|提供|交代)[^。！？]{0,45}(?:证据|依据|材料)/u.test(tone) ? '以原帖未提供证据作空转收尾' : '');
   if (phrase || /首先[\s\S]*其次/.test(tone))
     return `回复含防御性套话或客服腔“${phrase || '首先…其次…'}”，请直接写具体判断、依据和成立条件后重试。`;
   // Reject classic AI "不是……而是……" / "不是……却是……" / "既不……更不……" formulaic antithesis templates
@@ -74,21 +72,7 @@ function contentDenial(name, input, cfg, { strictPunctuation = true, isOwner = f
     return '禁止泄露内网 IP 或内部地址。';
   if (/\b(?:sk-[a-z0-9_-]{8,}|gh[pousr]_[a-z0-9]{12,}|AKIA[A-Z0-9]{16})|BEGIN [A-Z ]*PRIVATE KEY|(?:api[_ -]?key|access[_ -]?token|password|passwd|secret|BDUSS|STOKEN|密钥|密码)\s*[:=：]\s*\S+/i.test(body))
     return '禁止泄露密钥、密码、令牌或贴吧凭据。';
-  // Reject old inline quote+paren-citation pattern like “……”（《书名》） across all public replies!
-  if (/[“"][^“”\n]{4,240}[”"]\s*[（(][^\n）)]*《[^》\n]+》[^\n）)]*[）)]/u.test(body)) {
-    return '禁止使用“……”（《》）这种行内括号引文格式！主楼请用 [E1]、[E2] 标在句末并在最末尾列 E1 —— 出处；楼中楼请直接用自己的话表达，不带括号引文。';
-  }
-  // Reject any quotation marks or colons in the reply body (title lines E1 —— 出处 are excluded).
-  // Quotes/colons in this error message are only explanatory and are not examples to copy.
-  const bodyWithoutTail = body.replace(/^E\d+\s*[—–-]{1,2}\s*[^\n]*$/gm, '');
-  const quoteChars = (bodyWithoutTail.match(/[“”"‘’]/g) || []).length;
-  const colonCount = (bodyWithoutTail.match(/[：:]/g) || []).length;
-  if (quoteChars > 0) {
-    return '正文不能使用引号。请去掉双引号和单引号，普通词直接写出来，书名用书名号《》后重试。';
-  }
-  if (colonCount > 0) {
-    return '正文不能使用冒号。请改成连贯的逗号和句号大白话，不要用冒号引出解释或并列条目后重试。';
-  }
+  const bodyWithoutTail = body.replace(/^E[1-9]\d*\s*——\s*[^\n]*$/gm, '');
   // Reject opening with a verdict / summary / conclusion / post-recap in the first paragraph
   const firstPara = bodyWithoutTail.trim().split(/\n\s*\n/)[0].trim();
   const firstSentence = firstPara.split(/[。！？]/)[0].trim();
@@ -105,33 +89,23 @@ function contentDenial(name, input, cfg, { strictPunctuation = true, isOwner = f
   if ((name === 'tieba_reply' || FOLLOW_UPS.has(name)) && baCount > maxBa) {
     return `正文里“把”字句过多（出现了 ${baCount} 次“把”），容易显得说教绕口。请把多余的“把 A 当成/拆成/说成 B”改写成直接的主谓陈述句（全篇最多保留 ${maxBa} 个“把”字）。`;
   }
-  // Enforce E1/E2 bibliography pairing on main replies, and forbid [E1]/tail lists in sub-replies/mentions
-  if (FOLLOW_UPS.has(name) && (/\[E\d+\]/.test(body) || /^E\d+\s*[—–-]{1,2}\s*\S+/m.test(body))) {
-    return '楼中楼与 @ 回复要简洁直接，不能带 [E1] 标注或末尾出处清单，请把论据直接融进大白话里。';
-  }
+  // Pair inline evidence with bibliography.
   if (name === 'tieba_reply') {
-    const inlineTags = [...new Set((body.match(/\[E(\d+)\]/g) || []).map(m => m.slice(2, -1)))];
-    const tailTags = [...new Set((body.match(/^E(\d+)\s*[—–-]{1,2}\s*\S+/gm) || []).map(l => /^E(\d+)/.exec(l)[1]))];
-    if (inlineTags.some(n => !tailTags.includes(n))) {
-      return '主楼正文使用了 [E1] 等标注，请在回复最末尾另起一段逐一补齐对应的 `E1 —— 出处` 明细。';
-    }
-    if (tailTags.some(n => !inlineTags.includes(n))) {
-      return '主楼末尾列出了正文里未标注的出处编号，请只保留正文实际用到的 [E1] 对应出处。';
-    }
+    const sourceTags = [...body.matchAll(/^E([1-9]\d*)\s*——\s*([^\n]+)$/gm)];
+    const inlineTags = [...bodyWithoutTail.matchAll(/\[E([1-9]\d*)\]/g)].map(m => m[1]);
+    if (inlineTags.some(tag => !sourceTags.some(m => m[1] === tag))) return '正文证据编号缺少对应的详细出处，请补齐对应的出处段落。';
+    if (sourceTags.some(m => !inlineTags.includes(m[1]))) return '末尾出处没有对应正文证据编号。';
+    if (sourceTags.some(m => !/《[^》]+》/.test(m[2]) || !m[2].replace(/《[^》]+》/g, '').replace(/[，。 （）()\s]/g, ''))) return '出处过于简略，请写明真实作者和完整书名，章节卷次版本页码有则补齐，不得编造。';
   }
   // Reject long single-block walls of text on main replies (>220 chars without any newline)
   if (name === 'tieba_reply' && [...body].length > 220 && !body.includes('\n')) {
     return '主楼回复字数较多时请多换行分段（每讲完一个小意思就换行/空行），不要一整大段糊在一起。';
   }
-  // Allow natural Chinese/ASCII punctuation + [E1] citations + "E1 —— 出处" lines; reject emoji / odd symbols.
-  if (strictPunctuation) {
-    const strippedMentions = body.replace(/@\S+/g, '');
-    const badPunct = strippedMentions.match(/[^\u4e00-\u9fff\u3400-\u4dbfa-zA-Z0-9\s，。！？、：；“”‘’《》（）…—·\[\]\(\)\/\-~,\.!?:;'"%+\-=]/gu);
-    if (badPunct) {
-      const uniq = [...new Set(badPunct)].slice(0, 6).join(' ');
-      return `公开回帖包含不支持的特殊符号：${uniq}`;
-    }
-  }
+  // Mandatory output contract, independent of the legacy strictPunctuation switch.
+  // Only draft content is checked. Recipient protocol is added later by the Tieba transport.
+  const punctuationDraft = body.replace(/\[E[1-9]\d*\]/g, '').replace(/^E[1-9]\d*\s*——\s*/gm, '');
+  if (/[^\p{L}\p{N} ，。~～《》（）()\r\n]/u.test(punctuationDraft)) return '公开回复只用中文逗号句号和自然分段，另允许书名号注释括号波浪号及规范证据编号出处，禁止冒号分号引号及其他符号。';
+
 }
 
 export function resultValue(result) {

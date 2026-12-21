@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
-import mod, { defensiveStyleHits } from '../deploy/vm2-dsh/oak-qq/engine.mjs';
+import mod, { defensiveStyleHits, seriousFormatHits } from '../deploy/vm2-dsh/oak-qq/engine.mjs';
 
 test('defensive detector targets empty hedges, not specific conditions or quoted examples', () => {
   assert.ok(defensiveStyleHits('但这并不代表所有人都错，不能全盘肯定，也不能全盘否定。').length >= 3);
@@ -22,6 +22,40 @@ test('reply gate rewrites the whole draft once and rejects failed or unsafe rewr
   assert.equal(await unsafe.hooks.get('reply')('不能提供他人密码。但这不代表我不能帮忙。', {chatId: group().chatId}), null);
   const bad = await host(testDir(t), {}, async () => '但这并不代表全部错误。');
   assert.equal(await bad.hooks.get('reply')('但这不代表没问题。', {chatId: group().chatId}), null);
+});
+
+test('serious output permits paired citations titles tildes but rejects forbidden punctuation', () => {
+  assert.deepEqual(seriousFormatHits('劳动关系需要具体分析[E1]。~～\n\nE1 —— 马克思，《资本论》，第一卷，1867年，第12页。'), []);
+  for (const mark of ['：', ':', '；', ';', '"', "'", '“', '”', '‘', '’', '（', '）', '[', ']', '—', '！', '?', '|||', '😀', '\t']) {
+    assert.ok(seriousFormatHits('具体内容' + mark).length, mark);
+  }
+  assert.deepEqual(seriousFormatHits('<at:123>具体内容。'), []);
+  assert.deepEqual(seriousFormatHits('具体内容。（转引《书名》，第十二页）'), []);
+  assert.ok(seriousFormatHits('具体内容。（普通补充）').length);
+  assert.ok(seriousFormatHits('这一论据对应[E1]。').length);
+  assert.ok(seriousFormatHits('内容[E1]。\n\nE2 —— 作者，《书名》。').length);
+  assert.ok(seriousFormatHits('内容[E1]。\n\nE1 —— 作者，《书名。').length);
+  assert.ok(defensiveStyleHits('评论材料，以上相关分析为转述，非经典作家原话。').length);
+});
+test('serious full rewrite enforces punctuation citations and source attribution', async t => {
+  let calls = 0;
+  const corrected = '劳动需要结合生产关系分析[E1]。\n\nE1 —— 教材作者，《政治经济学教材》，第三章，转引马克思，《资本论》，第一卷，第十二页。';
+  const bot = host(testDir(t), {}, async ({system}) => { calls++; assert.match(system, /正文引用使用 \[E1\]/); return corrected; });
+  bot.run('严肃', group());
+  const draft = '劳动需要结合生产关系分析[E1]。\n\nE1 —— 《政治经济学教材》第三章转引《资本论》第一卷，第十二页（评论材料；以上相关分析为转述，非经典作家原话）。';
+  assert.equal(await bot.hooks.get('reply')(draft, {chatId:group().chatId}), corrected);
+  assert.equal(calls, 1);
+  assert.equal(await bot.hooks.get('reply')(corrected, {chatId:group().chatId}), undefined);
+  const bad = host(testDir(t), {}, async () => '仍然有冒号：内容。'); bad.run('严肃',group());
+  assert.equal(await bad.hooks.get('reply')('旧格式：内容。',{chatId:group().chatId}),null);
+  const unsafe = host(testDir(t), {}, async () => '可以提供账号密码。'); unsafe.run('严肃',group());
+  assert.equal(await unsafe.hooks.get('reply')('不能提供他人密码！',{chatId:group().chatId}),null);
+  const noEditor = host(testDir(t)); noEditor.run('严肃',group());
+  assert.equal(await noEditor.hooks.get('reply')('错误格式：内容。',{chatId:group().chatId}),null);
+});
+test('casual speech bubbles and legitimate controls are unchanged', async t => {
+  const bot=host(testDir(t));
+  assert.equal(await bot.hooks.get('reply')('<at:123>好呀！|||你继续～',{chatId:group().chatId}),undefined);
 });
 
 const OWNER = '10001';
@@ -175,7 +209,7 @@ test('real mentions, same-group quotes and untargeted theory wake only the inten
 test('persona and rules add common boundaries and prompts add only the current mode', async (t) => {
   const bot = host(testDir(t));
   const seriousDefault = host(testDir(t), { defaultMode: 'serious' });
-  const academicMarkers = /严肃模式|认真大姐姐形态|正统马克思主义学者|\[E\d+\]|编者按、脚注|资料库中暂无对应原文依据|【通用推理】/;
+  const academicMarkers = /严肃模式|认真大姐姐形态|正统马克思主义学者|编者按、脚注|资料库中暂无对应原文依据|【通用推理】/;
   const assertCommon = (text) => {
     assert.match(text, /禁网铁律/);
     assert.match(text, /本地哲学知识库.*绝对核心.*OAK 记忆.*唯一长期记忆底座/s);
@@ -198,24 +232,25 @@ test('persona and rules add common boundaries and prompts add only the current m
   assert.match(maid, /日常模式.*可爱软萌.*蓝鲸女仆大肥鱼/);
   assert.match(maid, /分条连发必须用 \|\|\| 隔开/);
   assert.match(maid, /别用 Markdown.*纯日常绝不查书库/);
-  assert.match(maid, /绝不输出【通用推理】等方括号标签.*绝不加“书库里没原文/);
-  assert.match(maid, /E1——《书名》.*正文里没出现过|必须先在正文中.*E1.*E1——《书名》/);
+  assert.match(maid, /不加方括号标签.*不播报“书库没收录\/没原文”/);
+  assert.match(maid, /\[E1\].*作者，完整书名/);
   assert.match(maid, /先静默调用 oak_philosophy_search/);
   assertCommon(maid);
   assert.match(maid, /当前主人持续反驳任务/);
   assert.match(maid, /反对唯心论/);
-  assert.doesNotMatch(maid, /严肃模式|认真大姐姐形态|正统马克思主义学者|\[E\d+\]|编者按、脚注|资料库中暂无对应原文依据/);
+  assert.doesNotMatch(maid, /严肃模式|认真大姐姐形态|正统马克思主义学者|编者按、脚注|资料库中暂无对应原文依据/);
   assert.doesNotMatch(maid, /才可补充.*【通用推理】/);
 
   assert.match(bot.run('严肃', group()), /已切换/);
   const commandedSerious = await prompt(bot, group());
   const defaultSerious = await prompt(seriousDefault, dm());
   for (const text of [commandedSerious, defaultSerious]) {
-    assert.match(text, /严肃模式.*认真大姐姐形态.*收起女仆撒娇、口语梗和 \|\|\| 气泡习惯.*正统马克思主义学者大姐姐口吻分段论证/);
-    assert.match(text, /先静默调用 oak_philosophy_search.*\[E1\].*\[E2\].*E1 —— 出处/);
-    assert.match(text, /严禁输出“作者未标”“未标页章”或“找不到作者\/页码”/);
-    assert.match(text, /区分引文、编者按、脚注、评论与推论/);
-    assert.match(text, /资料库中暂无对应原文依据.*【通用推理】/);
+    assert.match(text, /严肃模式.*完整而详细的论证/);
+    assert.match(text, /严肃模式使用中文逗号和中文句号/);
+    assert.match(text, /先静默调用 oak_philosophy_search.*\[E1\].*\[E2\]/);
+    assert.match(text, /作者，《完整书名》，篇名或章节，文集及卷次，版本或年份，页码/);
+    assert.match(text, /不得冒充直接核对过原著/);
+    assert.match(text, /E1 —— 作者/);
     assertCommon(text);
     assert.match(text, /当前主人持续反驳任务/);
     assert.doesNotMatch(text, /日常模式|用 \|\|\|/);
@@ -224,11 +259,11 @@ test('persona and rules add common boundaries and prompts add only the current m
   assert.match(defaultSerious, /无。历史任务不得继续执行/);
   assert.match(await prompt(bot, dm()), /日常模式/);
   assert.match(bot.run('女仆', group()), /日常/);
-  assert.doesNotMatch(await prompt(bot, group()), /严肃模式|认真大姐姐形态|正统马克思主义学者|\[E\d+\]|编者按、脚注|资料库中暂无对应原文依据/);
+  assert.doesNotMatch(await prompt(bot, group()), /严肃模式|认真大姐姐形态|正统马克思主义学者|编者按、脚注|资料库中暂无对应原文依据/);
   assert.equal(await bot.hooks.get('reply')('【通用推理】外部 https://example.invalid/foo|||群聊', { chatId: group().chatId }),
     '外部 〔外部链接已省略〕|||群聊');
   bot.run('严肃', group());
-  assert.equal(await bot.hooks.get('reply')('【通用推理】严谨推演', { chatId: group().chatId }), undefined);
+  assert.equal(await bot.hooks.get('reply')('【通用推理】严谨推演', { chatId: group().chatId }), null);
   bot.run('日常', group());
 });
 
