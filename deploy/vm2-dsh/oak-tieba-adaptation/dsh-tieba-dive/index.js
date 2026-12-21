@@ -1696,7 +1696,8 @@ export function apply(ctx, config = {}) {
         if (!a || !a.tid) continue
         const isOwner = tieba.isTiebaOwner(a.replyer, cfg.ownerIds)
         const isMyThread = Boolean(st.replied && st.replied[String(a.tid)])
-        if (!isOwner && !isMyThread && bars.size && !bars.has(a.fname)) continue
+        // Historical participation does not authorize endlessly scheduling a removed bar.
+        if (!isOwner && bars.size && !bars.has(a.fname)) continue
         if (now / 1000 - (Number(a.time) || 0) > maxAge) continue
         if ((st.subReplied && st.subReplied[a.pid]) || (st.mentionReplied && st.mentionReplied[a.pid])) continue
         const tid = String(a.tid)
@@ -1796,8 +1797,9 @@ export function apply(ctx, config = {}) {
   const maybeAutoRun = async () => {
     const cfg = cfgOf()
     if (roundRunning || !tieba.hasCookie()) return
-    // 主人 @ 或回复快速通道：每 90 秒巡检一次，有主人呼叫无需等 2 小时巡逻间隔直接响应
-    if (await pollOwnerUrgent(cfg)) return
+    // Due patrols take priority; urgent replies may run between patrol intervals.
+    const intervalDue = cfg.intervalEnabled && Date.now() - Number(readSchedule().lastRunAt || 0) >= Math.max(15, Number(cfg.intervalMin) || 60) * 60_000
+    if (!intervalDue && await pollOwnerUrgent(cfg)) return
     if (!cfg.intervalEnabled && !cfg.autoRun && !cfg.peakValley) return
     if (!cfg.bars || cfg.bars.length === 0) { log('没设置要刷的吧，跳过这一轮'); return }
     const sched = readSchedule()
@@ -1829,8 +1831,7 @@ export function apply(ctx, config = {}) {
         if (cfg.valleyOnly && !isValley()) { log('现在是高峰，等谷时再跑'); return }
       }
     }
-    // 方案 B：先按帖子固定专属会话处理需要追问的评论 / @（不占巡逻主会话）
-    await dispatchThreadFollowUps(cfg)
+    // Start the patrol before optional notification follow-ups; stale notifications must not starve it.
     if (roundRunning) return
     roundRunning = true
     const r0 = startRound('auto')

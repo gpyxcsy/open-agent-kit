@@ -84,6 +84,12 @@ test('authenticated owner tieba mention bypasses bar whitelist and per-floor lim
   });
   send(g, { token: Symbol(), name: 'tieba_reply_mention', arguments: { postId: '902', content: '谢谢鱼友捧场，有空常来楼里逛呀。', confirm: true } });
 });
+test('reading sub-comments preserves verified notification bar metadata', () => {
+  const g = setup();
+  g.recordSuccess({ name: 'tieba_mentions' }, { value: { ok: true, mentions: [{ pid: '902', quotePid: '777003', tid: '777', fname: '哲学', isOwner: false }] } });
+  g.recordSuccess({ name: 'tieba_sub_replies' }, { value: { ok: true, tid: '777', subs: [{ id: '902', text: '追问' }] } });
+  assert.equal(g.preflight({ token: Symbol(), name: 'tieba_reply_mention', arguments: { postId: '902', content: '生产关系需要结合具体历史条件来讨论。', confirm: true } }), undefined);
+});
 test('fourth reply to one thread rejected and limit persists over midnight', () => {
   const g = setup(); for (let i = 0; i < 3; i++) send(g, exec());
   assert.match(g.preflight(exec()), /同帖.*3/); g.advance(120000);

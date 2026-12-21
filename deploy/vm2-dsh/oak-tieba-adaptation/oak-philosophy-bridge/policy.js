@@ -293,7 +293,12 @@ export function createGuard({ home = process.env.DSH_HOME, now = () => Date.now(
       }
     }
     if (exec.name === 'tieba_sub_replies' && value?.ok === true && Array.isArray(value.subs)) {
-      for (const item of value.subs) if (item.id && value.tid) mentions.set(String(item.id), { ...item, pid: String(item.id), tid: String(value.tid) });
+      for (const item of value.subs) if (item.id && value.tid) {
+        const previous = mentions.get(String(item.id));
+        const sameThread = previous && String(previous.tid) === String(value.tid) ? previous : {};
+        // Sub-list responses omit the bar name: do not erase authenticated notification metadata.
+        mentions.set(String(item.id), { ...sameThread, ...item, pid: String(item.id), tid: String(value.tid) });
+      }
     }
     const key = exec.token ?? exec;
     const id = admitted.get(key);
