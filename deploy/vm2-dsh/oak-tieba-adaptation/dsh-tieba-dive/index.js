@@ -175,7 +175,20 @@ export function apply(ctx, config = {}) {
     try {
       mapping = await prepareModelMapping({ ctx, profile: options.profile || cfg.headlessProfile,
         provider: cfg.replyProvider, model: cfg.replyModel, reasoningEffort: cfg.replyReasoningEffort })
-      result = await runRound({ ...options, modelPatch: mapping.patchFile })
+      if (options.threadId || options.barKw) {
+        result = await runRound({ ...options, modelPatch: mapping.patchFile })
+      } else {
+        // Keep a separate durable context per bar, serially under this round's existing quota.
+        const results = []
+        for (const barKw of cfg.bars || []) {
+          const item = await runRound({ ...options, barKw, modelPatch: mapping.patchFile })
+          results.push({ barKw, ...item })
+          if (item.errorCode === 'INTERRUPTED' || item.timedOut || item.errorCode === 'SESSION_LOCKED') break
+        }
+        const failure = results.find(item => !item.ok)
+        result = failure || results.at(-1) || { ok: false, error: '没有可巡逻的吧' }
+        result = { ...result, barResults: results }
+      }
     } catch (error) {
       result = { ok: false, code: -1, errorCode: 'MODEL_MAPPING_FAILED',
         error: publicRunError('MODEL_MAPPING_FAILED') }
@@ -684,14 +697,7 @@ export function apply(ctx, config = {}) {
             const roundId = manualRound.id
             const logPath = logFile()
             ;(async () => {
-              // 手动跑一轮前，也先按方案 B 固定会话处理帖子里的待回复 @/评论
-              roundRunning = false
-              await dispatchThreadFollowUps(cfg)
-              roundRunning = true
-              // Follow-up rounds have their own state; restore a fresh patrol heartbeat window.
-              const patrolState = freshState()
-              patrolState.round = { ...manualRound, startedAt: Date.now() }
-              writeState(patrolState)
+              // Manual patrols also go directly to per-bar patrol, without an unguarded follow-up window.
               return runModelRound({ profile: cfg.headlessProfile, dshBin: cfg.dshBin, roundId })
             })()
               .then((r) => log(`一轮结束：ok=${r.ok} code=${r.code ?? '-'}`))

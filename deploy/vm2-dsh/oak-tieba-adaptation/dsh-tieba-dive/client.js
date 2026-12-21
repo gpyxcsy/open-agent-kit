@@ -2005,10 +2005,9 @@ window.__ModuleLoader__.load({
                 h(Sw, { key: 'n', on: c.noon !== false, onChange: (v) => save({ noon: v }), text: '☀️ 中午谷班次 12:00–14:00' }),
                 h(Sw, { key: 'ni', on: c.night !== false, onChange: (v) => save({ night: v }), text: '🌙 晚上谷班次 18:00–次日 09:00' }),
               ]),
-              h(Sw, { key: 'ts', on: c.threadSessions === true, onChange: (v) => save({ threadSessions: v }),
-                text: '按帖子单独建专楼会话（默认关闭：所有回复/@ 共用 1 个固定互动专席 + 1 个巡逻专席，避免会话碎裂并正常触发压缩归档）' }),
+              h('div', { key: 'ts', className: 'tb-kv' }, '每个吧复用一个固定会话，本吧巡逻和评论跟进共享上下文。'),
               status && status.sessions ? h('div', { key: 'ssinfo', className: 'tb-kv', style: { marginBottom: 6 } },
-                `会话映射：巡逻专席 ${status.sessions.patrolSessionId ? '已绑定' : '待建立'} · 互动专席 ${status.sessions.followUpSessionId ? '已绑定' : '待建立'}${Object.keys(status.sessions.threads || {}).length ? ` · 单帖专楼 ${Object.keys(status.sessions.threads).length} 个` : ''}`
+                `每吧固定会话已建立 ${Object.keys(status.sessions.barSessions || {}).length} 个${Object.keys(status.sessions.barSessions || {}).length ? ' · ' + Object.keys(status.sessions.barSessions).join('、') : ''}`
               ) : null,
               h('div', { key: 'r', className: 'tb-row', style: { marginBottom: 0 } }, [
                 h('button', { key: 'r', className: 'tb-btn soft sm', disabled: busy || running, onClick: runModel }, '🤖 现在跑一轮（模型）'),

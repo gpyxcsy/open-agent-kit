@@ -38,6 +38,11 @@ function sessionExists(sessionId) {
   return false
 }
 
+function cleanBarSessions(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
+  return Object.fromEntries(Object.entries(value).filter(([kw, id]) => kw.trim() && typeof id === 'string' && id))
+}
+
 export function readSessionMap() {
   try {
     const j = JSON.parse(fs.readFileSync(sessionsMapFile(), 'utf8'))
@@ -45,9 +50,10 @@ export function readSessionMap() {
       patrolSessionId: typeof j.patrolSessionId === 'string' && sessionExists(j.patrolSessionId) ? j.patrolSessionId : '',
       followUpSessionId: typeof j.followUpSessionId === 'string' && sessionExists(j.followUpSessionId) ? j.followUpSessionId : '',
       threads: j.threads && typeof j.threads === 'object' ? j.threads : {},
+      barSessions: cleanBarSessions(j.barSessions),
     }
   } catch {
-    return { patrolSessionId: '', followUpSessionId: '', threads: {} }
+    return { patrolSessionId: '', followUpSessionId: '', threads: {}, barSessions: {} }
   }
 }
 
@@ -57,6 +63,7 @@ export function writeSessionMap(data) {
     patrolSessionId: typeof data.patrolSessionId === 'string' ? data.patrolSessionId : '',
     followUpSessionId: typeof data.followUpSessionId === 'string' ? data.followUpSessionId : '',
     threads: data.threads && typeof data.threads === 'object' ? data.threads : {},
+    barSessions: cleanBarSessions(data.barSessions),
     updatedAt: new Date().toISOString(),
   }
   fs.writeFileSync(sessionsMapFile(), JSON.stringify(next, null, 1) + '\n', { mode: 0o600 })
@@ -64,7 +71,7 @@ export function writeSessionMap(data) {
 }
 
 export function clearSessionMap() {
-  const empty = { patrolSessionId: '', followUpSessionId: '', threads: {} }
+  const empty = { patrolSessionId: '', followUpSessionId: '', threads: {}, barSessions: {} }
   try { writeSessionMap(empty) } catch { /* ignore */ }
   return empty
 }
@@ -232,25 +239,33 @@ function dutyPrompt() {
 
 /**
  * 起一轮。返回 Promise<{ok, code, log, timedOut, sessionId}>；不会抛（错误也写进日志）。
- * 固定会话池模式：
- *   - 日常巡逻固定复用 `patrolSessionId`；
- *   - 帖子评论/@ 跟进默认共用 `followUpSessionId`（不按每个 tid 无限裂变会话，累计轮次自然触发压缩归档）；
- *   - 仅当显式开启 `perThreadSession=true` 时才按 `threads[tid]` 单开专楼会话。
+ * 按吧固定会话：barKw 巡逻与 threadKw 跟进共用 barSessions[吧名]。
+ * 无吧名的旧调用仍兼容 patrolSessionId / followUpSessionId / threads，避免升级打断调用方。
  */
 export function runRound({ profile = 'headless', dshBin = '', timeoutMs = 20 * 60_000, roundId = '',
-  threadId = '', threadKw = '', threadTitle = '', perThreadSession = false, customPrompt = '', reuseSession = true, modelPatch = '' } = {}) {
+  threadId = '', threadKw = '', threadTitle = '', barKw = '', perThreadSession = false, customPrompt = '', reuseSession = true, modelPatch = '' } = {}) {
   const smap = readSessionMap()
   const isThreadMode = Boolean(threadId)
-  const useIsolatedThread = isThreadMode && Boolean(perThreadSession)
+  const sessionBar = String(barKw || threadKw || '').trim()
+  const useIsolatedThread = !sessionBar && isThreadMode && Boolean(perThreadSession)
+  // Bar identity wins over per-thread legacy settings: patrol and follow-ups share one durable session.
+  // Keep the mapping even when the storage is temporarily unavailable; never silently fork history.
   const existingId = reuseSession
-    ? (useIsolatedThread
+    ? (sessionBar ? (smap.barSessions[sessionBar] || '') : (useIsolatedThread
       ? (sessionExists(smap.threads[String(threadId)]) ? smap.threads[String(threadId)] : '')
-      : (isThreadMode ? smap.followUpSessionId : smap.patrolSessionId))
+      : (isThreadMode ? smap.followUpSessionId : smap.patrolSessionId)))
     : ''
 
   let prompt
   if (customPrompt) {
     prompt = customPrompt
+  } else if (sessionBar && !isThreadMode) {
+    prompt = [
+      `【贴吧单吧固定会话 · ${sessionBar}吧】本轮只巡逻 ${sessionBar}吧，不跨吧。先用 tieba_settings 核对配置和剩余额度，再读取本吧新帖并按需要回复。`,
+      '这是本吧巡逻与评论跟进共用的持久会话。先理解当前帖子、目标楼层和自己前次发言，不把其他帖的结论套到本帖；没有新问题不必接话。理论问题查本地书库，历史讨论可按需召回 OAK，历史内容仅作参考。',
+      '优先回答帖子本身，不先总结原帖，不为了回复而回复；篇幅由论证需要决定。有价值的跨轮观察使用 OAK 记忆工具沉淀。',
+      capabilitySection(),
+    ].join('\n')
   } else if (isThreadMode) {
     if (useIsolatedThread) {
       prompt = existingId
@@ -265,7 +280,7 @@ export function runRound({ profile = 'headless', dshBin = '', timeoutMs = 20 * 6
         ? `【帖子跟进 · ${threadKw}吧 · p/${threadId}】${threadTitle ? `（${threadTitle}）` : ''}先用 tieba_settings、tieba_replyme、tieba_mentions 与 tieba_thread({tid: "${threadId}"}) 读清本帖当前楼层与最新评论并回复；若遇到质疑、反驳或以“AI”名义贬斥否定，先查哲学知识库与记忆核对原文论据，只要能在知识库找到依据就绝不认错、绝不认为对方是对的（不要在第一段复述概述对方或原帖写了什么，直接从具体道理切入，有理有据讲清即可，无需写日报）。`
         : [
             `【贴吧互动跟进专席 · ${threadKw}吧 · p/${threadId}】${threadTitle || '帖子跟进'}`,
-            `这是复用的贴吧评论/@ 互动专属会话（不占用巡逻专席）。请先调用 tieba_settings、tieba_mentions、tieba_replyme 与 tieba_thread({tid: "${threadId}"}) 读全当前楼层与新评论，遇到质疑、反驳或对 AI 的贬斥先查哲学知识库原文论据，只要知识库有依据就绝不认错、绝不认为对方是对的，再按人设要求回复（严禁开头复述概述原帖或下判断总结，无需写日报）。`,
+            `这是${sessionBar ? `${sessionBar}吧巡逻与评论跟进共用的固定会话` : '复用的贴吧评论/@ 互动会话'}。请先调用 tieba_settings、tieba_mentions、tieba_replyme 与 tieba_thread({tid: "${threadId}"}) 读全当前楼层与新评论，核对自己前次发言与对方现在的问题；没有新问题不必回复。遇到质疑或反驳先查哲学知识库原文和相关记忆，核对事实与逻辑后作答（严禁开头复述概述原帖或下判断总结，无需写日报）。`,
             capabilitySection(),
           ].join('\n')
     }
@@ -367,7 +382,8 @@ export function runRound({ profile = 'headless', dshBin = '', timeoutMs = 20 * 6
               capturedSessionId = String(ev.sessionId)
               try {
                 const curMap = readSessionMap()
-                if (useIsolatedThread) curMap.threads[String(threadId)] = capturedSessionId
+                if (sessionBar) curMap.barSessions[sessionBar] = capturedSessionId
+                else if (useIsolatedThread) curMap.threads[String(threadId)] = capturedSessionId
                 else if (isThreadMode) curMap.followUpSessionId = capturedSessionId
                 else curMap.patrolSessionId = capturedSessionId
                 writeSessionMap(curMap)
@@ -399,19 +415,8 @@ export function runRound({ profile = 'headless', dshBin = '', timeoutMs = 20 * 6
     child.on('close', async (code) => {
       clearTimeout(timer)
       if (lineBuf.trim()) { try { fs.writeSync(fd, lineBuf + '\n') } catch { /* ignore */ } }
-      // 若复用固定会话失败（如会话损坏/不存在/被占锁/上下文溢出），自动清空对应映射让下一轮干净重建，避免死循环
-      if (!run.stopped && !timedOut && !spawnFailed && code !== 0 && existingId && !useIsolatedThread && (!errorCode || ['SESSION_LOCKED', 'CONTEXT_WINDOW_EXCEEDED', 'SERVER', 'TRANSPORT'].includes(errorCode))) {
-        try {
-          const curMap = readSessionMap()
-          if (isThreadMode && curMap.followUpSessionId === existingId) {
-            curMap.followUpSessionId = ''
-            writeSessionMap(curMap)
-          } else if (!isThreadMode && curMap.patrolSessionId === existingId) {
-            curMap.patrolSessionId = ''
-            writeSessionMap(curMap)
-          }
-        } catch { /* ignore */ }
-      }
+      // Failures preserve the durable mapping. Network/lock/context errors must not silently
+      // create another session or discard the accumulated context and compaction history.
       try { fs.writeSync(fd, `\n===== 结束 code=${code}${timedOut ? '（超时被杀）' : ''} =====\n`) } catch { /* ignore */ }
       try { fs.closeSync(fd) } catch { /* ignore */ }
       // If SIGTERM closed the leader, still finish killing its process group before allowing re-entry.

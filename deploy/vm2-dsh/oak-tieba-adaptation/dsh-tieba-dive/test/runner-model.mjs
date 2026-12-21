@@ -30,11 +30,12 @@ test('runner forwards model overlay on new and reused sessions, records safe fai
     assert.match(r.error, /凭据/)
     assert.equal(readSessionMap().patrolSessionId, 'session-fixture')
     assert.deepEqual(JSON.parse(fs.readFileSync(capture)), ['--profile', 'headless', '--patch', overlay, '--session-id', 'session-fixture', '--json', 'fixture-again'])
-    // Shared followUpSessionId across multiple threads when perThreadSession=false
+    // Follow-ups in one bar share that bar's session, not a global follow-up slot.
     fs.unlinkSync(path.join(temp, 'fail'))
     const rFollow1 = await runRound({ dshBin: child, threadId: '1001', threadKw: '哲学', threadTitle: '帖子一', modelPatch: overlay, timeoutMs: 3000 })
     assert.equal(rFollow1.ok, true)
-    assert.equal(readSessionMap().followUpSessionId, 'session-fixture')
+    assert.equal(readSessionMap().barSessions['哲学'], 'session-fixture')
+    assert.equal(readSessionMap().followUpSessionId, '')
     const rFollow2 = await runRound({ dshBin: child, threadId: '1002', threadKw: '哲学', threadTitle: '帖子二', modelPatch: overlay, timeoutMs: 3000 })
     assert.equal(rFollow2.ok, true)
     assert.deepEqual(JSON.parse(fs.readFileSync(capture)).slice(0, 6), ['--profile', 'headless', '--patch', overlay, '--session-id', 'session-fixture'])
