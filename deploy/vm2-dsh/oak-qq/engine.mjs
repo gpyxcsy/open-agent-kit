@@ -1379,7 +1379,10 @@ export default {
       }
       const hits = defensiveStyleHits(clean);
       if (hits.length || serious && seriousFormatHits(clean).length) {
-        // A full bounded rewrite preserves meaning; never delete isolated clauses or send the rejected draft.
+        // Hard gate. A rejected draft is never silently rewritten or sent as a fallback.
+        api.log?.warn(`[oak-style] 防御性或格式违规，已拒绝发送：${[...hits, ...(serious ? seriousFormatHits(clean) : [])].join('、')}`);
+        return null;
+        /*
         if (typeof api.ask !== 'function') return null;
         let timeout;
         try {
@@ -1408,6 +1411,7 @@ export default {
           api.log?.warn('[oak-style] 防御性空转草稿未通过完整重写，已拦截本次发送。');
           return null;
         } finally { clearTimeout(timeout); }
+        */
       }
       if (clean !== text) return clean;
     });

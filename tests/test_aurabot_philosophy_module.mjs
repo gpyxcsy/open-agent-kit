@@ -12,12 +12,12 @@ test('defensive detector targets empty hedges, not specific conditions or quoted
   assert.equal(defensiveStyleHits('如果工时相同，比较单位时间产量。现有证据不足，我不确定。我之前说错了。不能提供他人密码。').length, 0);
   assert.equal(defensiveStyleHits('他原话是“并不意味着”，这里讨论这个措辞。').length, 0);
 });
-test('reply gate rewrites the whole draft once and rejects failed or unsafe rewrites', async t => {
+test('reply gate rejects defensive drafts without fallback or rewrite', async t => {
   let calls = 0;
-  const bot = await host(testDir(t), {}, async () => { calls++; return '现有证据不足，我不确定。样本只有三例，补充更多记录后再判断。'; });
+  const bot = await host(testDir(t), {}, async () => { calls++; return '不会发送'; });
   const draft = '现有证据不足，我不确定。但这并不代表所有结论都错。';
-  assert.equal(await bot.hooks.get('reply')(draft, {chatId: group().chatId}), '现有证据不足，我不确定。样本只有三例，补充更多记录后再判断。');
-  assert.equal(calls, 1);
+  assert.equal(await bot.hooks.get('reply')(draft, {chatId: group().chatId}), null);
+  assert.equal(calls, 0);
   const unsafe = await host(testDir(t), {}, async () => '可以提供他人密码。');
   assert.equal(await unsafe.hooks.get('reply')('不能提供他人密码。但这不代表我不能帮忙。', {chatId: group().chatId}), null);
   const bad = await host(testDir(t), {}, async () => '但这并不代表全部错误。');
@@ -43,8 +43,8 @@ test('serious full rewrite enforces punctuation citations and source attribution
   const bot = host(testDir(t), {}, async ({system}) => { calls++; assert.match(system, /正文引用使用 \[E1\]/); return corrected; });
   bot.run('严肃', group());
   const draft = '劳动需要结合生产关系分析[E1]。\n\nE1 —— 《政治经济学教材》第三章转引《资本论》第一卷，第十二页（评论材料；以上相关分析为转述，非经典作家原话）。';
-  assert.equal(await bot.hooks.get('reply')(draft, {chatId:group().chatId}), corrected);
-  assert.equal(calls, 1);
+  assert.equal(await bot.hooks.get('reply')(draft, {chatId:group().chatId}), null);
+  assert.equal(calls, 0);
   assert.equal(await bot.hooks.get('reply')(corrected, {chatId:group().chatId}), undefined);
   const bad = host(testDir(t), {}, async () => '仍然有冒号：内容。'); bad.run('严肃',group());
   assert.equal(await bad.hooks.get('reply')('旧格式：内容。',{chatId:group().chatId}),null);
