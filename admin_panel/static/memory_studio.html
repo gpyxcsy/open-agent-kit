@@ -1582,6 +1582,7 @@ dialog::backdrop {
             <button type="button" data-preset="high_retention">长期归档 / 知识沉淀（60d）<small>60d / 180d · 0.08 · ×1.8 · 2000 条</small></button>
           </div>
           <div class="sim-grid policy-fields">
+            <label>半衰期上限（天）<input name="mem_max_stability_days" type="number" min="1" max="365" step="any" required></label>
             <label>普通记忆半衰期（天）<input name="mem_default_stability_days" type="number" min="1" max="365" step="any" required></label>
             <label>深度 / 置顶记忆半衰期（天）<input name="mem_deep_stability_days" type="number" min="1" max="365" step="any" required></label>
             <label>淘汰阈值（0.01–0.80）<input name="mem_prune_min_score" type="number" min="0.01" max="0.80" step="any" required></label>
@@ -2727,7 +2728,9 @@ async function refresh() {
   if (!policyDirty) fillPolicy(policyData.policy);
   $('policy-controls').disabled = policySaving;
   if (previousPolicy?.mem_default_stability_days !== data.policy.mem_default_stability_days ||
-      previousPolicy?.mem_deep_stability_days !== data.policy.mem_deep_stability_days) resetSimulation();
+      previousPolicy?.mem_deep_stability_days !== data.policy.mem_deep_stability_days ||
+      previousPolicy?.mem_max_stability_days !== data.policy.mem_max_stability_days) resetSimulation();
+  $('batch-stability').max = String(data.policy.mem_max_stability_days || 365);
   $('login').hidden = true;
   $('dashboard').hidden = false;
   if (credential) {

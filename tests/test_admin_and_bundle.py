@@ -650,7 +650,8 @@ class AdminTests(unittest.TestCase):
         self.assertEqual(report['projection_days'], [0, 7, 15, 30, 60, 90])
         self.assertEqual(report['formula'], {'source_weights': {'verified_case': 1, 'user_explicit': .8,
                          'auto_distilled': .3, 'chitchat': .02}, 'default_prune_min_score': .12,
-                         'default_cooldown_hours': 12, 'default_boost': 1.6, 'deep_boost': 2, 'max_stability_days': 365})
+                         'default_cooldown_hours': 12, 'default_boost': 1.6, 'deep_boost': 2, 'max_stability_days': 30,
+                         'hard_max_stability_days': 365})
         records = {row['memory_id']: row for row in report['items']}
         self.assertEqual(list(records)[0], weak.memory_id)
         self.assertEqual(list(records)[-1], case.memory_id)
@@ -695,7 +696,7 @@ class AdminTests(unittest.TestCase):
         self.assertEqual(saved['memory_id'], original['memory_id'])
         self.assertEqual(saved['created_at'], original['created_at'])
         self.assertNotEqual(saved['content_hash'], original['content_hash'])
-        self.assertEqual((saved['stability_days'], saved['access_count']), (48, 1))
+        self.assertEqual((saved['stability_days'], saved['access_count']), (30, 1))
         self.assertTrue(saved['is_pinned'] and saved['resolved'])
         self.assertEqual(self.service.memory.list_items('alice', 'personal'), [])
         probe = self.client.get('/api/memory/search', params={'user_id': 'alice', 'q': 'telemetry'}, headers=self.auth)
@@ -730,10 +731,12 @@ class AdminTests(unittest.TestCase):
         self.assertEqual(defaults.status_code, 200)
         self.assertEqual(defaults.headers['Cache-Control'], 'no-store')
         data = defaults.json()
-        self.assertEqual(len(data['policy']), 11)
+        self.assertEqual(len(data['policy']), 12)
+        self.assertEqual(data['policy']['mem_max_stability_days'], 30)
         self.assertEqual(set(data['presets']), {'balanced', 'fast_decay', 'high_retention', 'compact_ops'})
         self.assertEqual(data['policy'], data['presets']['balanced'])
         for updates in (
+            {'mem_max_stability_days': 0}, {'mem_max_stability_days': 366},
             {'mem_default_stability_days': 0}, {'mem_deep_stability_days': 366},
             {'mem_prune_min_score': .81}, {'mem_resident_min_retention': .19}, {'mem_recall_min_score': .91},
             {'mem_boost_factor': True}, {'mem_deep_boost_factor': .99}, {'mem_cooldown_hours': 169},
@@ -746,8 +749,10 @@ class AdminTests(unittest.TestCase):
                 self.assertEqual(response.status_code, 422)
                 self.assertEqual(response.headers['Cache-Control'], 'no-store')
         self.assertEqual(self.store.get_config()['kb_epoch'], 0)
-        updates = data['presets']['fast_decay']
-        self.assertEqual(self.client.put(url, headers=self.auth, json=updates).json()['policy'], updates)
+        updates = {**data['presets']['fast_decay'], 'mem_max_stability_days': 120, 'mem_deep_stability_days': 180}
+        saved = self.client.put(url, headers=self.auth, json=updates).json()['policy']
+        self.assertEqual(saved, {**updates, 'mem_deep_stability_days': 120})
+        updates = saved
         reopened = ConfigStore(self.store.path)
         self.assertEqual(reopened.get_memory_policy(), updates)
         self.assertEqual(reopened.get_config()['kb_epoch'], 1)
@@ -756,6 +761,20 @@ class AdminTests(unittest.TestCase):
                          .json()['mem_default_stability_days'], 7)
         self.assertEqual(self.client.get(url, headers=self.auth).json()['policy']['mem_default_stability_days'], 7)
 
+    def test_configured_half_life_cap_bounds_batch_create_and_recall_reinforcement(self):
+        self.store.save_memory_policy({'mem_max_stability_days': 12})
+        policy = self.service.runtime_switches()['memory_policy']
+        self.assertEqual(policy['mem_default_stability_days'], 12)
+        self.assertEqual(policy['mem_deep_stability_days'], 12)
+        stored = self.service.memory_remember(Principal('alice', 'Alice'), 'Test cap specific memory', deep=True)
+        mid = stored['memory_id']
+        self.client.post('/api/memory/batch', headers=self.auth, json={
+            'action': 'set_stability', 'user_id': 'alice', 'memory_ids': [mid], 'stability_days': 200})
+        self.assertEqual(self.service.memory.list_items('alice')[0].stability_days, 12)
+        self.service.memory_recall(Principal('alice', 'Alice'), memory_id=mid, deep=True)
+        self.assertEqual(self.service.memory.list_items('alice')[0].stability_days, 12)
+        self.assertEqual(self.client.get('/api/memory/analytics', headers=self.auth).json()['formula']['max_stability_days'], 12)
+
     def test_live_memory_policy_drives_retention_recall_and_writes(self):
         principal = Principal('alice', 'Alice')
         old = MemoryItem.create('alice', 'old', 'Aging record', now=datetime.now(UTC) - timedelta(days=14),
@@ -763,7 +782,7 @@ class AdminTests(unittest.TestCase):
         self.service.memory.upsert(old, reconcile=False)
         before = self.client.get('/api/memory/analytics', headers=self.auth).json()
         self.assertEqual(before['items'][0]['health_state'], 'decaying')
-        updates = {'mem_default_stability_days': 14, 'mem_deep_stability_days': 45, 'mem_prune_min_score': .2,
+        updates = {'mem_max_stability_days': 365, 'mem_default_stability_days': 14, 'mem_deep_stability_days': 45, 'mem_prune_min_score': .2,
                    'mem_boost_factor': 1.5, 'mem_deep_boost_factor': 3, 'mem_cooldown_hours': 0,
                    'mem_default_recall_tokens': 600, 'mem_max_items_per_zone': 10}
         response = self.client.put('/api/memory/policy', headers=self.auth, json=updates)
@@ -840,7 +859,7 @@ class AdminTests(unittest.TestCase):
 
         scope = {'user_id': 'alice', 'zone': 'context'}
         ids = [first.memory_id, second.memory_id]
-        self.assertEqual(apply('set_stability', **scope, stability_days=30)['updated'], [first.memory_id])
+        self.assertEqual(apply('set_stability', **scope, stability_days=180)['updated'], [first.memory_id])
         self.assertEqual(self.service.memory.list_items('alice', 'context')[0].stability_days, 30.)
         self.assertEqual(self.service.memory.list_items('alice', 'personal')[0].stability_days, 14.)
         pinned = apply('pin', memory_ids=[*ids, first.memory_id, 'missing'])

@@ -146,6 +146,7 @@ class ProgressiveRecallTests(unittest.TestCase):
         self.assertIn('result', call('smart_rag_query', {'query': 'Redis', 'session_id': 'x', 'max_evidence_tokens': 75}))
 
     def test_deep_remember_and_deep_recall_boost_retention_and_budget(self):
+        self.service.settings = lambda: {'mem_max_stability_days': 365.0, 'mem_deep_stability_days': 90.0}
         stored = self.service.memory_remember(self.alice, 'Deep philosophy preference on materialism', deep=True)
         self.assertEqual(stored['decision'], 'stored')
         item, = self.memory.list_items('alice', 'personal')

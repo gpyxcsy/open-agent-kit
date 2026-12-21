@@ -14,7 +14,7 @@ from threading import RLock
 from .context_cache import ContextManager, Evidence, HotCache, Turn, estimate_tokens, should_refresh_rag
 from .retention import (
     DEEP_BOOST, DEFAULT_BOOST, DEFAULT_COOLDOWN_HOURS, DEFAULT_PRUNE_MIN_SCORE, MAX_STABILITY_DAYS,
-    MemoryItem, retention_score,
+    MemoryItem, idle_expired, retention_score,
 )
 from .security import canonical, redact, safe_identifier, sanitize_comments, unsafe_reason
 
@@ -27,7 +27,7 @@ _MAX_RECALL_TOKENS = 4000
 _BRIEF_ITEM_TOKENS = 120
 MEMORY_POLICY_DEFAULTS = {
     'mem_default_stability_days': 30.0,
-    'mem_deep_stability_days': 90.0,
+    'mem_deep_stability_days': 30.0,
     'mem_prune_min_score': DEFAULT_PRUNE_MIN_SCORE,
     'mem_resident_min_retention': .70,
     'mem_recall_min_score': .25,
@@ -37,6 +37,7 @@ MEMORY_POLICY_DEFAULTS = {
     'mem_max_items_per_zone': 500,
     'mem_auto_prune_on_write': False,
     'mem_default_recall_tokens': 1200,
+    'mem_max_stability_days': 30.0,
 }
 MEMORY_POLICY_RANGES = {
     'mem_default_stability_days': (1.0, MAX_STABILITY_DAYS),
@@ -49,6 +50,7 @@ MEMORY_POLICY_RANGES = {
     'mem_cooldown_hours': (0.0, 168.0),
     'mem_max_items_per_zone': (10, 50000),
     'mem_default_recall_tokens': (200, _MAX_RECALL_TOKENS),
+    'mem_max_stability_days': (1.0, float(MAX_STABILITY_DAYS)),
 }
 _LOG = logging.getLogger(__name__)
 
@@ -258,6 +260,9 @@ class RAGMemoryService:
                 policy[key] = normalize_memory_policy_value(key, incoming[key])
             except ValueError:
                 continue
+        cap = policy['mem_max_stability_days']
+        policy['mem_default_stability_days'] = min(policy['mem_default_stability_days'], cap)
+        policy['mem_deep_stability_days'] = min(policy['mem_deep_stability_days'], cap)
         return policy
 
     def runtime_switches(self, principal=None, *, preset_id=None):
@@ -364,6 +369,16 @@ class RAGMemoryService:
                 touch_ids(user, ids)
             else:
                 raise
+        # Adapters enforce the process-wide safety ceiling. Apply the administrator's
+        # narrower live policy after reinforcement too, including old records.
+        update_item = getattr(self.memory, 'update_item', None)
+        list_items = getattr(self.memory, 'list_items', None)
+        if callable(update_item) and callable(list_items):
+            cap = policy['mem_max_stability_days']
+            wanted = set(ids)
+            for item in list_items(user):
+                if item.memory_id in wanted and item.stability_days > cap:
+                    update_item(user, item.memory_id, stability_days=cap)
 
     def record_turn(self, principal, session_id, content, *, resolved=False, utility_score=0.0):
         """Trusted conversation hook. A model cannot assign ownership or resolution metadata."""
@@ -514,7 +529,7 @@ class RAGMemoryService:
         rows = []
         seen = set()
         for item, score, fsrs in matches:
-            if item.memory_id in seen or unsafe_reason(f'{item.memory_id}\n{item.zone}\n{item.content}'):
+            if idle_expired(item, now) or item.memory_id in seen or unsafe_reason(f'{item.memory_id}\n{item.zone}\n{item.content}'):
                 continue
             seen.add(item.memory_id)
             row = {'memory_id': item.memory_id, 'zone': item.zone, key: item.content,
@@ -610,9 +625,8 @@ class RAGMemoryService:
             return
         max_items = policy['mem_max_items_per_zone']
         try:
-            if len(self.memory.list_items(user_id, zone)) > max_items:
-                self.retention.prune_and_archive(user_id, zone, max_items=max_items,
-                                                 min_score=policy['mem_prune_min_score'])
+            self.retention.prune_and_archive(user_id, zone, max_items=max_items,
+                                             min_score=policy['mem_prune_min_score'])
         except Exception:
             _LOG.warning('Automatic retention prune failed after memory was saved', exc_info=True)
 

@@ -18,6 +18,31 @@ DEFAULT_COOLDOWN_HOURS = 12.0
 DEFAULT_BOOST = 1.6
 DEEP_BOOST = 2.0
 MAX_STABILITY_DAYS = 365.0
+MAX_PINNED_STABILITY_DAYS = 365.0
+MAX_IDLE_DAYS = 365.0
+
+
+def idle_expired(item, now):
+    """Pins and verified cases remain protected; ordinary idle memories leave recall."""
+    return (not item.is_pinned and item.source_type != 'verified_case'
+            and (now - item.last_accessed_at).total_seconds() >= MAX_IDLE_DAYS * 86400)
+
+
+def bounded_retention(item):
+    """Normalize legacy metadata without changing content, identity or pin protection.
+
+    retention_score is an unnormalized ranking strength, not a probability.
+    Pins are protected by policy, not by an effectively infinite half-life.
+    """
+    cap = MAX_PINNED_STABILITY_DAYS if item.is_pinned else MAX_STABILITY_DAYS
+    stability = item.stability_days
+    if not isinstance(stability, (int, float)) or not math.isfinite(stability) or stability <= 0:
+        stability = cap if stability == float('inf') else 30.0
+    utility = item.utility_score
+    if not isinstance(utility, (int, float)) or not math.isfinite(utility):
+        utility = 0.0
+    return replace(item, stability_days=min(cap, float(stability)),
+                   utility_score=min(1.0, max(0.0, float(utility))))
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,8 +75,8 @@ class MemoryItem:
         now = now or datetime.now(UTC)
         normalized = ' '.join(canonical(content).casefold().split())
         digest = hashlib.sha256(normalized.encode()).hexdigest()
-        return cls(uuid4().hex, user_id, zone, content, now, now, 0, is_pinned,
-                   source_type, utility_score, digest, resolved, float(stability_days))
+        return bounded_retention(cls(uuid4().hex, user_id, zone, content, now, now, 0, is_pinned,
+                   source_type, utility_score, digest, resolved, float(stability_days)))
 
 
 def reinforce(item, now, *, cooldown_hours=DEFAULT_COOLDOWN_HOURS, boost=DEFAULT_BOOST):
@@ -59,7 +84,11 @@ def reinforce(item, now, *, cooldown_hours=DEFAULT_COOLDOWN_HOURS, boost=DEFAULT
         raise ValueError('invalid_cooldown')
     if not math.isfinite(boost) or boost < 1.0:
         raise ValueError('invalid_boost')
+    item = bounded_retention(item)
     previous = item.last_reinforced_at or item.last_accessed_at
+    # Even explicit/deep reinforcement must be idempotent for the same access event.
+    if item.last_reinforced_at is not None and now <= item.last_reinforced_at:
+        return item
     if now < item.last_accessed_at:
         return item
     if cooldown_hours > 0 and (now - previous).total_seconds() < cooldown_hours * 3600:
@@ -69,12 +98,21 @@ def reinforce(item, now, *, cooldown_hours=DEFAULT_COOLDOWN_HOURS, boost=DEFAULT
 
 
 def retention_score(item, now, *, half_life_days=None) -> float:
+    item = bounded_retention(item)
     half_life = item.stability_days if half_life_days is None else half_life_days
     if not math.isfinite(half_life) or half_life <= 0:
         raise ValueError('invalid_half_life')
+    if idle_expired(item, now):
+        return 0.0
     days = max(0.0, (now - item.last_accessed_at).total_seconds() / 86400)
     decay = math.exp(-math.log(2) * days / half_life)
-    return decay * SOURCE_WEIGHTS[item.source_type] * (0.25 + 0.75 * item.utility_score) * (1 + math.log1p(item.access_count))
+    count = item.access_count
+    # Keep the audit counter intact; math.log handles arbitrarily large Python ints.
+    # Invalid legacy counters cannot poison ranking with NaN/Infinity.
+    if not isinstance(count, int) and (not isinstance(count, float) or not math.isfinite(count)):
+        count = 0
+    strength = math.log(1 + max(0, count))
+    return decay * SOURCE_WEIGHTS[item.source_type] * (0.25 + 0.75 * item.utility_score) * (1 + strength)
 
 
 class Archive:
@@ -176,9 +214,19 @@ class MemoryRetentionEngine:
     def _apply(self, user_id, zone, max_items, min_score, promote_threshold, now):
         items = self.memory.list_items(user_id, zone)
         promoted, candidates, audit = [], [], []
+        expired_ready = []
         protected = 0
         for item in items:
             pinned = item.is_pinned or item.source_type == 'verified_case'
+            if idle_expired(item, now):
+                try:
+                    # False means an identical verified snapshot already exists, also safe.
+                    self.archive.save(item, self.sync_archive)
+                except Exception:
+                    audit.append({'id': item.memory_id, 'action': 'archive_expired_deferred'})
+                    continue
+                expired_ready.append(item.memory_id)
+                continue
             promote = item.resolved or item.access_count >= promote_threshold
             if promote and self.archive.save(item, self.sync_archive):
                 promoted.append(item.memory_id)
@@ -192,8 +240,11 @@ class MemoryRetentionEngine:
         candidates.sort(reverse=True)
         delete = [mid for index, (score, mid) in enumerate(candidates)
                   if score < min_score or index >= max_items - protected]
+        expired_removed = self.memory.delete_ids(user_id, expired_ready) if expired_ready else []
         removed = self.memory.delete_ids(user_id, delete) if delete else []
+        audit.extend({'id': mid, 'action': 'archived_expired'} for mid in expired_removed)
         audit.extend({'id': mid, 'action': 'deleted'} for mid in removed)
+        removed = expired_removed + removed
         if removed and self.on_change:
             self.on_change()
         return {'deleted': removed, 'promoted': promoted, 'audit': audit, 'protected': protected}

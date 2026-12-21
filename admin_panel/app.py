@@ -32,7 +32,7 @@ from mcp_hub.milvus_backend import DOCS_COLLECTION, PHILOSOPHY_COLLECTION
 from mcp_hub.parent_store import PARENT_STORE_FILENAME, ParentStore
 from mcp_hub.rag_mem_service import MEMORY_COLLECTION, MEMORY_POLICY_DEFAULTS, Principal
 from mcp_hub.retention import (
-    DEFAULT_BOOST, MAX_STABILITY_DAYS, SOURCE_WEIGHTS, MemoryItem, retention_score,
+    DEFAULT_BOOST, MAX_IDLE_DAYS, MAX_STABILITY_DAYS, SOURCE_WEIGHTS, MemoryItem, retention_score,
 )
 from mcp_hub.security import safe_identifier, unsafe_reason
 
@@ -1052,8 +1052,11 @@ def create_app(store=None, service=None, *, admin_token=None, gateway_token=None
                     else:
                         result['failed'].append({'memory_id': mid, 'reason': 'not_found'})
                 else:
-                    changes = ({'stability_days': body.stability_days} if body.action == 'set_stability'
-                               else {'is_pinned': body.action == 'pin'})
+                    if body.action == 'set_stability':
+                        cap = service.runtime_switches().get('memory_policy', {}).get('mem_max_stability_days', MAX_STABILITY_DAYS)
+                        changes = {'stability_days': min(body.stability_days, cap)}
+                    else:
+                        changes = {'is_pinned': body.action == 'pin'}
                     saved = service.memory.update_item(item.user_id, mid, **changes)
                     if saved is not None:
                         result['updated'].append(mid)
@@ -1096,6 +1099,7 @@ def create_app(store=None, service=None, *, admin_token=None, gateway_token=None
             if not protected:
                 crossing = (max(0., (last - now).total_seconds() / 86400) + item.stability_days *
                             (math.log2(score) - math.log2(prune_min)) if score >= prune_min else 0.)
+                crossing = min(crossing, max(0., MAX_IDLE_DAYS - idle))
             rows.append({**asdict(item), 'retention_score': score,
                          'age_days': max(0., (now - created).total_seconds() / 86400), 'idle_days': idle,
                          'decay_factor': math.exp(-math.log(2.) * idle / item.stability_days),
@@ -1131,7 +1135,8 @@ def create_app(store=None, service=None, *, admin_token=None, gateway_token=None
             'policy': policy,
             'formula': {'source_weights': SOURCE_WEIGHTS, 'default_prune_min_score': prune_min,
                         'default_cooldown_hours': policy['mem_cooldown_hours'], 'default_boost': policy['mem_boost_factor'],
-                        'deep_boost': policy['mem_deep_boost_factor'], 'max_stability_days': MAX_STABILITY_DAYS},
+                        'deep_boost': policy['mem_deep_boost_factor'], 'max_stability_days': policy['mem_max_stability_days'],
+                         'hard_max_stability_days': MAX_STABILITY_DAYS},
             'decay_buckets': [{'min': low, 'max': upper, 'count': count} for low, upper, count in zip(
                 (*thresholds, 0.), (None, *thresholds), buckets, strict=True)],
             'source_distribution': {'by_source': sources, 'by_zone': zones}, 'items': rows,
@@ -1182,6 +1187,7 @@ def create_app(store=None, service=None, *, admin_token=None, gateway_token=None
         if 'stability_days' not in body.model_fields_set:
             key = 'mem_deep_stability_days' if body.is_pinned else 'mem_default_stability_days'
             values['stability_days'] = policy[key]
+        values['stability_days'] = min(values['stability_days'], policy['mem_max_stability_days'])
         item = MemoryItem.create(**values)
         saved = service.memory.upsert(item, reconcile=False)
         if saved.memory_id != item.memory_id:
@@ -1194,7 +1200,10 @@ def create_app(store=None, service=None, *, admin_token=None, gateway_token=None
     @api.put('/api/memory/{memory_id}', dependencies=admin)
     def update_memory(memory_id: str, user_id: str, body: MemoryUpdate):
         changes = body.model_dump(exclude_unset=True)
-        boost = store.get_memory_policy()['mem_boost_factor'] if body.reinforce_now else DEFAULT_BOOST
+        policy = store.get_memory_policy()
+        if 'stability_days' in changes:
+            changes['stability_days'] = min(changes['stability_days'], policy['mem_max_stability_days'])
+        boost = policy['mem_boost_factor'] if body.reinforce_now else DEFAULT_BOOST
         custom_reinforcement = boost != DEFAULT_BOOST
         if custom_reinforcement:
             changes.pop('reinforce_now')
@@ -1214,6 +1223,8 @@ def create_app(store=None, service=None, *, admin_token=None, gateway_token=None
                 if memory_id not in touched:
                     raise HTTPException(404, 'Memory not found')
                 item = touched[memory_id]
+            if item.stability_days > policy['mem_max_stability_days']:
+                item = service.memory.update_item(user_id, memory_id, stability_days=policy['mem_max_stability_days'])
         finally:
             store.increment_epoch()
         return memory_payload([item])[0]

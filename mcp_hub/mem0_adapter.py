@@ -10,7 +10,7 @@ import sqlite3
 from threading import Lock, RLock, Thread
 
 from .context_cache import terms
-from .retention import DEFAULT_BOOST, DEFAULT_COOLDOWN_HOURS, MemoryItem, reinforce
+from .retention import DEFAULT_BOOST, DEFAULT_COOLDOWN_HOURS, MemoryItem, bounded_retention, reinforce
 from .security import canonical, safe_identifier, unsafe_reason
 
 _MEMORY = 'mem0_longterm_v1'
@@ -97,7 +97,7 @@ class SQLiteMemoryAdapter:
 
     @staticmethod
     def _encode(item):
-        data = asdict(item)
+        data = asdict(bounded_retention(item))
         for field in ('created_at', 'last_accessed_at', 'last_reinforced_at'):
             if data[field] is not None:
                 data[field] = data[field].isoformat()
@@ -112,12 +112,13 @@ class SQLiteMemoryAdapter:
             data['last_reinforced_at'] = data['last_accessed_at']
         elif data['last_reinforced_at'] is not None:
             data['last_reinforced_at'] = datetime.fromisoformat(data['last_reinforced_at'])
-        return MemoryItem(**data)
+        return bounded_retention(MemoryItem(**data))
 
     def upsert(self, item, *, reconcile=True):
         return self._upsert(item, reconcile=reconcile)
 
     def _upsert(self, item, *, synchronize=None, reconcile=True):
+        item = bounded_retention(item)
         for value in (item.user_id, item.zone, item.memory_id):
             safe_identifier(value)
         if unsafe_reason(item.content):
@@ -209,7 +210,7 @@ class SQLiteMemoryAdapter:
                                       utility_score=item.utility_score, stability_days=item.stability_days)
             if unsafe_reason(item.content):
                 raise ValueError('unsafe_memory_content')
-            item = replace(item, content_hash=fresh.content_hash)
+            item = bounded_retention(replace(item, content_hash=fresh.content_hash))
             if reinforce_now:
                 now = datetime.now(UTC)
                 if old.last_accessed_at.tzinfo is None:
@@ -224,6 +225,21 @@ class SQLiteMemoryAdapter:
                 if synchronize is not None:
                     synchronize(old, item)
             return item
+
+    def clamp_retention_metadata(self, *, dry_run=True):
+        """Explicit non-destructive legacy repair; callers should back up SQLite first."""
+        changed = []
+        with self._lock, self._db:
+            self._db.execute('BEGIN IMMEDIATE')
+            for mid, payload in self._db.execute('SELECT id, payload FROM memories').fetchall():
+                raw = json.loads(payload)
+                item = self._decode(payload)
+                normalized = json.loads(self._encode(item))
+                if any(raw.get(key) != normalized.get(key) for key in ('stability_days', 'utility_score')):
+                    changed.append(mid)
+                    if not dry_run:
+                        self._db.execute('UPDATE memories SET payload=? WHERE id=?', (self._encode(item), mid))
+        return {'dry_run': dry_run, 'changed': len(changed), 'memory_ids': changed}
 
     def list_items(self, user_id, zone=None):
         safe_identifier(user_id)

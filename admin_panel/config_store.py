@@ -166,6 +166,11 @@ class ConfigStore:
                                      for key in COMPACTION_RANGES)
                 if retain >= threshold:
                     raise ValueError('compaction_retain_ratio must be less than compaction_threshold_ratio')
+            if not MEMORY_POLICY_DEFAULTS.keys().isdisjoint(updates):
+                cap = updates.get('mem_max_stability_days', self._read_config_value(db, 'mem_max_stability_days'))
+                for key in ('mem_default_stability_days', 'mem_deep_stability_days'):
+                    value = updates.get(key, self._read_config_value(db, key))
+                    updates[key] = min(value, cap)
             db.executemany('UPDATE config SET value=? WHERE key=?', ((json.dumps(value), key) for key, value in updates.items()))
             if not MEMORY_POLICY_DEFAULTS.keys().isdisjoint(updates):
                 db.execute("UPDATE config SET value=CAST(value AS INTEGER)+1 WHERE key='kb_epoch'")
