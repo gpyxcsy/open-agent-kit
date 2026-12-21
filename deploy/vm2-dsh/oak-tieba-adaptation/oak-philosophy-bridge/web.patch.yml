@@ -5,6 +5,22 @@
     description: 刷贴吧、哲学原文与独立贴吧记忆，硬门禁限制公开发送。
     order: 1
     plugins:
+      # Web replaces this full plugin list; root compaction-basic is disabled
+      # by dsh-web-app. Keep the engine in the actual selecting preset realm.
+      - id: compaction
+        name: cordis:group
+        group: true
+        isolate:
+          compaction: true
+        config:
+          - id: compaction-basic
+            name: '@deepseek-ai/dsh-compaction-basic'
+            config:
+              auto: true
+              thresholdRatio: 0.25
+              retainRatio: 0.08
+              headroomTokens: 16384
+              maxTokens: 4096
       - id: persona
         name: '@deepseek-ai/dsh-persona'
         config:
