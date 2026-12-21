@@ -21,7 +21,11 @@ spec.loader.exec_module(patcher)
 
 # Deliberately minimal authored fixture: exact patch anchors, not vendored code.
 def authored_source():
-    return ("\n".join(old for old, _ in patcher.REPLACEMENTS) + "\n").encode("utf-8")
+    anchors = []
+    for index, (old, _) in enumerate(patcher.REPLACEMENTS):
+        if not any(old in replacement for _, replacement in patcher.REPLACEMENTS[:index]):
+            anchors.append(old)
+    return ("\n".join(anchors) + "\n").encode("utf-8")
 
 
 NODE_HARNESS = r'''
@@ -69,7 +73,7 @@ async function compactSurfaceRegion(d,s,start,end,agent,options,signal) {
 }
 var BasicCompactionEngine = class {` + source + `};`;
 }
-vm.runInNewContext(script + '\nthis.Engine=BasicCompactionEngine;', context);
+vm.runInNewContext(script + '\nthis.Engine=BasicCompactionEngine;' + (full ? '\nthis.runSummarizer=summarizeWithLlm;' : ''), context);
 const Engine=context.Engine;
 function fixture() {
  const listeners={}; let calls=0, text='x'.repeat(1600), fail, during;
@@ -119,10 +123,23 @@ async function rejected(fn, pattern) { await assert.rejects(fn,pattern); }
  await test('successful changed-input shrink clears stale failures',async()=>{const f=fixture();await rejected(()=>f.engine.compactRegion(1,2,f.agent),/not smaller/);f.events[1].data.content='new revision';f.setText('small');await f.engine.compactRegion(1,2,f.agent);assert.equal(f.engine.noProgressRegions.get(f.session),undefined);assert.equal(f.session.surface.replaceGeneration,1);});
  await test('bounded cache is per-session',async()=>{const f=fixture();for(let i=0;i<40;i++){f.events[1].data.content='revision-'+i;await rejected(()=>f.engine.compactRegion(1,2,f.agent),/not smaller/);}assert.equal(f.engine.noProgressRegions.get(f.session).size,32);const other=fixture();await rejected(()=>other.engine.compactRegion(1,2,other.agent),/not smaller/);assert.equal(other.calls,1);});
  if(full){
- await test('real compactPressure across steps sends one failing summary, not repeats',async()=>{const f=fixture();for(let i=0;i<3;i++)await rejected(()=>f.engine.compactPressure(f.agent,f.header,undefined,false),/not smaller|unchanged region/);assert.equal(f.calls,1);assert.equal(f.session.surface.replaceGeneration,0);});
- await test('real pre-step warns once and preserves normal next dispatch',async()=>{const f=fixture();f.engine._registerAutomaticCompaction();let next=0;for(let i=0;i<3;i++)await f.listeners['agent/pre-step']({agent:f.agent,signal:new AbortController().signal},()=>{next++});assert.equal(f.calls,1);assert.equal(f.warnings.length,1);assert.equal(next,3);});
+ const pressureFixture=()=>{const f=fixture();f.session.tokens={0:100,1:4000,2:4000,3:100};f.engine.config.headroomTokens=50;f.engine.ctx.llm.resolveModelInfo=async()=>({context:{contextWindow:10000}});f.setText('x'.repeat(40000));return f};
+ await test('real compactPressure across steps sends one failing summary, not repeats',async()=>{const f=pressureFixture();for(let i=0;i<3;i++)await rejected(()=>f.engine.compactPressure(f.agent,f.header,undefined,false),/not smaller|unchanged region|checkpoint budget/);assert.equal(f.calls,1);assert.equal(f.session.surface.replaceGeneration,0);});
+ await test('real pre-step warns once and preserves normal next dispatch',async()=>{const f=pressureFixture();f.engine._registerAutomaticCompaction();let next=0;for(let i=0;i<3;i++)await f.listeners['agent/pre-step']({agent:f.agent,signal:new AbortController().signal},()=>{next++});assert.equal(f.calls,1);assert.equal(f.warnings.length,1);assert.equal(next,3);});
  await test('real overflow cache hit preserves original request error, authorizes no retry',async()=>{const f=fixture();f.engine._registerAutomaticCompaction();let next=0;for(let i=0;i<3;i++)await f.listeners['agent/request-error']({agent:f.agent,failure:{code:'CONTEXT_WINDOW_EXCEEDED'},signal:new AbortController().signal},()=>{next++;return 'original-error'});assert.equal(f.calls,1);assert.equal(next,3);assert.equal(f.session.surface.replaceGeneration,0);});
- await test('real switch rejects rather than pretending below threshold',async()=>{const f=fixture();for(let i=0;i<2;i++)await rejected(()=>f.engine.compactPressure(f.agent,f.header,undefined,true),/not smaller|unchanged region/);assert.equal(f.calls,1);});
+ await test('real switch rejects rather than pretending below threshold',async()=>{const f=pressureFixture();for(let i=0;i<2;i++)await rejected(()=>f.engine.compactPressure(f.agent,f.header,undefined,true),/not smaller|unchanged region|checkpoint budget/);assert.equal(f.calls,1);});
+ await test('tiny region is explicitly not useful and never loops or calls summary',async()=>{const f=fixture();f.engine.config.compactionRetries=999;await rejected(()=>f.engine.compactPressure(f.agent,f.header,undefined,false),/no useful safe range/);assert.equal(f.calls,0);assert.equal(f.session.surface.replaceGeneration,0);});
+ await test('near-reset replaces entire safe prefix once and retains recent eight-percent tail',async()=>{const f=fixture();f.engine.config.retainTokens=40000;f.engine.config.maxTokens=8192;f.engine.ctx.llm.resolveModelInfo=async()=>({context:{contextWindow:65536},defaultMaxTokens:8192});f.session.tokens={0:100,1:28000,2:24000,3:5500};f.setText('small');const original=f.events[1];await f.engine.compactPressure(f.agent,f.header,undefined,false);assert.equal(f.calls,1);const summary=f.events.find(e=>e.type==='compaction/summary');assert.deepEqual(Array.from(summary.data.shadowedSeqs),[1,2]);assert.equal(f.session.surface.nodes.at(-1),3);assert.equal(f.events[1],original);assert.ok(f.warnings.length===0);});
+ await test('near-reset never recursively summarizes just to cross threshold',async()=>{const f=pressureFixture();f.engine.config.compactionRetries=999;f.setText('small');await f.engine.compactPressure(f.agent,f.header,undefined,false);assert.equal(f.calls,1);});
+ await test('near-reset checkpoint over destination budget fails before replacement',async()=>{const f=pressureFixture();f.setText('x'.repeat(12000));await rejected(()=>f.engine.compactPressure(f.agent,f.header,undefined,false),/checkpoint budget/);assert.equal(f.calls,1);assert.equal(f.session.surface.replaceGeneration,0);assert.equal(f.events.filter(e=>e.type==='compaction/summary').length,0);});
+ await test('near-reset refuses fixed envelope or indivisible tail without an auxiliary request',async()=>{const f=pressureFixture(),measure=f.engine.ctx.tokenMeter.measure;f.engine.ctx.tokenMeter.measure=s=>{const m=measure(s);return {...m,totalTokens:m.totalTokens+7000}};await rejected(()=>f.engine.compactPressure(f.agent,f.header,undefined,false),/no safe destination budget/);assert.equal(f.calls,0);assert.equal(f.session.surface.replaceGeneration,0);});
+ await test('real concise summarizer uses route-dependent cap and preserves instruction contract',async()=>{
+ context.BlockAssembler=class{constructor(){this.finish={kind:'stop'}}push(){}blocks(){return [{type:'text',text:'checkpoint'}]}};
+ for(const [window,expected] of [[32768,2048],[131072,4096]]){const f=fixture(),options=[];f.engine.config.maxTokens=65536;f.engine.ctx.llm.resolveModelInfo=async()=>({context:{contextWindow:window},defaultMaxTokens:8192});f.engine.ctx.llm.stream=async function*(o){options.push(o);yield {}};const out=await context.runSummarizer(f.engine.ctx,f.engine.config,{messages:[]},f.agent);assert.equal(options[0].maxTokens,expected);assert.equal(out.maxTokens,expected);assert.match(options[0].messages.at(-1).content[0].text,/at most 800 words/);assert.doesNotMatch(options[0].messages.at(-1).content[0].text,/EXACTLY the Markdown|Key Technical Concepts|Critical Context/);assert.ok(options[0].maxTokens+310+f.engine.ctx.tokenMeter.estimateMessage(options[0].messages.at(-1))+256<=window);}
+ });
+ await test('real concise summarizer reduces cap to remaining room and refuses no-room envelopes',async()=>{const f=fixture();f.engine.config.maxTokens=4096;f.engine.ctx.llm.resolveModelInfo=async()=>({context:{contextWindow:4096}});let calls=0,maxTokens;f.engine.ctx.llm.stream=async function*(o){calls++;maxTokens=o.maxTokens;yield {}};f.engine.ctx.tokenMeter.measure=()=>({totalTokens:3000});f.engine.ctx.tokenMeter.estimateMessage=()=>200;await context.runSummarizer(f.engine.ctx,f.engine.config,{messages:[]},f.agent);assert.equal(maxTokens,640);f.engine.ctx.tokenMeter.measure=()=>({totalTokens:3700});await rejected(()=>context.runSummarizer(f.engine.ctx,f.engine.config,{messages:[]},f.agent),/insufficient safe output budget/);assert.equal(calls,1);});
+ await test('transaction budget reaches the real summarizer and bounds completion before generation',async()=>{const f=fixture();f.engine.config.maxTokens=65536;f.engine.ctx.llm.resolveModelInfo=async()=>({context:{contextWindow:131072},defaultMaxTokens:8192});f.engine.nearResetBudgets=new WeakMap([[f.session,{maxFramedTokens:1000}]]);let outputCap;f.engine.ctx.llm.stream=async function*(o){outputCap=o.maxTokens;yield {}};await Engine.prototype.summarize.call(f.engine,{messages:[]},f.agent);assert.equal(outputCap,744);});
+ await test('eight-percent tail rounds outward rather than splitting a tool pair',async()=>{const f=fixture();f.engine.config.maxTokens=8192;f.engine.ctx.llm.resolveModelInfo=async()=>({context:{contextWindow:65536},defaultMaxTokens:8192});f.session.tokens={0:100,1:40000,2:12000,3:5500};f.session.unbalancedBefore=new Set([3]);f.setText('small');await f.engine.compactPressure(f.agent,f.header,undefined,false);const summary=f.events.find(e=>e.type==='compaction/summary');assert.deepEqual(Array.from(summary.data.shadowedSeqs),[1]);assert.equal(f.session.surface.nodes.at(-2),2);assert.equal(f.session.surface.nodes.at(-1),3);assert.equal(f.calls,1);});
  await test('real durable lock remains enforced on cache hit',async()=>{const f=fixture();await rejected(()=>f.engine.compactRegion(1,2,f.agent),/not smaller/);f.session.append('compaction/start',{turn:'turn-1'});await rejected(()=>f.engine.compactRegion(1,2,f.agent),/already in progress/);assert.equal(f.calls,1);});
  await test('real close failure is never cached or mistaken for no progress',async()=>{const f=fixture(),append=f.session.append;f.session.append=function(type,...args){if(type==='compaction/end')throw Error('durable close failed');return append.call(this,type,...args)};await rejected(()=>f.engine.compactRegion(1,2,f.agent),/durable close failed/);assert.equal(f.engine.noProgressRegions.get(f.session),undefined);assert.equal(f.session.surface.replaceGeneration,0);});
  }
@@ -158,6 +175,8 @@ class PatchTests(unittest.TestCase):
 
     def test_each_missing_or_duplicate_anchor_refused(self):
         for anchor, _ in patcher.REPLACEMENTS:
+            if anchor.encode() not in self.source:
+                continue
             for broken in (self.source.replace(anchor.encode(), b"", 1), self.source + anchor.encode()):
                 with patch.object(patcher, "UPSTREAM_SHA256", patcher.sha256(broken)):
                     with self.assertRaisesRegex(patcher.PatchError, "anchor"):
@@ -180,6 +199,17 @@ class PatchTests(unittest.TestCase):
             with self.assertRaisesRegex(patcher.PatchError, "SHA256"):
                 patcher.check_or_apply(self.package, apply=True)
         self.assertEqual(len(list((self.package / "lib").glob("*.bak"))), 1)
+
+    def test_verified_v1_upgrade(self):
+        source = authored_source()
+        with patch.object(patcher, "UPSTREAM_SHA256", patcher.sha256(source)):
+            text = source.decode("utf-8")
+            for old, new in patcher.V1_REPLACEMENTS:
+                text = text.replace(old, new, 1)
+            v1 = (f"// {patcher.V1_PATCH_ID}; upstream-sha256={patcher.UPSTREAM_SHA256}\n" + text).encode("utf-8")
+            self.assertEqual(patcher.patch_source(v1), patcher.patch_source(source))
+            with self.assertRaisesRegex(patcher.PatchError, "SHA256"):
+                patcher.patch_source(v1 + b"\n// unexpected modification")
 
     def test_wrong_package_refused(self):
         (self.package / "package.json").write_text(json.dumps({"name": "wrong", "version": patcher.VERSION}), encoding="utf-8")
@@ -240,6 +270,11 @@ class PatchTests(unittest.TestCase):
     def test_real_upstream_runtime_and_guards(self):
         source = Path(os.environ["DSH_COMPACTION_SOURCE"]).read_bytes()
         patched = patcher.patch_source(source)
+        v1_text = source.decode("utf-8")
+        for old, new in patcher.V1_REPLACEMENTS:
+            v1_text = v1_text.replace(old, new, 1)
+        v1 = (f"// {patcher.V1_PATCH_ID}; upstream-sha256={patcher.UPSTREAM_SHA256}\n" + v1_text).encode("utf-8")
+        self.assertEqual(patcher.patch_source(v1), patched)
         self.run_node(patched.decode("utf-8"), "full")
         (self.package / "lib" / "index.js").write_bytes(source)
         report = patcher.check_or_apply(self.package, apply=True)
