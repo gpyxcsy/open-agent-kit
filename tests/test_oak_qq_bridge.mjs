@@ -44,6 +44,42 @@ function fakeHost() {
     close: () => cleanup.forEach((fn) => fn()) };
 }
 
+test('extractClient calls unified /api/internal/extract-memories endpoint and returns redacted errorType on failure', async (t) => {
+  let mode = 'ok';
+  const calls = [];
+  const srv = createServer(async (req, res) => {
+    let raw = ''; for await (const chunk of req) raw += chunk;
+    calls.push({ url: req.url, auth: req.headers.authorization, body: JSON.parse(raw) });
+    if (mode === 'fail') {
+      res.writeHead(502, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: false, secret: 'should-not-leak' }));
+      return;
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({
+      ok: true, state: 'done', errorType: '',
+      items: [{
+        content: '[2026-12-22] 主人(10001)规定群里讨论必须讲依据',
+        category: 'rule', importance: 0.95, pinned: true, sourceSeq: 1,
+      }],
+    }));
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  t.after(() => srv.close());
+  const { extractClient } = await import('../deploy/vm2-dsh/oak-qq/service.mjs');
+  const extractMemories = extractClient({ baseUrl: `http://127.0.0.1:${srv.address().port}`, token: 'bridge-tok' });
+  const ok = await extractMemories({ channel: 'qq', chatKind: 'group', dateLabel: '2026-12-22', timeLabel: '12:00', events: [{ seq: 1, text: 'hi' }] });
+  assert.equal(ok.ok, true);
+  assert.equal(ok.items.length, 1);
+  assert.equal(calls.at(-1).url, '/api/internal/extract-memories');
+  assert.equal(calls.at(-1).auth, 'Bearer bridge-tok');
+  mode = 'fail';
+  const failed = await extractMemories({ channel: 'qq', chatKind: 'group', dateLabel: '2026-12-22', timeLabel: '12:00', events: [] });
+  assert.equal(failed.ok, false);
+  assert.equal(failed.errorType, 'HTTP_502');
+  assert.equal(JSON.stringify(failed).includes('should-not-leak'), false);
+});
+
 test('fetchProviderModels pulls sorted unique ids from /models and rejects malformed responses', async (t) => {
   const srv = createServer((req, res) => {
     assert.equal(req.headers.authorization, 'Bearer test-key-123');

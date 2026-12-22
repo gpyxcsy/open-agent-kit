@@ -275,7 +275,7 @@ details summary { cursor: pointer; font-weight: 650; padding: 4px 0; color: var(
     <section id="model-config" class="sheet">
       <p class="eyebrow">MODEL &amp; CREDENTIAL ROTATION</p>
       <h2>独立提炼模型、参数与 API 密钥管理</h2>
-      <p class="lede">后台记忆提炼与历史压缩由 OAK 独立直连推理模型完成，凭据只进不出（保存后热切换立即生效，不会返回明文密钥，也不暴露给任何第三方渠道插件）。</p>
+      <p class="lede">后台记忆提炼统一收口到 OAK 同一套引擎与本机接口 <code>POST /api/internal/extract-memories</code>（QQ 与贴吧共用 <code>UNIFIED_EXTRACT_SYSTEM</code>、分类、过滤和去重规则）；凭据只进不出，保存后热切换立即生效。</p>
       <div id="model-offline" class="note-box" hidden>当前未挂载后台通道记忆服务，无法在线写入模型配置。</div>
       <form id="model-form" class="sub-card" hidden>
         <div class="field-grid">

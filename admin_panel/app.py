@@ -537,6 +537,68 @@ def create_app(store=None, service=None, *, admin_token=None, gateway_token=None
             arguments['lines'] = int(arguments['lines'])
         return JSONResponse(channel_console_call(operation, arguments, channel=channel), headers=_NO_STORE)
 
+    @api.post('/api/internal/extract-memories')
+    def internal_extract_memories(body: dict, request: Request):
+        # Strictly loopback-only and protected by admin or ACL bridge token.
+        if not request.client or request.client.host not in ('127.0.0.1', '::1'):
+            raise HTTPException(403, 'Loopback access required')
+        authorize_acl_bridge(request)
+        if not isinstance(body, dict):
+            raise HTTPException(422, 'Invalid extraction payload')
+        from mcp_hub.channel_memory import OpenAICompatModel, extract_memories_from_timeline
+        chat_kind = body.get('chatKind')
+        events = body.get('events')
+        if chat_kind not in ('private', 'group', 'forum') or not isinstance(events, list) or len(events) > 120:
+            raise HTTPException(422, 'Invalid chatKind or events')
+        override = body.get('modelOverride')
+        if override is not None and not isinstance(override, dict):
+            raise HTTPException(422, 'Invalid modelOverride')
+        cfg = override or {}
+        base_url = str(cfg.get('baseUrl') or os.getenv('OAK_EXTRACT_MODEL_URL') or 'https://vibeai.tech/v1').strip()
+        model_id = str(cfg.get('modelId') or os.getenv('OAK_EXTRACT_MODEL_ID') or 'gpt-6.2-sol').strip()
+        api_key = cfg.get('apiKey')
+        if not isinstance(api_key, str) or not api_key.strip():
+            cred_dir = os.getenv('CREDENTIALS_DIRECTORY', '').strip()
+            candidates = []
+            if os.getenv('OAK_EXTRACT_KEY_FILE'):
+                candidates.append(Path(os.getenv('OAK_EXTRACT_KEY_FILE')))
+            if cred_dir:
+                candidates.append(Path(cred_dir) / 'vibeai.key')
+            candidates.append(Path('/etc/open-agent-kit/vibeai.key'))
+            api_key = ''
+            for key_path in candidates:
+                try:
+                    value = key_path.read_text(encoding='utf-8').strip()
+                    if value:
+                        api_key = value
+                        break
+                except OSError:
+                    continue
+        if not api_key:
+            raise HTTPException(503, 'Shared extraction model key unavailable')
+        temp = cfg.get('temperature', 0.2)
+        max_tokens = cfg.get('maxTokens', 1200)
+        reasoning_effort = cfg.get('reasoningEffort', '')
+        try:
+            temp = float(temp)
+            max_tokens = int(max_tokens)
+            if not (0.0 <= temp <= 2.0) or not (200 <= max_tokens <= 8192):
+                raise ValueError('out of range')
+            model = OpenAICompatModel(base_url, model_id, api_key, timeout=60, reasoning_effort=str(reasoning_effort or ''))
+        except ValueError:
+            raise HTTPException(422, 'Invalid extraction model configuration') from None
+        result = extract_memories_from_timeline(
+            ask=model.ask,
+            events=events,
+            chat_kind=chat_kind,
+            date_label=str(body.get('dateLabel') or ''),
+            time_label=str(body.get('timeLabel') or ''),
+            owner_checker=(lambda uid: store.resolve_acl(str(uid)).get('role') == 'owner') if chat_kind in ('group', 'private') else None,
+            max_tokens=max_tokens,
+            temperature=temp,
+        )
+        return JSONResponse(result, headers=_NO_STORE)
+
     @api.post('/api/channels/{operation}', dependencies=admin)
     def channel_operation(operation: str, body: dict, request: Request, channel: str | None = None):
         from .channel_hub import channel_console_call

@@ -86,9 +86,41 @@ export function aclClient({ baseUrl, token } = {}) {
   };
 }
 
+export function extractClient({ baseUrl, token } = {}) {
+  if (!baseUrl || !token) return undefined;
+  const parsed = URL.parse(baseUrl);
+  if (!parsed || parsed.username || parsed.password || parsed.pathname !== '/' || parsed.search || parsed.hash
+      || !['http:', 'https:'].includes(parsed.protocol) || !['127.0.0.1', 'localhost'].includes(parsed.hostname)) {
+    throw new Error('Invalid OAK extract admin URL');
+  }
+  const base = parsed.origin;
+  return async (payload) => {
+    const response = await fetch(`${base}/api/internal/extract-memories`, {
+      method: 'POST',
+      redirect: 'error',
+      signal: AbortSignal.timeout(75_000),
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(payload),
+    });
+    if (!response.ok) return { ok: false, state: 'failed', errorType: `HTTP_${response.status}`, items: [] };
+    const result = await response.json().catch(() => null);
+    if (!result || typeof result !== 'object' || !Array.isArray(result.items)) {
+      return { ok: false, state: 'invalid', errorType: 'InvalidExtractResponse', items: [] };
+    }
+    return result;
+  };
+}
+
 export async function startOakQQ({ socketPath, adminSocketPath, adminGid = process.env.OAK_QQ_ADMIN_GID,
   dataDir, owner, settings, persona, ask,
   acl = aclClient({ baseUrl: process.env.OAK_ACL_ADMIN_URL?.trim(), token: process.env.OAK_ACL_ADMIN_TOKEN?.trim() }),
+  extractMemories = extractClient({
+    baseUrl: (process.env.OAK_EXTRACT_ADMIN_URL || process.env.OAK_ACL_ADMIN_URL)?.trim(),
+    token: (process.env.OAK_EXTRACT_ADMIN_TOKEN || process.env.OAK_ACL_ADMIN_TOKEN)?.trim(),
+  }),
   modelMode = ask ? 'independent' : 'bridge-fallback', modelId = '',
   modelConfig = {}, envApiKey = '', history, log = console }) {
   if (adminGid !== undefined && (!/^[1-9]\d{0,9}$/.test(String(adminGid)) || Number(adminGid) >= 0xFFFFFFFF)) {
@@ -188,6 +220,22 @@ export async function startOakQQ({ socketPath, adminSocketPath, adminGid = proce
     log,
     isOwner: (id) => String(id) === owner,
     ...(acl ? { acl } : {}),
+    ...(extractMemories ? {
+      extractMemories: (payload) => {
+        const { key } = resolveKey();
+        const modelOverride = (liveModelConfig.baseUrl && liveModelConfig.modelId)
+          ? {
+            baseUrl: liveModelConfig.baseUrl,
+            modelId: liveModelConfig.modelId,
+            ...(key ? { apiKey: key } : {}),
+            ...(liveModelConfig.temperature === undefined ? {} : { temperature: liveModelConfig.temperature }),
+            ...(liveModelConfig.maxTokens === undefined ? {} : { maxTokens: liveModelConfig.maxTokens }),
+            ...(liveModelConfig.reasoningEffort ? { reasoningEffort: liveModelConfig.reasoningEffort } : {}),
+          }
+          : undefined;
+        return extractMemories({ ...payload, ...(modelOverride ? { modelOverride } : {}) });
+      },
+    } : {}),
     ask: (options) => {
       if (customAsk) {
         return customAsk({
