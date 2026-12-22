@@ -135,6 +135,38 @@ class UnifiedExtractionTests(unittest.TestCase):
             self.assertEqual(body['items'][0]['categoryLabel'], '时间日程')
             self.assertNotIn('test-key', resp.text)
 
+    def test_private_container_extraction_requires_token_and_hides_env_key(self):
+        import json
+        with tempfile.TemporaryDirectory() as tmp, patch('mcp_hub.channel_memory.OpenAICompatModel.ask',
+                                                         return_value='[]'):
+            store = ConfigStore(Path(tmp) / 'config.sqlite')
+            payload = {
+                'chatKind': 'private',
+                'events': [{'seq': 1, 'uid': 'owner', 'speaker': '主人', 'owner': True,
+                            'isBot': False, 'text': '以后周报周五发'}],
+                'modelOverride': {'baseUrl': 'https://vibeai.tech/v1', 'modelId': 'gpt-6.2-sol'},
+            }
+            with patch.dict('os.environ', {'OAK_INTERNAL_EXTRACT_ALLOW_PRIVATE': '0',
+                                           'OAK_EXTRACT_API_KEY': 'env-key-fixture'}):
+                default = TestClient(create_app(store=store, admin_token='adm-token', acl_admin_token='bridge-token'),
+                                     client=('172.18.0.5', 50000))
+                self.assertEqual(default.post('/api/internal/extract-memories', json=payload).status_code, 403)
+            with patch.dict('os.environ', {'OAK_INTERNAL_EXTRACT_ALLOW_PRIVATE': '1',
+                                           'OAK_EXTRACT_API_KEY': 'env-key-fixture'}):
+                app = create_app(store=store, admin_token='adm-token', acl_admin_token='bridge-token')
+                no_token = TestClient(app, client=('172.18.0.5', 50000))
+                self.assertEqual(no_token.post('/api/internal/extract-memories', json=payload).status_code, 403)
+                public = TestClient(app, client=('203.0.113.10', 50000))
+                self.assertEqual(public.post('/api/internal/extract-memories',
+                                             headers={'Authorization': 'Bearer adm-token'},
+                                             json=payload).status_code, 403)
+                private = TestClient(app, client=('172.18.0.5', 50000))
+                response = private.post('/api/internal/extract-memories',
+                                        headers={'Authorization': 'Bearer adm-token'}, json=payload)
+                self.assertEqual(response.status_code, 200)
+                self.assertNotIn('env-key-fixture', response.text)
+                self.assertNotIn('env-key-fixture', json.dumps(response.json()))
+
     def test_tieba_mem_service_uses_unified_system(self):
         import importlib.util
         spec = importlib.util.spec_from_file_location('tieba_mem_service', Path('deploy/vm2-dsh/oak-tieba/mem_service.py'))

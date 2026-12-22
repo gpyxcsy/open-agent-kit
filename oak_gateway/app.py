@@ -1,0 +1,315 @@
+"""Unified single-entry API gateway for the distributed 4-container OAK stack.
+
+Routes external requests across three internal backend containers:
+- admin-panel (:8080): management UI, control-plane REST API, shared extraction API
+- mcp-core (:8071 private / :8072 public): MCP tool servers for RAG & memory read/write
+- memory-engine (:8074): durable IM/channel event capture, recall, compaction, extraction
+
+Security invariants:
+- Upstream URLs come exclusively from server environment/configuration (no SSRF).
+- All client-supplied internal marker headers (`x-oak-gateway-*`) are stripped.
+- `/mcp/public` unconditionally strips `Authorization`, `Cookie`, and `X-User-Id`.
+- `/v1/*` and `/mcp/private` enforce Bearer `GATEWAY_API_TOKEN` via `compare_digest`.
+- Upstream redirects are never followed (`follow_redirects=False`).
+- Request bodies are bounded to 1 MiB by default.
+"""
+
+from contextlib import asynccontextmanager
+from hmac import compare_digest
+import os
+from typing import Any
+
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi.responses import JSONResponse
+import httpx
+
+MAX_BODY_BYTES = 1_048_576
+_HOP_BY_HOP = frozenset({
+    'connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization',
+    'te', 'trailer', 'transfer-encoding', 'upgrade', 'host', 'content-length',
+})
+_PRIVATE_IDENTITY_HEADERS = frozenset({'authorization', 'cookie', 'x-user-id', 'x-user-roles', 'remote-user', 'remote-groups', 'x-admin-role'})
+_STRIPPED_CLIENT_HEADERS = frozenset({'x-oak-gateway-verified', 'x-oak-gateway-route', 'x-oak-gateway-channel'})
+
+
+def _clean_base(raw: str, default: str) -> str:
+    value = (raw or default).strip().rstrip('/')
+    parsed = httpx.URL(value)
+    if parsed.scheme not in ('http', 'https') or not parsed.host or parsed.userinfo or parsed.query or parsed.fragment:
+        raise ValueError(f'Invalid upstream base URL: {value}')
+    return str(parsed).rstrip('/')
+
+
+def _forward_headers(request: Request, *, strip_identity: bool = False, extra: dict[str, str] | None = None) -> dict[str, str]:
+    headers: dict[str, str] = {}
+    for k, v in request.headers.items():
+        lk = k.lower()
+        if lk in _HOP_BY_HOP or lk in _STRIPPED_CLIENT_HEADERS or lk.startswith('x-oak-gateway-'):
+            continue
+        if strip_identity and lk in _PRIVATE_IDENTITY_HEADERS:
+            continue
+        headers[k] = v
+    if extra:
+        for k, v in extra.items():
+            if v is not None:
+                headers[k] = v
+    return headers
+
+
+def _response_headers(upstream: httpx.Response) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for k, v in upstream.headers.items():
+        if k.lower() not in _HOP_BY_HOP and k.lower() != 'content-encoding':
+            out[k] = v
+    out['Cache-Control'] = upstream.headers.get('cache-control', 'no-store')
+    return out
+
+
+def _matches_token(auth_header: str, expected: str) -> bool:
+    if not expected:
+        return False
+    scheme, sep, token = auth_header.partition(' ')
+    if not sep or scheme.lower() != 'bearer' or not token.isascii() or not expected.isascii():
+        return False
+    return compare_digest(token.strip(), expected)
+
+
+async def _read_bounded_body(request: Request, limit: int = MAX_BODY_BYTES) -> bytes:
+    declared = request.headers.get('content-length')
+    if declared is not None:
+        if not declared.isdigit() or int(declared) > limit:
+            raise HTTPException(413, 'Request body too large')
+    body = bytearray()
+    async for chunk in request.stream():
+        if len(body) + len(chunk) > limit:
+            raise HTTPException(413, 'Request body too large')
+        body.extend(chunk)
+    return bytes(body)
+
+
+def create_app(
+    *,
+    gateway_token: str | None = None,
+    admin_url: str | None = None,
+    mcp_private_url: str | None = None,
+    mcp_public_url: str | None = None,
+    memory_engine_url: str | None = None,
+    memory_engine_token: str | None = None,
+    mcp_http_token: str | None = None,
+    admin_token: str | None = None,
+    timeout_sec: float = 30.0,
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> FastAPI:
+    gw_token = (gateway_token if gateway_token is not None else os.getenv('GATEWAY_API_TOKEN', '')).strip()
+    mem_token = (memory_engine_token if memory_engine_token is not None else os.getenv('OAK_IM_MEM_TOKEN', '')).strip()
+    priv_mcp_token = (mcp_http_token if mcp_http_token is not None else os.getenv('MCP_HTTP_TOKEN', '')).strip()
+    adm_token = (admin_token if admin_token is not None else os.getenv('ADMIN_TOKEN', '')).strip()
+
+    upstreams = {
+        'admin': _clean_base(admin_url or os.getenv('OAK_ADMIN_URL', ''), 'http://admin-panel:8080'),
+        'mcp_private': _clean_base(mcp_private_url or os.getenv('OAK_MCP_PRIVATE_URL', ''), 'http://mcp-core:8071'),
+        'mcp_public': _clean_base(mcp_public_url or os.getenv('OAK_MCP_PUBLIC_URL', ''), 'http://mcp-core:8072'),
+        'memory_engine': _clean_base(memory_engine_url or os.getenv('OAK_MEMORY_ENGINE_URL', ''), 'http://memory-engine:8074'),
+    }
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        async with httpx.AsyncClient(
+            timeout=httpx.Timeout(timeout_sec, connect=5.0),
+            follow_redirects=False,
+            transport=transport,
+        ) as client:
+            app.state.http = client
+            yield
+
+    api = FastAPI(
+        title='OAK Unified API Gateway',
+        version='1.0.0',
+        description=(
+            'Single external entry point routing requests across distributed OAK backend containers: '
+            'admin-panel (:8080), mcp-core (:8071 private / :8072 public), and memory-engine (:8074).'
+        ),
+        lifespan=lifespan,
+    )
+
+    def require_gateway_auth(request: Request) -> None:
+        if not gw_token:
+            raise HTTPException(503, 'GATEWAY_API_TOKEN is not configured')
+        if not _matches_token(request.headers.get('authorization', ''), gw_token):
+            raise HTTPException(401, 'Invalid or missing gateway Bearer token')
+
+    async def proxy_request(
+        request: Request,
+        target_url: str,
+        *,
+        strip_identity: bool = False,
+        extra_headers: dict[str, str] | None = None,
+        timeout: float | None = None,
+        route_label: str = '',
+    ) -> Response:
+        body = await _read_bounded_body(request)
+        headers = _forward_headers(
+            request,
+            strip_identity=strip_identity,
+            extra={
+                'X-Oak-Gateway-Verified': '1',
+                **({'X-Oak-Gateway-Route': route_label} if route_label else {}),
+                **(extra_headers or {}),
+            },
+        )
+        if route_label == 'mcp.public':
+            headers = {k: v for k, v in headers.items() if k.lower() in {
+                'accept', 'content-type', 'mcp-protocol-version', 'mcp-session-id', 'last-event-id',
+            }}
+        client: httpx.AsyncClient = api.state.http
+        try:
+            upstream = await client.request(
+                method=request.method,
+                url=httpx.URL(target_url, query=request.url.query.encode('utf-8') if request.url.query else None),
+                headers=headers,
+                content=body if body else None,
+                timeout=timeout if timeout is not None else timeout_sec,
+            )
+        except httpx.TimeoutException:
+            return JSONResponse({'ok': False, 'error': 'upstream_timeout', 'route': route_label}, status_code=504)
+        except httpx.HTTPError:
+            return JSONResponse({'ok': False, 'error': 'upstream_unavailable', 'route': route_label}, status_code=502)
+        return Response(
+            content=upstream.content,
+            status_code=upstream.status_code,
+            headers=_response_headers(upstream),
+            media_type=upstream.headers.get('content-type'),
+        )
+
+    async def probe_backend(name: str, url: str, headers: dict[str, str] | None = None) -> dict[str, Any]:
+        client: httpx.AsyncClient = api.state.http
+        try:
+            resp = await client.get(url, headers=headers or {}, timeout=3.0)
+            healthy = resp.status_code < 500
+            return {'service': name, 'healthy': healthy, 'statusCode': resp.status_code}
+        except httpx.TimeoutException:
+            return {'service': name, 'healthy': False, 'error': 'timeout'}
+        except httpx.HTTPError:
+            return {'service': name, 'healthy': False, 'error': 'unreachable'}
+
+    @api.get('/healthz', tags=['system'])
+    async def healthz():
+        results = [
+            await probe_backend('admin-panel', f"{upstreams['admin']}/healthz",
+                                {'Authorization': f'Bearer {adm_token}'} if adm_token else None),
+            await probe_backend('memory-engine', f"{upstreams['memory_engine']}/healthz"),
+            await probe_backend('mcp-public', f"{upstreams['mcp_public']}/mcp"),
+        ]
+        # mcp-public returns 405 on GET /mcp, which still proves the server is alive.
+        all_ok = all(item['healthy'] for item in results)
+        return JSONResponse({'ok': all_ok, 'gateway': 'up', 'backends': results}, status_code=200 if all_ok else 503)
+
+    @api.get('/v1/status', tags=['system'], dependencies=[Depends(require_gateway_auth)])
+    async def status():
+        return {
+            'ok': True,
+            'architecture': '4-container-distributed',
+            'gateway': 'oak-gateway',
+            'topology': [
+                {'container': 'gateway', 'role': 'Unified external HTTP/OpenAPI/MCP router', 'port': 8000, 'exposed': True},
+                {'container': 'admin-panel', 'role': 'Admin UI, config store, ACL & shared extractor', 'port': 8080, 'exposed': False},
+                {'container': 'mcp-core', 'role': 'Private (:8071) & Public (:8072) MCP tool servers', 'ports': [8071, 8072], 'exposed': False},
+                {'container': 'memory-engine', 'role': 'Channel WAL capture, recall, compaction & extraction', 'port': 8074, 'exposed': False},
+            ],
+            'routes': {
+                '/v1/memory/extract': 'admin-panel:/api/internal/extract-memories',
+                '/v1/memory/capture': 'memory-engine:/capture',
+                '/v1/memory/recall': 'memory-engine:/recall',
+                '/v1/memory/recent': 'memory-engine:/recent',
+                '/v1/memory/compaction': 'memory-engine:/compaction',
+                '/v1/memory/tool': 'memory-engine:/tool',
+                '/mcp/private': 'mcp-core:8071/mcp',
+                '/mcp/public': 'mcp-core:8072/mcp',
+                '/admin/*': 'admin-panel:*',
+            },
+        }
+
+    # --- Unified Memory REST API (dispatches to memory-engine / shared extractor) ---
+    @api.post('/v1/memory/extract', tags=['memory'], dependencies=[Depends(require_gateway_auth)])
+    async def v1_extract(request: Request):
+        extra = {'Authorization': f'Bearer {adm_token}'} if adm_token else {}
+        return await proxy_request(
+            request,
+            f"{upstreams['admin']}/api/internal/extract-memories",
+            strip_identity=True,
+            extra_headers=extra,
+            timeout=75.0,
+            route_label='memory.extract',
+        )
+
+    for op in ('capture', 'recall', 'recent', 'compaction', 'tool'):
+        def _make_memory_handler(operation: str):
+            async def handler(request: Request):
+                extra = {'Authorization': f'Bearer {mem_token}'} if mem_token else {}
+                return await proxy_request(
+                    request,
+                    f"{upstreams['memory_engine']}/{operation}",
+                    strip_identity=True,
+                    extra_headers=extra,
+                    timeout=60.0 if operation in ('recall', 'tool') else 30.0,
+                    route_label=f'memory.{operation}',
+                )
+            return handler
+
+        api.add_api_route(
+            f'/v1/memory/{op}',
+            _make_memory_handler(op),
+            methods=['POST'],
+            tags=['memory'],
+            dependencies=[Depends(require_gateway_auth)],
+            name=f'v1_memory_{op}',
+        )
+
+    # --- MCP Protocol Gateways ---
+    @api.post('/mcp/private', tags=['mcp'], dependencies=[Depends(require_gateway_auth)])
+    async def mcp_private(request: Request):
+        extra: dict[str, str] = {}
+        if priv_mcp_token:
+            extra['Authorization'] = f'Bearer {priv_mcp_token}'
+        # Forward trusted caller identity header explicitly if present.
+        uid = request.headers.get('x-user-id')
+        if uid:
+            extra['X-User-Id'] = uid
+        return await proxy_request(
+            request,
+            f"{upstreams['mcp_private']}/mcp",
+            strip_identity=True,
+            extra_headers=extra,
+            timeout=60.0,
+            route_label='mcp.private',
+        )
+
+    @api.post('/mcp/public', tags=['mcp'])
+    async def mcp_public(request: Request):
+        # Strictly strip ALL private auth and identity headers for public read-only RAG.
+        return await proxy_request(
+            request,
+            f"{upstreams['mcp_public']}/mcp",
+            strip_identity=True,
+            timeout=60.0,
+            route_label='mcp.public',
+        )
+
+    # --- Admin Panel & Browser Routes ---
+    @api.api_route('/admin', methods=['GET', 'HEAD'], include_in_schema=False)
+    @api.api_route('/admin/{path:path}', methods=['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD'], include_in_schema=False)
+    async def admin_proxy(request: Request, path: str = ''):
+        target = f"{upstreams['admin']}/{path}" if path else f"{upstreams['admin']}/"
+        return await proxy_request(request, target, route_label='admin')
+
+    for prefix in ('/', '/channels', '/channels/', '/memory-studio', '/memory-studio/', '/qq-admin', '/qq-admin/'):
+        async def _page_proxy(request: Request, _p: str = prefix):
+            return await proxy_request(request, f"{upstreams['admin']}{_p}", route_label='admin.ui')
+
+        api.add_api_route(prefix, _page_proxy, methods=['GET', 'HEAD'], include_in_schema=False)
+
+    @api.api_route('/api/{path:path}', methods=['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD'], include_in_schema=False)
+    async def admin_api_proxy(request: Request, path: str):
+        return await proxy_request(request, f"{upstreams['admin']}/api/{path}", route_label='admin.api')
+
+    return api

@@ -1,28 +1,126 @@
-name: open-agent-kit-local
+name: open-agent-kit-distributed
+
 x-app: &app
-  build: {context: ../.., dockerfile: deploy/single-node/Dockerfile}
-  volumes: [kit_data:/data]
-  mem_limit: 300m
+  build:
+    context: ../..
+    dockerfile: deploy/single-node/Dockerfile
   restart: unless-stopped
+  networks: [oak-net]
+
 services:
-  mcp-hub:
+  # 1. 唯一对外统一网关：鉴权、剥离伪造头、聚合 OpenAPI (/docs)、按功能调度后端
+  gateway:
     <<: *app
-    command: [uvicorn, 'mcp_hub.mcp_server:create_app', --factory, --host, 0.0.0.0, --port, '8071', --no-access-log]
+    command: [uvicorn, 'oak_gateway.app:create_app', --factory, --host, 0.0.0.0, --port, '8000', --no-access-log]
     environment:
+      GATEWAY_API_TOKEN: ${GATEWAY_API_TOKEN:?set GATEWAY_API_TOKEN}
+      ADMIN_TOKEN: ${ADMIN_TOKEN:?set ADMIN_TOKEN}
       MCP_HTTP_TOKEN: ${MCP_HTTP_TOKEN:?set MCP_HTTP_TOKEN}
-      MCP_TRUST_HTTP_IDENTITY: "1"
-    ports: ['127.0.0.1:8071:8071']
-  mcp-public:
-    <<: *app
-    command: [uvicorn, 'mcp_hub.mcp_server:create_app', --factory, --host, 0.0.0.0, --port, '8072', --no-access-log]
-    environment:
-      MCP_READ_ONLY: "1"
-    ports: ['127.0.0.1:8072:8072']
+      OAK_IM_MEM_TOKEN: ${OAK_IM_MEM_TOKEN:?set OAK_IM_MEM_TOKEN}
+      OAK_ADMIN_URL: http://admin-panel:8080
+      OAK_MCP_PRIVATE_URL: http://mcp-core:8071
+      OAK_MCP_PUBLIC_URL: http://mcp-core:8072
+      OAK_MEMORY_ENGINE_URL: http://memory-engine:8074
+    ports: ['127.0.0.1:8000:8000']
+    mem_limit: 256m
+    depends_on:
+      admin-panel: {condition: service_healthy}
+      mcp-core: {condition: service_healthy}
+      memory-engine: {condition: service_healthy}
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  # 2. 前端管理台与控制面后端：config.sqlite、ACL、记忆观测台、统一提炼 API、压缩配置中心
   admin-panel:
     <<: *app
     command: [uvicorn, 'admin_panel.app:create_app', --factory, --host, 0.0.0.0, --port, '8080', --no-access-log]
     environment:
       ADMIN_TOKEN: ${ADMIN_TOKEN:?set ADMIN_TOKEN}
-    ports: ['127.0.0.1:8080:8080']
+      OAK_INTERNAL_EXTRACT_ALLOW_PRIVATE: "1"
+      OAK_EXTRACT_API_KEY: ${OAK_EXTRACT_API_KEY:-}
+      OAK_DATA_DIR: /data
+      OAK_EXTRACT_MODEL_URL: ${OAK_CHANNEL_MODEL_URL:-https://vibeai.tech/v1}
+      OAK_EXTRACT_MODEL_ID: ${OAK_CHANNEL_MODEL_ID:-gpt-6.2-sol}
+      OAK_EXTRACT_KEY_FILE: ${OAK_EXTRACT_KEY_FILE:-}
+      MILVUS_URI: ${MILVUS_URI:-}
+      MILVUS_TOKEN: ${MILVUS_TOKEN:-}
+      BGE_EMBEDDINGS_URL: ${BGE_EMBEDDINGS_URL:-}
+      BGE_RERANK_URL: ${BGE_RERANK_URL:-}
+      BGE_TOKEN: ${BGE_TOKEN:-}
+      MEM0_URL: ${MEM0_URL:-}
+      MEM0_TOKEN: ${MEM0_TOKEN:-}
+    volumes: [kit_data:/data]
+    mem_limit: 384m
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request, os; req=urllib.request.Request('http://127.0.0.1:8080/healthz', headers={'Authorization':'Bearer '+os.environ['ADMIN_TOKEN']}); urllib.request.urlopen(req, timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  # 3. MCP 工具与 RAG 引擎：单容器双端口承载 :8071 私有（读/写记忆+知识库）与 :8072 公开只读
+  mcp-core:
+    <<: *app
+    command: [python, /app/run_mcp_core.py]
+    environment:
+      MCP_HTTP_TOKEN: ${MCP_HTTP_TOKEN:?set MCP_HTTP_TOKEN}
+      MCP_TRUST_HTTP_IDENTITY: "1"
+      MCP_PRIVATE_PORT: "8071"
+      MCP_PUBLIC_PORT: "8072"
+      OAK_DATA_DIR: /data
+      MILVUS_URI: ${MILVUS_URI:-}
+      MILVUS_TOKEN: ${MILVUS_TOKEN:-}
+      BGE_EMBEDDINGS_URL: ${BGE_EMBEDDINGS_URL:-}
+      BGE_RERANK_URL: ${BGE_RERANK_URL:-}
+      BGE_TOKEN: ${BGE_TOKEN:-}
+      MEM0_URL: ${MEM0_URL:-}
+      MEM0_TOKEN: ${MEM0_TOKEN:-}
+    volumes: [kit_data:/data]
+    mem_limit: 384m
+    healthcheck:
+      test: [CMD, python, -c, "import socket; [socket.create_connection(('127.0.0.1', p), 2).close() for p in (8071, 8072)]"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  # 4. 独立通道记忆引擎：WAL 事件捕获、召回、压缩归档队列、统一 AI 记忆提炼
+  memory-engine:
+    <<: *app
+    command: [python, /app/deploy/enterprise-feishu/im_memory_service.py]
+    environment:
+      OAK_IM_MEM_PORT: "8074"
+      OAK_IM_MEM_HOST: 0.0.0.0
+      OAK_CHANNEL_ADMIN_SOCKET: /data/channel-admin.sock
+      OAK_IM_MEM_TOKEN: ${OAK_IM_MEM_TOKEN:?set OAK_IM_MEM_TOKEN}
+      OAK_DATA_DIR: /data
+      OAK_IM_GROUP_HISTORY_DB: /data/group-history.sqlite
+      OAK_IM_OWNERS: ${OAK_IM_OWNERS:-}
+      OAK_CHANNEL_MODEL_URL: ${OAK_CHANNEL_MODEL_URL:-}
+      OAK_CHANNEL_MODEL_ID: ${OAK_CHANNEL_MODEL_ID:-}
+      OAK_CHANNEL_MODEL_KEY_ENV: ${OAK_CHANNEL_MODEL_KEY_ENV:-}
+      # Default extraction is in-process and shares the unified system prompt. The model key lives in admin-panel.
+      # Set OAK_EXTRACT_URL only when explicitly routing to a compatible protected extractor.
+      OAK_EXTRACT_URL: ${OAK_EXTRACT_URL:-}
+      OAK_EXTRACT_TOKEN: ${OAK_EXTRACT_TOKEN:-}
+      MILVUS_URI: ${MILVUS_URI:-}
+      MILVUS_TOKEN: ${MILVUS_TOKEN:-}
+      BGE_EMBEDDINGS_URL: ${BGE_EMBEDDINGS_URL:-}
+      BGE_TOKEN: ${BGE_TOKEN:-}
+      MEM0_URL: ${MEM0_URL:-}
+      MEM0_TOKEN: ${MEM0_TOKEN:-}
+    volumes: [kit_data:/data]
+    mem_limit: 384m
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8074/healthz', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+networks:
+  oak-net:
+    driver: bridge
+
 volumes:
   kit_data: {}

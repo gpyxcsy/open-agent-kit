@@ -539,10 +539,27 @@ def create_app(store=None, service=None, *, admin_token=None, gateway_token=None
 
     @api.post('/api/internal/extract-memories')
     def internal_extract_memories(body: dict, request: Request):
-        # Strictly loopback-only and protected by admin or ACL bridge token.
-        if not request.client or request.client.host not in ('127.0.0.1', '::1'):
-            raise HTTPException(403, 'Loopback access required')
-        authorize_acl_bridge(request)
+        import ipaddress
+
+        host = request.client.host if request.client else ''
+        allow_private = os.getenv('OAK_INTERNAL_EXTRACT_ALLOW_PRIVATE') == '1'
+        private_source = False
+        if allow_private:
+            try:
+                address = ipaddress.ip_address(host)
+                # is_private also includes documentation ranges on supported Python versions.
+                networks = ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', 'fc00::/7')
+                private_source = address.is_private and any(
+                    address in ipaddress.ip_network(network) for network in networks)
+            except ValueError:
+                pass
+        if host not in ('127.0.0.1', '::1') and not private_source:
+            raise HTTPException(403, 'Internal extraction access required')
+        authorization = request.headers.get('authorization', '')
+        if not (match(authorization, admin_token) or match(authorization, acl_admin_token)):
+            raise HTTPException(403, 'Internal extraction token required')
+        if not (private_source and match(authorization, acl_admin_token)):
+            authorize_acl_bridge(request)
         if not isinstance(body, dict):
             raise HTTPException(422, 'Invalid extraction payload')
         from mcp_hub.channel_memory import OpenAICompatModel, extract_memories_from_timeline
@@ -574,6 +591,8 @@ def create_app(store=None, service=None, *, admin_token=None, gateway_token=None
                         break
                 except OSError:
                     continue
+        if not api_key:
+            api_key = os.getenv('OAK_EXTRACT_API_KEY', '').strip() or os.getenv('VIBEAI_API_KEY', '').strip()
         if not api_key:
             raise HTTPException(503, 'Shared extraction model key unavailable')
         temp = cfg.get('temperature', 0.2)

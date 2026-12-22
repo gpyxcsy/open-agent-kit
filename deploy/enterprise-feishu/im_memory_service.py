@@ -7,6 +7,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import logging
 import os
+import re
 from pathlib import Path
 import signal
 import socketserver
@@ -150,16 +151,19 @@ class IMMemory:
             raise ValueError('invalid_model_temperature')
         if type(max_tokens) is not int or not 200 <= max_tokens <= 32768:
             raise ValueError('invalid_model_max_tokens')
-        model = OpenAICompatModel(url, model_id, key) if url or model_id else None
-        return model, {'baseUrl': url, 'modelId': model_id, 'temperature': temperature, 'maxTokens': max_tokens,
+        effort = config.get('reasoningEffort', '')
+        if not isinstance(effort, str) or effort not in ('', 'low', 'medium', 'high'):
+            raise ValueError('invalid_reasoning_effort')
+        model = OpenAICompatModel(url, model_id, key, reasoning_effort=effort) if url or model_id else None
+        return model, {'reasoningEffort': effort, 'baseUrl': url, 'modelId': model_id, 'temperature': temperature, 'maxTokens': max_tokens,
                        'modelMode': 'independent' if model else 'disabled',
                        'keySource': 'console' if saved_key else 'systemd-credential' if key else 'none'}
 
     def save_model(self, args):
-        if args.keys() - {'baseUrl', 'modelId', 'temperature', 'maxTokens', 'apiKey', 'clearKey'}:
+        if args.keys() - {'baseUrl', 'modelId', 'temperature', 'maxTokens', 'reasoningEffort', 'apiKey', 'clearKey'}:
             raise ValueError('invalid_model_settings')
         with self.controls:
-            config = {key: args.get(key, self.model_info[key]) for key in ('baseUrl', 'modelId', 'temperature', 'maxTokens')}
+            config = {key: args.get(key, self.model_info[key]) for key in ('baseUrl', 'modelId', 'temperature', 'maxTokens', 'reasoningEffort')}
             if not all(isinstance(config[key], str) and config[key].strip() for key in ('baseUrl', 'modelId')):
                 raise ValueError('missing_model_settings')
             config = {key: value.strip() if isinstance(value, str) else value for key, value in config.items()}
@@ -180,6 +184,59 @@ class IMMemory:
                 raise
             self.model, self.model_info = model, info
             return info.copy()
+
+    def list_models(self, args):
+        from urllib.request import Request
+        with self.controls:
+            base = args.get('baseUrl', self.model_info['baseUrl'])
+            key = args.get('apiKey', self._saved_key() or (self.model.api_key if self.model else None))
+        client = OpenAICompatModel(base, 'discovery', key, timeout=15)
+        headers = {'Accept': 'application/json'}
+        if key:
+            headers['Authorization'] = 'Bearer ' + key
+        try:
+            request = Request(client.url.removesuffix('/chat/completions') + '/models', headers=headers)
+            with client._opener.open(request, timeout=15) as response:
+                body = response.read(MAX_BYTES + 1)
+            if len(body) > MAX_BYTES:
+                raise ValueError('response_too_large')
+            rows = json.loads(body)['data']
+            if not isinstance(rows, list):
+                raise ValueError('invalid_models')
+            ids = {row['id'] for row in rows if isinstance(row, dict)
+                   and isinstance(row.get('id'), str)
+                   and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,255}', row['id'])}
+            return {'models': sorted(ids)}
+        except Exception:
+            raise ValueError('model_discovery_failed') from None
+
+    def _remote_ask(self, url, token):
+        from urllib.request import Request
+        client = OpenAICompatModel(url, 'extractor', token or None, timeout=75)
+
+        def ask(_system, prompt, **_):
+            rows = [json.loads(line) for line in prompt.splitlines()[3:]]
+            events = []
+            for row in rows:
+                date, _, clock = row['time'].partition(' ')
+                events.append({**row, 'dateLabel': date, 'timeLabel': clock})
+            payload = {'chatKind': 'group' if '群聊' in prompt.splitlines()[2] else 'private', 'events': events}
+            headers = {'Content-Type': 'application/json'}
+            if token:
+                headers['Authorization'] = 'Bearer ' + token
+            try:
+                request = Request(url, data=_json_bytes(payload), headers=headers, method='POST')
+                with client._opener.open(request, timeout=75) as response:
+                    body = response.read(MAX_BYTES + 1)
+                if len(body) > MAX_BYTES:
+                    raise ValueError('response_too_large')
+                result = json.loads(body)
+                if result.get('ok') is not True or not isinstance(result.get('items'), list):
+                    raise ValueError('invalid_extraction_response')
+                return json.dumps(result['items'], ensure_ascii=False)
+            except Exception:
+                raise ValueError('remote_extraction_failed') from None
+        return ask
 
     def _write_key(self, key):
         if key is None:
@@ -340,7 +397,10 @@ class IMMemory:
             def ask(system, text, **_):
                 return model.ask(system, text, max_tokens=info['maxTokens'], temperature=info['temperature'])
 
-            self.engine.ask = self.ask_override or (ask if model else None)
+            remote_url = os.environ.get('OAK_EXTRACT_URL', '').strip()
+            remote_token = os.environ.get('OAK_EXTRACT_TOKEN', '').strip()
+            remote = self._remote_ask(remote_url, remote_token) if remote_url and not self.ask_override else None
+            self.engine.ask = self.ask_override or remote or (ask if model else None)
             result = self.engine.extract(chat_id, force=force)
             return {'state': 'partial' if result['failures'] else 'completed' if self.engine.ask else 'no-model', **result}
 
@@ -613,6 +673,8 @@ class IMMemory:
         return {'chatId': chat_id, 'committed_seq': seq, 'chats': self.chats()}
 
     def console(self, operation, args):
+        if operation == 'list-models':
+            return self.list_models(args)
         if operation == 'extract':
             return self.extract(args)
         if operation == 'reset-cursor':
@@ -633,7 +695,7 @@ class IMMemory:
             if operation == 'stats':
                 return {**history, 'chats': chats}
             model = self.console('get-model', {})
-            return {'platform': 'im', 'connected': True, 'model': model, 'modelMode': model['modelMode'],
+            return {'platform': 'im', 'extractEngine': 'unified-oak', 'connected': True, 'model': model, 'modelMode': model['modelMode'],
                     'modelId': model['modelId'], 'settings': self.settings_view(), 'history': history, 'chats': chats}
         if operation == 'read':
             chat_id = args.get('chatId')
@@ -669,7 +731,7 @@ class IMMemory:
             self.compaction_ready.wait(1800)
 
 
-def make_http(memory, token, port=8074):
+def make_http(memory, token, port=8074, host='127.0.0.1'):
     if not token or not token.isascii() or any(not 33 <= ord(char) <= 126 for char in token):
         raise ValueError('missing_or_invalid_feishu_memory_token')
     methods = {'/capture': memory.capture, '/recall': memory.recall, '/recent': memory.recent,
@@ -723,7 +785,7 @@ def make_http(memory, token, port=8074):
                 return self.respond(503, {'error': 'memory_unavailable'})
             self.respond(200, result)
 
-    return ThreadingHTTPServer(('127.0.0.1', port), Handler)
+    return ThreadingHTTPServer((host, port), Handler)
 
 
 def make_admin(memory, path):
@@ -777,7 +839,8 @@ def main():
     port = int(os.environ.get('OAK_IM_MEM_PORT') or os.environ.get('OAK_FEISHU_MEM_PORT') or urlsplit(raw_url).port or 8074)
     admin_path = Path(os.environ.get('OAK_CHANNEL_ADMIN_SOCKET') or '/run/oak-feishu-mem/admin.sock')
     token = os.environ.get('OAK_IM_MEM_TOKEN') or os.environ.get('OAK_FEISHU_MEM_TOKEN') or os.environ.get('MCP_HTTP_TOKEN')
-    with make_http(memory, token, port) as http, make_admin(memory, admin_path) as admin:
+    host = os.environ.get('OAK_IM_MEM_HOST', '127.0.0.1')
+    with make_http(memory, token, port, host=host) as http, make_admin(memory, admin_path) as admin:
         threads = [Thread(target=target, daemon=True) for target in
                    (http.serve_forever, admin.serve_forever, memory.work, memory.work_compactions)]
         for signum in (signal.SIGTERM, signal.SIGINT):

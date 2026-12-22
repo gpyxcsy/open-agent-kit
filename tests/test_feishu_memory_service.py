@@ -75,6 +75,89 @@ class FeishuMemoryTests(unittest.TestCase):
         with urlopen(request, timeout=5) as response:
             return json.load(response)
 
+    def test_unified_system_and_overview(self):
+        from mcp_hub.channel_memory import UNIFIED_EXTRACT_SYSTEM
+        self.add_history('unified', '蓝绿部署')
+
+        def ask(system, prompt, **kwargs):
+            self.assertEqual(system, UNIFIED_EXTRACT_SYSTEM)
+            return self.fake_model(system, prompt, **kwargs)
+
+        self.memory.ask_override = ask
+        self.assertEqual(self.memory.extract({})['written'], 1)
+        self.assertEqual(self.memory.console('overview', {})['extractEngine'], 'unified-oak')
+
+    def test_reasoning_effort_persistence_and_validation(self):
+        info = self.memory.save_model({'baseUrl': 'http://127.0.0.1:8601/v1',
+                                       'modelId': 'test-model', 'reasoningEffort': 'high'})
+        self.assertEqual(info['reasoningEffort'], 'high')
+        self.assertEqual(self.memory.model.reasoning_effort, 'high')
+        self.assertEqual(json.loads(self.memory.model_path.read_text())['reasoningEffort'], 'high')
+        for invalid in ('max', None, 1, [], {}):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                self.memory.save_model({'reasoningEffort': invalid})
+        self.assertEqual(self.memory.model.reasoning_effort, 'high')
+
+    def test_list_models_filters_and_sorts_without_keys(self):
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *_):
+                pass
+
+            def do_GET(self):
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(json.dumps({'data': [{'id': value} for value in
+                    ('z-model', 'a-model', 'z-model', 'bad model', '', 'bad\nmodel', 3)]}).encode())
+
+        server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        result = self.memory.console('list-models', {'baseUrl': f'http://127.0.0.1:{server.server_port}/v1'})
+        self.assertEqual(result, {'models': ['a-model', 'z-model']})
+        for url in ('http://example.com/v1', 'ftp://127.0.0.1', 'https://user:pass@example.com',
+                    'http://127.0.0.1/v1?bad=1', 'http://127.0.0.1/v1#bad'):
+            with self.subTest(url=url), self.assertRaises(ValueError):
+                self.memory.list_models({'baseUrl': url})
+
+    def test_remote_extract_and_override(self):
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        received = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *_):
+                pass
+
+            def do_POST(self):
+                payload = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+                received.append(payload)
+                self.send_response(200)
+                self.end_headers()
+                source = payload['events'][0]
+                self.wfile.write(json.dumps({'ok': True, 'items': [{
+                    'sourceSeq': source['seq'], 'content': '采用蓝绿部署',
+                    'category': 'conclusion', 'importance': .9, 'pinned': False}]}).encode())
+
+        server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.add_history('remote', '蓝绿部署')
+        with patch.dict(os.environ, {'OAK_EXTRACT_URL': f'http://127.0.0.1:{server.server_port}/extract',
+                                     'OAK_EXTRACT_TOKEN': ''}):
+            self.memory.ask_override = None
+            self.assertEqual(self.memory.extract({})['written'], 1)
+            self.assertEqual(len(received), 1)
+            self.assertEqual(received[0]['chatKind'], 'group')
+            self.memory.ask_override = self.fake_model
+            self.add_history('override', '部署完成', arrived=1764633601000)
+            self.assertEqual(self.memory.extract({})['failures'], 0)
+            self.assertEqual(len(received), 1)
+        with self.assertRaises(ValueError):
+            self.memory._remote_ask('http://example.com/extract', '')
+
     def test_wal_poll_resumes_deduplicates_and_captures_late_arrivals(self):
         self.add_history('a', '收到')
         self.add_history('other', '收到', group='uuid2')
