@@ -1,5 +1,6 @@
 import { createConnection } from 'node:net';
 import { connectPeer } from './rpc.mjs';
+import { splitLongItems } from './long-message.mjs';
 
 const SOCKET = '/run/oak-qq/bridge.sock';
 const TOOL_UNAVAILABLE = { ok: false, message: 'OAK 当前不可用。' };
@@ -63,7 +64,7 @@ export default {
         if (method === 'ask') {
           const { system, text, maxTokens, temperature, model, timeoutMs } = data ?? {};
           if (typeof system !== 'string' || typeof text !== 'string' || system.length + text.length > 200_000
-              || !Number.isInteger(maxTokens) || maxTokens < 1 || maxTokens > 2400) throw new Error('Invalid model request');
+              || !Number.isInteger(maxTokens) || maxTokens < 1 || maxTokens > 16384) throw new Error('Invalid model request');
           if (timeoutMs !== undefined && (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 60_000)) throw new Error('Invalid model deadline');
           let timer;
           try {
@@ -138,6 +139,13 @@ export default {
         } catch { return undefined; }
       });
       api.on('reply', (text, { chatId } = {}) => checkedReply(request, text, chatId, api.log));
+      api.on('items', items => {
+        try { return splitLongItems(items); }
+        catch {
+          warnReply(api.log, '[oak-long-message] unsplittable citation or control，未发送不完整正文');
+          return null;
+        }
+      });
       for (const command of spec.commands) {
         api.command({ ...command, async run(argument, msg) {
           if (!api.isOwner(msg?.userId)) return '此命令仅主人可用。';

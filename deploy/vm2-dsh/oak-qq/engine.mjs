@@ -173,7 +173,10 @@ export async function rewriteReply({ text, serious, ask, active = () => true, on
       const answer = await Promise.race([Promise.resolve().then(() => ask({
         system: `${REWRITE_SYSTEM}\n${serious ? SERIOUS_EDIT : '日常模式保留原稿自然聊天口吻及 ||| 气泡分隔协议，不改成论文，不新增引用或工具调用。'}\n${DIRECT_STYLE}`,
         text: JSON.stringify({ original, candidate, reasons, attempt: attempts }),
-        maxTokens: 2400, temperature: 0.2, timeoutMs, signal: controller.signal,
+        // Chinese long-form correction needs an output budget proportional to
+        // the draft, not the former fixed 2400-token summarization-sized cap.
+        maxTokens: Math.min(16384, Math.max(2400, Array.from(original).length * 2 + 256)),
+        temperature: 0.2, timeoutMs, signal: controller.signal,
       })), timeout]);
       if (typeof answer !== 'string' || !answer.trim() || answer.length > 32000
           || /^\s*(?:```|\{|\[\s*[\{"\]]|<tool|<function)/u.test(answer) || answer.trim() === '[沉默]') {

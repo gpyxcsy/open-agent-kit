@@ -193,7 +193,9 @@ export async function startOakQQ({ socketPath, adminSocketPath, adminGid = proce
         return customAsk({
           ...options,
           ...(liveModelConfig.temperature === undefined ? {} : { temperature: liveModelConfig.temperature }),
-          ...(liveModelConfig.maxTokens === undefined ? {} : { maxTokens: liveModelConfig.maxTokens }),
+          // timeoutMs identifies the reply editor's explicit deadline/budget.
+          // A saved extraction default (VM135: 1200) must not truncate it.
+          ...(options.timeoutMs !== undefined || liveModelConfig.maxTokens === undefined ? {} : { maxTokens: liveModelConfig.maxTokens }),
         });
       }
       if (!peer || !authenticated) throw new Error('Channel background model unavailable');

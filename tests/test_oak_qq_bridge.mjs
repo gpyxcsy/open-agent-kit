@@ -95,7 +95,13 @@ test('adapter background ask accepts 45s and 60s deadlines and rejects invalid b
   for (const timeoutMs of [0, -1, 60_001, 45_000.5, '45000']) {
     await assert.rejects(peer.call('ask', { ...request, timeoutMs }), /RPC failed/);
   }
-  assert.equal(calls, 2);
+  for (const maxTokens of [1, 2400, 8192, 16384]) {
+    assert.equal(await peer.call('ask', { ...request, maxTokens }), '校对正文。');
+  }
+  for (const maxTokens of [0, -1, 16385, 2400.5, '2400']) {
+    await assert.rejects(peer.call('ask', { ...request, maxTokens }), /RPC failed/);
+  }
+  assert.equal(calls, 6);
 });
 
 test('QQ adapter preserves behavior over a separate OAK process boundary without local data or credentials', async (t) => {
@@ -150,6 +156,12 @@ test('QQ adapter preserves behavior over a separate OAK process boundary without
     assert.equal(await host.hooks.get('reply')(legal, { chatId: group.chatId }), legal);
   }
   assert.equal(rewriteCalls.length, 2, 'legal punctuation must not invoke the background model');
+  const longItems = host.hooks.get('items')([{ kind: 'text', value: '长正文。'.repeat(1000), replyTo: '1' }]);
+  assert.equal(longItems.map(item => item.value).join(''), '长正文。'.repeat(1000));
+  assert.ok(longItems.every(item => item.value.length <= 1200));
+  assert.equal(longItems[0].replyTo, '1');
+  assert.ok(longItems.slice(1).every(item => !item.replyTo));
+  assert.equal(host.hooks.get('items')([{ kind: 'text', value: '正文\nE1 —— ' + '源'.repeat(1300) }]), null);
   host.api.ask = async () => undefined;
   assert.equal(await host.hooks.get('reply')('保留事实：内容。', { chatId: group.chatId }), null);
   host.api.ask = extractionAsk;
@@ -269,9 +281,11 @@ test('independent extractionModel handles AI extraction and history compression 
     const body = JSON.parse(text);
     modelCalls.push({ auth: req.headers.authorization, body });
     const isExtract = body.messages[0].content.includes('OAK 长期记忆秘书');
+    const isRewrite = body.messages[0].content.includes('纯文本风格校对器');
+    const content = isExtract ? '[]' : isRewrite ? JSON.parse(body.messages[1].content).original.replace('：', '，') : '直接模型压缩摘要';
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({
-      choices: [{ message: { content: isExtract ? '[]' : '直接模型压缩摘要' } }],
+      choices: [{ message: { content } }],
       usage: { prompt_tokens: 100, completion_tokens: 12 },
     }));
   });
@@ -342,6 +356,11 @@ test('independent extractionModel handles AI extraction and history compression 
   assert.equal(modelCalls.at(-1).body.temperature, 0.4);
   assert.equal(modelCalls.at(-1).body.max_tokens, 2048);
   assert.equal(modelCalls.at(-1).body.reasoning_effort, 'high');
+  // Saved extraction maxTokens=2048 used to override even the editor's 2400.
+  await host.commands.get('严肃').run('', group);
+  const longDraft = '结合实际关系分析。'.repeat(350) + '：具体内容。';
+  assert.equal(await host.hooks.get('reply')(longDraft, { chatId: group.chatId }), longDraft.replace('：', '，'));
+  assert.equal(modelCalls.at(-1).body.max_tokens, Math.min(16384, longDraft.length * 2 + 256));
   assert.equal(rotated.reasoningEffort, 'high');
   assert.equal(JSON.parse(readFileSync(join(dataDir, 'config.json'), 'utf8')).model.reasoningEffort, 'high');
   const kept = await admin.call('console', { operation: 'save-model', arguments: { temperature: 0.5 } });
