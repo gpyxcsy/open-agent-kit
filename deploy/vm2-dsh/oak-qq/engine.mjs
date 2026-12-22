@@ -85,10 +85,13 @@ export function seriousFormatHits(text) {
   if (typeof text !== 'string') return ['非文本'];
   const prose = text.replace(/<(?:at|reply):[0-9]+>/gu, '');
   // Allow Chinese list marks (、), transliteration dot (·), ASCII decimal points between digits (e.g. 2.5),
-  // and citation-tail page-range hyphens (－/-/–).
+  // compound-name/page-range hyphens between word/digit chars (e.g. 杜冈-巴拉诺夫斯基, 66-67页),
+  // and volume/edition parentheses inside source notes/tails (e.g. 《列宁选集(1)》).
   const proseForChars = prose
     .replace(/(?<=\d)\.(?=\d)/gu, '')
-    .replace(/^E([1-9]\d*) +—— +([^\r\n]+)$/gm, (_line, id, src) => `E${id} —— ${src.replace(/[-－–]/gu, '')}`);
+    .replace(/(?<=[\p{L}\p{N}])[-－–](?=[\p{L}\p{N}])/gu, '')
+    .replace(/（(?:[^（）\r\n]|\([^()\r\n]*\))*《[^《》\r\n]+》(?:[^（）\r\n]|\([^()\r\n]*\))*）/gu, (note) => note.replace(/[()]/gu, ''))
+    .replace(/^E([1-9]\d*) +—— +([^\r\n]+)$/gm, (_line, id, src) => `E${id} —— ${src.replace(/[-－–()]/gu, '')}`);
   const hits = [...new Set(proseForChars.match(/[^\p{L}\p{M}\p{N} ，。、·~～《》\[\]—（）\r\n]/gu) || [])];
   const tails = [...prose.matchAll(/^E([1-9]\d*) +—— +([^\r\n]+)$/gm)];
   const body = prose.replace(/^E[1-9]\d* +—— +[^\r\n]+$/gm, '');

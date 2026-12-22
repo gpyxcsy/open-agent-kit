@@ -58,12 +58,12 @@ test('legitimate list marks names and source page ranges pass unchanged with zer
   const bot = host(testDir(t), {}, async () => { calls++; throw new Error('legal punctuation must not invoke the editor'); });
   bot.run('严肃', group());
   for (const mark of ['－', '-', '–']) {
-    const text = `马克思·恩格斯讨论生产、分配和交换[E1]。\n\nE1 —— 马克思、莫里斯·拉沙特尔，《资本论》，第433${mark}434页。`;
+    const text = `马克思·恩格斯讨论杜冈-巴拉诺夫斯基、生产、分配和交换[E1]。\n\nE1 —— 马克思、莫里斯·拉沙特尔，《资本论》，第433${mark}434页（另见《列宁选集(1)》）。`;
     assert.deepEqual(seriousFormatHits(text), []);
     assert.equal(await bot.hooks.get('reply')(text, { chatId: group().chatId }), undefined);
     const result = await rewriteReply({ text, serious: true, ask: async () => { calls++; } });
     assert.deepEqual(result, { status: 'passed', text, attempts: 0, reasons: [] });
-    assert.ok(seriousFormatHits(`正文第433${mark}434页。`).length, 'hyphens remain restricted to source tails');
+    assert.ok(seriousFormatHits(`正文破折号 ${mark} 不对。`).length, 'standalone hyphens remain rejected');
   }
   assert.deepEqual(seriousFormatHits('系数是2.5，比例为0.75。'), []);
   assert.ok(seriousFormatHits('英文句号结束.').length, 'trailing ASCII periods remain rejected');
