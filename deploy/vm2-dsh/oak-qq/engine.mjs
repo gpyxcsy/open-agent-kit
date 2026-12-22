@@ -84,8 +84,11 @@ export function defensiveStyleHits(text) {
 export function seriousFormatHits(text) {
   if (typeof text !== 'string') return ['非文本'];
   const prose = text.replace(/<(?:at|reply):[0-9]+>/gu, '');
-  // Allow Chinese list marks (、), transliteration dot (·), and citation-tail page-range hyphens (－/-/–).
-  const proseForChars = prose.replace(/^E([1-9]\d*) +—— +([^\r\n]+)$/gm, (_line, id, src) => `E${id} —— ${src.replace(/[-－–]/gu, '')}`);
+  // Allow Chinese list marks (、), transliteration dot (·), ASCII decimal points between digits (e.g. 2.5),
+  // and citation-tail page-range hyphens (－/-/–).
+  const proseForChars = prose
+    .replace(/(?<=\d)\.(?=\d)/gu, '')
+    .replace(/^E([1-9]\d*) +—— +([^\r\n]+)$/gm, (_line, id, src) => `E${id} —— ${src.replace(/[-－–]/gu, '')}`);
   const hits = [...new Set(proseForChars.match(/[^\p{L}\p{M}\p{N} ，。、·~～《》\[\]—（）\r\n]/gu) || [])];
   const tails = [...prose.matchAll(/^E([1-9]\d*) +—— +([^\r\n]+)$/gm)];
   const body = prose.replace(/^E[1-9]\d* +—— +[^\r\n]+$/gm, '');

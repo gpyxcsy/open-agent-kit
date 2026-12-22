@@ -65,6 +65,8 @@ test('legitimate list marks names and source page ranges pass unchanged with zer
     assert.deepEqual(result, { status: 'passed', text, attempts: 0, reasons: [] });
     assert.ok(seriousFormatHits(`正文第433${mark}434页。`).length, 'hyphens remain restricted to source tails');
   }
+  assert.deepEqual(seriousFormatHits('系数是2.5，比例为0.75。'), []);
+  assert.ok(seriousFormatHits('英文句号结束.').length, 'trailing ASCII periods remain rejected');
   assert.equal(calls, 0);
   assert.deepEqual(bot.logs, []);
   for (const mark of ['：', ':', '；', ';', '"', "'", '“', '”', '‘', '’']) {

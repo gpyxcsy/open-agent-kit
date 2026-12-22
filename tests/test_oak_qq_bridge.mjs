@@ -156,12 +156,12 @@ test('QQ adapter preserves behavior over a separate OAK process boundary without
     assert.equal(await host.hooks.get('reply')(legal, { chatId: group.chatId }), legal);
   }
   assert.equal(rewriteCalls.length, 2, 'legal punctuation must not invoke the background model');
-  const longItems = host.hooks.get('items')([{ kind: 'text', value: '长正文。'.repeat(1000), replyTo: '1' }]);
+  const longItems = host.hooks.get('reply/items')([{ kind: 'text', value: '长正文。'.repeat(1000), replyTo: '1' }]);
   assert.equal(longItems.map(item => item.value).join(''), '长正文。'.repeat(1000));
   assert.ok(longItems.every(item => item.value.length <= 1200));
   assert.equal(longItems[0].replyTo, '1');
   assert.ok(longItems.slice(1).every(item => !item.replyTo));
-  assert.equal(host.hooks.get('items')([{ kind: 'text', value: '正文\nE1 —— ' + '源'.repeat(1300) }]), null);
+  assert.equal(host.hooks.get('reply/items')([{ kind: 'text', value: '正文\nE1 —— ' + '源'.repeat(1300) }]), null);
   host.api.ask = async () => undefined;
   assert.equal(await host.hooks.get('reply')('保留事实：内容。', { chatId: group.chatId }), null);
   host.api.ask = extractionAsk;

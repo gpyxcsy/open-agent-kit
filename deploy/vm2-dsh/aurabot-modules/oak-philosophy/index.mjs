@@ -139,7 +139,7 @@ export default {
         } catch { return undefined; }
       });
       api.on('reply', (text, { chatId } = {}) => checkedReply(request, text, chatId, api.log));
-      api.on('items', items => {
+      api.on('reply/items', items => {
         try { return splitLongItems(items); }
         catch {
           warnReply(api.log, '[oak-long-message] unsplittable citation or control，未发送不完整正文');
