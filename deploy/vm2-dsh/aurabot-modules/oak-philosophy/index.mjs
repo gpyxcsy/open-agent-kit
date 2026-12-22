@@ -4,11 +4,12 @@ import { splitLongItems } from './long-message.mjs';
 
 const SOCKET = '/run/oak-qq/bridge.sock';
 const TOOL_UNAVAILABLE = { ok: false, message: 'OAK 当前不可用。' };
-export const REPLY_RPC_MS = 135_000;
+export const REPLY_RPC_MS = 165_000;
+const PRIVATE_REPLY_BLOCKED = '刚才这条回复未通过格式或风格检查，改写也没完成，原稿已拦下，可以让我重说一遍或去后台看原因。';
 const warnReply = (log, message) => { try { log?.warn?.(message); } catch {} };
 
 // Returning undefined or throwing here makes hub.deliverTurn keep the unchecked original.
-// All failures must instead return null, with a content-free operator-visible reason.
+// Fail closed: groups stay silent; private chats receive only a safe fixed notice.
 export async function checkedReply(request, text, chatId, log) {
   try {
     const result = await request('reply', { text, chatId }, REPLY_RPC_MS);
@@ -17,9 +18,9 @@ export async function checkedReply(request, text, chatId, log) {
     if (typeof result === 'string' && result.trim()) return result;
     warnReply(log, `[oak-style] reply_blocked chat=${chatId} attempts=${Number(result?.attempts) || 0} reasons=${JSON.stringify(result?.reasons ?? ['校验服务无效结果'])}，未发送原稿，查看 OAK 内部状态后重试`);
   } catch {
-    warnReply(log, `[oak-style] reply_transport_failed chat=${chatId}，校验连接失败或超过 ${REPLY_RPC_MS} 毫秒，未发送原稿，请稍后重试`);
+    warnReply(log, `[oak-style] reply_transport_failed chat=${chatId} attempts=0 reasons=${JSON.stringify(['校验连接失败或超时'])}，校验连接失败或超过 ${REPLY_RPC_MS} 毫秒，未发送原稿，请稍后重试`);
   }
-  return null;
+  return typeof chatId === 'string' && /^private:[A-Za-z0-9_-]{1,128}$/u.test(chatId) ? PRIVATE_REPLY_BLOCKED : null;
 }
 
 function messageOf(msg) {

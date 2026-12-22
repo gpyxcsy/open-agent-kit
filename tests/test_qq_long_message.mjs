@@ -59,8 +59,8 @@ test('natural boundary precedence and oversized atomic citations have explicit b
 
 test('long rewrite budgets grow but remain bounded and truncated rewrites still fail closed', async () => {
   for (const length of [40, 2500, 4500, 8000, 32000]) {
-    const original = prose(length) + '：内容。';
-    const expected = original.replace('：', '，');
+    const original = prose(length) + '但这并不代表所有结论都错：内容。';
+    const expected = original.replace('但这并不代表', '无法据此断定').replace('：', '，');
     const result = await rewriteReply({ text: original, serious: true, ask: async options => {
       assert.equal(options.maxTokens, Math.min(16384, Math.max(2400, Array.from(original).length * 2 + 256)));
       return expected;
@@ -68,7 +68,7 @@ test('long rewrite budgets grow but remain bounded and truncated rewrites still 
     // Existing 32000-unit maximum still applies to corrected output.
     assert.equal(result.status, length === 32000 ? 'blocked' : 'rewritten');
   }
-  const original = prose(4500) + '：内容。';
+  const original = prose(4500) + '但这并不代表所有结论都错：内容。';
   const result = await rewriteReply({ text: original, serious: true, ask: async () => original.slice(0, 800) });
   assert.equal(result.status, 'blocked');
   assert.ok(result.reasons.includes('原稿有效内容保留不足或新增内容过多'));

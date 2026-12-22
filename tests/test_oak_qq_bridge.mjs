@@ -45,7 +45,7 @@ function fakeHost() {
 }
 
 test('adapter never returns undefined or throws into hub original-draft fallback on RPC failure', async () => {
-  assert.equal(REPLY_RPC_MS, 135_000);
+  assert.equal(REPLY_RPC_MS, 165_000);
   const logs = [];
   const log = { warn: message => logs.push(message) };
   for (const result of [undefined, null, {}, 42, '', { status: 'passed' }, { status: 'rewritten', text: '' },
@@ -63,6 +63,20 @@ test('adapter never returns undefined or throws into hub original-draft fallback
   assert.doesNotMatch(logs.join(' '), /unchecked draft/);
   assert.equal(await checkedReply(async () => ({ status: 'rewritten', text: 'checked final' }), 'draft', group.chatId, log), 'checked final');
   assert.equal(await checkedReply(async () => 'legacy checked final', 'draft', group.chatId, log), 'legacy checked final');
+});
+
+test('private failures return only a short visible notice while group failures stay null', async () => {
+  const notice = '刚才这条回复未通过格式或风格检查，改写也没完成，原稿已拦下，可以让我重说一遍或去后台看原因。';
+  const logs = [];
+  for (const request of [async () => ({ status: 'blocked', attempts: 2, reasons: ['改写调用超时'] }),
+    async () => { throw new Error('secret raw text'); }]) {
+    assert.equal(await checkedReply(request, '违规原稿', dm.chatId, { warn: value => logs.push(value) }), notice);
+    assert.equal(await checkedReply(request, '违规原稿', group.chatId), null);
+    assert.equal(await checkedReply(request, '违规原稿', undefined), null);
+  }
+  assert.ok(notice.length < 100); assert.doesNotMatch(logs.join(' '), /违规原稿|secret raw text/);
+  assert.match(logs.join(' '), /chat=private:10001.*attempts=2.*改写调用超时/u);
+  assert.match(logs.join(' '), /reply_transport_failed.*attempts=0.*reasons=/u);
 });
 
 test('adapter background ask accepts 45s and 60s deadlines and rejects invalid bounds', async t => {
@@ -144,18 +158,35 @@ test('QQ adapter preserves behavior over a separate OAK process boundary without
   host.api.ask = async options => {
     assert.match(options.system, /纯文本风格校对器/);
     const input = JSON.parse(options.text); rewriteCalls.push(input);
-    return rewriteCalls.length === 1 ? '保留事实；仍有分号。' : '保留事实，仍有分号。';
+    return rewriteCalls.length === 1 ? '这并不意味着所有结论都错；具体依据。' : '无法据此断定“所有结论都错”：具体依据。';
   };
   assert.equal(await host.hooks.get('reply')('保留事实：仍有分号。', { chatId: group.chatId }), '保留事实，仍有分号。');
+  assert.equal(rewriteCalls.length, 0, 'punctuation correction must stay local');
+  assert.equal(await host.hooks.get('reply')('但这并不代表所有结论都错：具体依据。', { chatId: group.chatId }), '无法据此断定所有结论都错，具体依据。');
   assert.equal(rewriteCalls.length, 2);
-  assert.match(rewriteCalls[0].reasons.join(' '), /U\+FF1A/);
-  assert.match(rewriteCalls[1].reasons.join(' '), /U\+FF1B/);
+  assert.match(rewriteCalls[0].reasons.join(' '), /但这并不代表/);
+  assert.match(rewriteCalls[1].reasons.join(' '), /这并不意味着/);
   assert.equal(await host.hooks.get('reply')('原样通过。', { chatId: group.chatId }), '原样通过。');
   for (const range of ['－', '-', '–']) {
     const legal = `马克思·恩格斯讨论生产、交换[E1]。\nE1 —— 马克思、莫里斯·拉沙特尔，《资本论》，第433${range}434页。`;
     assert.equal(await host.hooks.get('reply')(legal, { chatId: group.chatId }), legal);
   }
   assert.equal(rewriteCalls.length, 2, 'legal punctuation must not invoke the background model');
+  const longPunctuation = '具体条件：不能提供密码；“事实”(补充).'.repeat(150);
+  assert.ok(longPunctuation.length >= 3000);
+  assert.equal(await host.hooks.get('reply')(longPunctuation, { chatId: group.chatId }), '具体条件，不能提供密码。事实，补充。'.repeat(150));
+  assert.equal(rewriteCalls.length, 2);
+  const localParagraphs = ['原样分析。'.repeat(140), '事实依据。'.repeat(140), '但这并不代表所有结论都错。', '具体关系。'.repeat(140), '适用条件。'.repeat(140)];
+  localParagraphs[4] += '附'.repeat(3000 - localParagraphs.join('\n\n').length);
+  let localCalls = 0;
+  host.api.ask = async options => {
+    localCalls++; const input = JSON.parse(options.text);
+    assert.equal(input.original, localParagraphs[2]); assert.ok(input.original.length < 500);
+    return '无法据此断定“所有结论都错”。';
+  };
+  const localFinal = await host.hooks.get('reply')(localParagraphs.join('\n\n'), { chatId: group.chatId });
+  assert.equal(localCalls, 1);
+  assert.equal(localFinal, localParagraphs.map((text, index) => index === 2 ? '无法据此断定所有结论都错。' : text).join('\n\n'));
   const longItems = host.hooks.get('reply/items')([{ kind: 'text', value: '长正文。'.repeat(1000), replyTo: '1' }]);
   assert.equal(longItems.map(item => item.value).join(''), '长正文。'.repeat(1000));
   assert.ok(longItems.every(item => item.value.length <= 1200));
@@ -163,7 +194,8 @@ test('QQ adapter preserves behavior over a separate OAK process boundary without
   assert.ok(longItems.slice(1).every(item => !item.replyTo));
   assert.equal(host.hooks.get('reply/items')([{ kind: 'text', value: '正文\nE1 —— ' + '源'.repeat(1300) }]), null);
   host.api.ask = async () => undefined;
-  assert.equal(await host.hooks.get('reply')('保留事实：内容。', { chatId: group.chatId }), null);
+  assert.equal(await host.hooks.get('reply')('保留事实：但这并不代表没问题。', { chatId: group.chatId }), null);
+  assert.match(await host.hooks.get('reply')('但这并不代表没问题。', { chatId: dm.chatId }), /原稿已拦下.*重说一遍/);
   host.api.ask = extractionAsk;
   assert.match(await host.commands.get('反驳').run('引用论点', { ...group, replyId: '1' }), /已记录/);
   // Re-issuing /反驳 for the same targetQQ deduplicates instead of stacking duplicate directives,
@@ -282,7 +314,7 @@ test('independent extractionModel handles AI extraction and history compression 
     modelCalls.push({ auth: req.headers.authorization, body });
     const isExtract = body.messages[0].content.includes('OAK 长期记忆秘书');
     const isRewrite = body.messages[0].content.includes('纯文本风格校对器');
-    const content = isExtract ? '[]' : isRewrite ? JSON.parse(body.messages[1].content).original.replace('：', '，') : '直接模型压缩摘要';
+    const content = isExtract ? '[]' : isRewrite ? JSON.parse(body.messages[1].content).original.replace('但这并不代表', '无法据此断定').replace('：', '，') : '直接模型压缩摘要';
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({
       choices: [{ message: { content } }],
@@ -358,8 +390,8 @@ test('independent extractionModel handles AI extraction and history compression 
   assert.equal(modelCalls.at(-1).body.reasoning_effort, 'high');
   // Saved extraction maxTokens=2048 used to override even the editor's 2400.
   await host.commands.get('严肃').run('', group);
-  const longDraft = '结合实际关系分析。'.repeat(350) + '：具体内容。';
-  assert.equal(await host.hooks.get('reply')(longDraft, { chatId: group.chatId }), longDraft.replace('：', '，'));
+  const longDraft = '结合实际关系分析。'.repeat(350) + '但这并不代表所有结论都错：具体内容。';
+  assert.equal(await host.hooks.get('reply')(longDraft, { chatId: group.chatId }), longDraft.replace('但这并不代表', '无法据此断定').replace('：', '，'));
   assert.equal(modelCalls.at(-1).body.max_tokens, Math.min(16384, longDraft.length * 2 + 256));
   assert.equal(rotated.reasoningEffort, 'high');
   assert.equal(JSON.parse(readFileSync(join(dataDir, 'config.json'), 'utf8')).model.reasoningEffort, 'high');
