@@ -191,92 +191,350 @@ def channel_contract():
     }
 
 
-def _sync_compaction_patch_files(threshold_ratio, retain_ratio):
+_COMPACTION_NAME_RE = re.compile(r"name:\s*['\"]?@deepseek-ai/dsh-compaction-basic['\"]?(?:\s|$)")
+_COMPACTION_ID_RE = re.compile(r"-\s+id:\s*['\"]?compaction-basic['\"]?(?:\s|$)")
+
+
+def _is_compaction_header(line, next_lines):
+    """Match either explicit `@deepseek-ai/dsh-compaction-basic` or `- id: compaction-basic` overrides."""
+    if _COMPACTION_NAME_RE.search(line):
+        return True
+    if not _COMPACTION_ID_RE.search(line):
+        return False
+    # Avoid double-counting when `- id: compaction-basic` is followed by `name: '@deepseek-ai/dsh-compaction-basic'`.
+    entry_indent = len(line) - len(line.lstrip(' '))
+    for nxt in next_lines:
+        s = nxt.lstrip(' ')
+        if not s.strip() or s.startswith('#'):
+            continue
+        ind = len(nxt) - len(s)
+        if ind < entry_indent or (ind <= entry_indent and re.match(r'-\s+(?:id|name):', s)):
+            return True
+        if _COMPACTION_NAME_RE.search(nxt):
+            return False
+        if s.startswith('config:'):
+            return True
+    return True
+
+
+def _compaction_patch_paths():
     raw_paths = os.environ.get('OAK_COMPACTION_PATCH_FILES', '').strip()
     if not raw_paths:
-        return False, 0, []
+        return []
+    return [Path(item.strip()) for item in raw_paths.split(os.pathsep) if item.strip()]
+
+
+def _format_inline_compaction_config(inner, *, threshold_ratio, retain_ratio, max_tokens,
+                                     summarization_provider, summarization_model):
+    # Preserve unrelated keys (e.g. auto, headroomTokens) in inline YAML flow mappings.
+    parts = [part.strip() for part in inner.split(',') if part.strip()]
+    updates = {
+        'thresholdRatio': str(threshold_ratio),
+        'retainRatio': str(retain_ratio),
+        'maxTokens': str(int(max_tokens)),
+    }
+    remove_keys = set()
+    if summarization_provider and summarization_model:
+        updates['summarizationProvider'] = summarization_provider
+        updates['summarizationModel'] = summarization_model
+    else:
+        remove_keys.update(('summarizationProvider', 'summarizationModel'))
+    out_parts = []
+    seen = set()
+    for part in parts:
+        m = re.match(r'^([A-Za-z_][A-Za-z0-9_]*)\s*:(.*)$', part)
+        if not m:
+            out_parts.append(part)
+            continue
+        k = m.group(1)
+        if k in remove_keys:
+            continue
+        if k in updates:
+            out_parts.append(f'{k}: {updates[k]}')
+            seen.add(k)
+        else:
+            out_parts.append(part)
+    for k, v in updates.items():
+        if k not in seen:
+            out_parts.append(f'{k}: {v}')
+    return '{ ' + ', '.join(out_parts) + ' }'
+
+
+def update_compaction_yaml(text, *, threshold_ratio, retain_ratio, max_tokens=4096,
+                           summarization_provider='', summarization_model=''):
+    """Update every @deepseek-ai/dsh-compaction-basic config block without altering YAML tags or unrelated lines."""
+    lines = text.splitlines(keepends=True)
+    if not lines:
+        return text, False, 0
+    default_eol = '\r\n' if '\r\n' in text else '\n'
+    target_kv = {
+        'thresholdRatio': str(threshold_ratio),
+        'retainRatio': str(retain_ratio),
+        'maxTokens': str(int(max_tokens)),
+    }
+    if summarization_provider and summarization_model:
+        target_kv['summarizationProvider'] = summarization_provider
+        target_kv['summarizationModel'] = summarization_model
+        remove_keys = set()
+    else:
+        remove_keys = {'summarizationProvider', 'summarizationModel'}
+
+    out = []
+    changed = False
+    blocks_updated = 0
+    i = 0
+    n = len(lines)
+
+    while i < n:
+        line = lines[i]
+        out.append(line)
+        i += 1
+        if not _is_compaction_header(line, lines[i:]):
+            continue
+        entry_indent = len(line) - len(line.lstrip(' '))
+        # Walk optional sibling lines until we hit `config:` or the next list item / shallower line.
+        found_config = False
+        while i < n:
+            cur = lines[i]
+            cur_stripped = cur.lstrip(' ')
+            cur_indent = len(cur) - len(cur_stripped)
+            if not cur_stripped.strip() or cur_stripped.startswith('#'):
+                out.append(cur)
+                i += 1
+                continue
+            if cur_indent < entry_indent or (cur_indent <= entry_indent and re.match(r'-\s+(?:id|name):', cur_stripped)):
+                break
+            if cur_stripped.startswith('config:'):
+                found_config = True
+                eol = '\r\n' if cur.endswith('\r\n') else ('\n' if cur.endswith('\n') else '')
+                body = cur[:-len(eol)] if eol else cur
+                cfg_indent = cur_indent
+                m_flow = re.match(r'^(\s*config:\s*)\{([^}]*)\}(\s*)$', body)
+                if m_flow:
+                    new_inner = _format_inline_compaction_config(
+                        m_flow.group(2),
+                        threshold_ratio=threshold_ratio,
+                        retain_ratio=retain_ratio,
+                        max_tokens=max_tokens,
+                        summarization_provider=summarization_provider,
+                        summarization_model=summarization_model,
+                    )
+                    new_line = f'{m_flow.group(1)}{new_inner}{m_flow.group(3)}{eol}'
+                    changed |= new_line != cur
+                    out.append(new_line)
+                    blocks_updated += 1
+                    i += 1
+                    break
+                # Block mapping under `config:`
+                out.append(cur)
+                i += 1
+                block_lines = []
+                key_indent = None
+                while i < n:
+                    bl = lines[i]
+                    bl_stripped = bl.lstrip(' ')
+                    bl_indent = len(bl) - len(bl_stripped)
+                    if not bl_stripped.strip() or bl_stripped.startswith('#'):
+                        block_lines.append(bl)
+                        i += 1
+                        continue
+                    if bl_indent <= cfg_indent:
+                        break
+                    if key_indent is None:
+                        key_indent = bl_indent
+                    if bl_indent < key_indent:
+                        break
+                    block_lines.append(bl)
+                    i += 1
+                # Separate trailing blank/comment lines so newly appended keys sit inside the block.
+                trailing = []
+                while block_lines and (not block_lines[-1].strip() or block_lines[-1].lstrip(' ').startswith('#')):
+                    trailing.append(block_lines.pop())
+                trailing.reverse()
+                eff_indent = ' ' * (key_indent if key_indent is not None else cfg_indent + 2)
+                seen_keys = set()
+                new_block = []
+                for bl in block_lines:
+                    bl_eol = '\r\n' if bl.endswith('\r\n') else ('\n' if bl.endswith('\n') else default_eol)
+                    bl_body = bl[:-len(bl_eol)] if bl.endswith(bl_eol) else bl
+                    bl_s = bl_body.lstrip(' ')
+                    m_kv = re.match(r'^([A-Za-z_][A-Za-z0-9_]*)\s*:.*$', bl_s)
+                    if m_kv:
+                        k = m_kv.group(1)
+                        if k in remove_keys:
+                            changed = True
+                            continue
+                        if k in target_kv:
+                            seen_keys.add(k)
+                            replacement = f'{bl_body[:len(bl_body) - len(bl_s)]}{k}: {target_kv[k]}{bl_eol}'
+                            changed |= replacement != bl
+                            new_block.append(replacement)
+                            continue
+                    new_block.append(bl)
+                # Ensure last existing line ends with a newline before appending missing keys.
+                if any(k not in seen_keys for k in target_kv):
+                    if new_block and not new_block[-1].endswith(('\n', '\r\n')):
+                        new_block[-1] = new_block[-1] + default_eol
+                    elif not new_block and not out[-1].endswith(('\n', '\r\n')):
+                        out[-1] = out[-1] + default_eol
+                    for k, v in target_kv.items():
+                        if k not in seen_keys:
+                            new_block.append(f'{eff_indent}{k}: {v}{default_eol}')
+                            changed = True
+                out.extend(new_block)
+                out.extend(trailing)
+                blocks_updated += 1
+                break
+            out.append(cur)
+            i += 1
+        if not found_config:
+            # No explicit config mapping; append one using sibling indent.
+            if out and not out[-1].endswith(('\n', '\r\n')):
+                out[-1] = out[-1] + default_eol
+            cfg_pad = ' ' * entry_indent
+            kv_pad = ' ' * (entry_indent + 2)
+            out.append(f'{cfg_pad}config:{default_eol}')
+            for k, v in target_kv.items():
+                out.append(f'{kv_pad}{k}: {v}{default_eol}')
+            changed = True
+            blocks_updated += 1
+    return ''.join(out), changed, blocks_updated
+
+
+def _inspect_compaction_patch_files():
+    details = []
+    for path in _compaction_patch_paths():
+        exists = path.is_file()
+        writable = os.access(path, os.W_OK) if exists else False
+        blocks = 0
+        if exists:
+            try:
+                text = path.read_text(encoding='utf-8')
+                tlines = text.splitlines()
+                blocks = sum(1 for idx, ln in enumerate(tlines) if _is_compaction_header(ln, tlines[idx + 1:]))
+            except OSError:
+                writable = False
+        details.append({
+            'path': str(path),
+            'name': path.name,
+            'exists': exists,
+            'writable': writable,
+            'blocks': blocks,
+            'changed': False,
+            'error': '' if exists else '文件不存在',
+        })
+    return details
+
+
+def _atomic_write_preserve_mode(path: Path, content: str):
+    import tempfile
+    meta = path.stat()
+    fd, tmp_name = tempfile.mkstemp(prefix=f'.{path.name}.oak-', dir=str(path.parent))
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8', newline='') as f:
+            f.write(content)
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(tmp_path, meta.st_mode & 0o777)
+        if hasattr(os, 'chown'):
+            try:
+                os.chown(tmp_path, meta.st_uid, meta.st_gid)
+            except PermissionError:
+                # Non-root group-writable sync keeps the current owner when chown is disallowed.
+                pass
+        os.replace(tmp_path, path)
+    except Exception:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+
+
+def _sync_compaction_patch_files(threshold_ratio, retain_ratio, *, max_tokens=4096,
+                                 summarization_provider='', summarization_model=''):
+    paths = _compaction_patch_paths()
+    if not paths:
+        return False, 0, [], []
     synced = 0
     errors = []
-    for item in raw_paths.split(os.pathsep):
-        path = Path(item.strip())
+    details = []
+    for path in paths:
+        entry = {
+            'path': str(path),
+            'name': path.name,
+            'exists': path.is_file(),
+            'writable': False,
+            'blocks': 0,
+            'changed': False,
+            'error': '',
+        }
         try:
             if not path.is_file():
+                entry['error'] = '文件不存在'
+                details.append(entry)
                 continue
             text = path.read_text(encoding='utf-8')
+            entry['writable'] = os.access(path, os.W_OK)
         except OSError as exc:
-            errors.append(f'{path.name}: {exc.strerror or exc}')
+            msg = f'{path.name}: {exc.strerror or exc}'
+            errors.append(msg)
+            entry['error'] = exc.strerror or str(exc)
+            details.append(entry)
             continue
-        lines = text.splitlines(keepends=True)
-        changed = False
-        in_compaction = False
-        has_retain = False
-        out = []
-        for idx, line in enumerate(lines):
-            stripped = line.lstrip()
-            if 'dsh-compaction-basic' in line:
-                in_compaction = True
-                has_retain = False
-                if '{' in line and 'thresholdRatio' in line:
-                    updated = re.sub(r'thresholdRatio\s*:\s*[-.\d]+', f'thresholdRatio: {threshold_ratio}', line)
-                    if 'retainRatio' in updated:
-                        updated = re.sub(r'retainRatio\s*:\s*[-.\d]+', f'retainRatio: {retain_ratio}', updated)
-                    else:
-                        updated = re.sub(r'\s*\}', f', retainRatio: {retain_ratio} }}', updated, count=1)
-                    changed |= updated != line
-                    line = updated
-                    in_compaction = False
-            elif in_compaction:
-                if re.match(r'\s*-\s+(?:id|name):', line):
-                    if not has_retain and out:
-                        indent = ' ' * (len(out[-1]) - len(out[-1].lstrip()))
-                        out.append(f'{indent}retainRatio: {retain_ratio}\n')
-                        changed = True
-                    in_compaction = False
-                elif stripped.startswith('config:') and '{' in stripped:
-                    updated = re.sub(r'thresholdRatio\s*:\s*[-.\d]+', f'thresholdRatio: {threshold_ratio}', line)
-                    if 'retainRatio' in updated:
-                        updated = re.sub(r'retainRatio\s*:\s*[-.\d]+', f'retainRatio: {retain_ratio}', updated)
-                    else:
-                        updated = re.sub(r'\s*\}', f', retainRatio: {retain_ratio} }}', updated, count=1)
-                    changed |= updated != line
-                    line = updated
-                    in_compaction = False
-                elif stripped.startswith('thresholdRatio:'):
-                    updated = re.sub(r'(thresholdRatio:\s*)[-.\d]+', rf'\g<1>{threshold_ratio}', line)
-                    changed |= updated != line
-                    line = updated
-                elif stripped.startswith('retainRatio:'):
-                    updated = re.sub(r'(retainRatio:\s*)[-.\d]+', rf'\g<1>{retain_ratio}', line)
-                    changed |= updated != line
-                    line = updated
-                    has_retain = True
-            out.append(line)
+        new_text, changed, blocks = update_compaction_yaml(
+            text,
+            threshold_ratio=threshold_ratio,
+            retain_ratio=retain_ratio,
+            max_tokens=max_tokens,
+            summarization_provider=summarization_provider,
+            summarization_model=summarization_model,
+        )
+        entry['blocks'] = blocks
         if changed:
             try:
-                path.write_text(''.join(out), encoding='utf-8')
+                _atomic_write_preserve_mode(path, new_text)
                 synced += 1
+                entry['changed'] = True
             except OSError as exc:
-                errors.append(f'{path.name}: {exc.strerror or exc}')
-    return synced > 0, synced, errors
+                msg = f'{path.name}: {exc.strerror or exc}'
+                errors.append(msg)
+                entry['error'] = exc.strerror or str(exc)
+        details.append(entry)
+    return synced > 0, synced, errors, details
 
 
 def get_compaction_policy(store):
     cfg = store.get_config()
+    details = _inspect_compaction_patch_files()
     return {
         'compaction_threshold_ratio': float(cfg.get('compaction_threshold_ratio', 0.45)),
         'compaction_retain_ratio': float(cfg.get('compaction_retain_ratio', 0.08)),
+        'compaction_max_tokens': int(cfg.get('compaction_max_tokens', 4096)),
+        'compaction_summarization_provider': str(cfg.get('compaction_summarization_provider', '') or ''),
+        'compaction_summarization_model': str(cfg.get('compaction_summarization_model', '') or ''),
         'compaction_sync_archive': bool(cfg.get('compaction_sync_archive', True)),
-        'patch_files_configured': bool(os.environ.get('OAK_COMPACTION_PATCH_FILES', '').strip()),
+        'patch_files_configured': bool(details),
+        'patch_files': details,
         'description': (
-            '由 OAK 统一管理所有渠道会话的上下文压缩线（thresholdRatio）、原文保留比例（retainRatio）'
-            '与压缩归档联动开关：触发压缩后自动写入 OAK zone=context 归档并触发预召回。'
+            '面向 DSH 的统一压缩与归档设置：同时同步所有绑定的 DSH 预设（QQ、贴吧 Web/headless 等）中的 '
+            'compaction-basic 触发线、原文保留比例、摘要上限与摘要模型路由。'
+            '摘要模型留空表示跟随各会话当前主对话模型；修改 YAML 后需重启对应 DSH 服务生效。'
         ),
     }
 
 
 def save_compaction_policy(store, updates):
     allowed = {}
-    for key in ('compaction_threshold_ratio', 'compaction_retain_ratio', 'compaction_sync_archive'):
+    for key in (
+        'compaction_threshold_ratio',
+        'compaction_retain_ratio',
+        'compaction_max_tokens',
+        'compaction_summarization_provider',
+        'compaction_summarization_model',
+        'compaction_sync_archive',
+    ):
         if key in updates:
             allowed[key] = updates[key]
     if not allowed:
@@ -284,13 +542,24 @@ def save_compaction_policy(store, updates):
     saved = store.update_config(allowed)
     threshold = float(saved.get('compaction_threshold_ratio', 0.45))
     retain = float(saved.get('compaction_retain_ratio', 0.08))
-    synced, synced_count, sync_errors = _sync_compaction_patch_files(threshold, retain)
+    max_tokens = int(saved.get('compaction_max_tokens', 4096))
+    sum_provider = str(saved.get('compaction_summarization_provider', '') or '')
+    sum_model = str(saved.get('compaction_summarization_model', '') or '')
+    synced, synced_count, sync_errors, details = _sync_compaction_patch_files(
+        threshold,
+        retain,
+        max_tokens=max_tokens,
+        summarization_provider=sum_provider,
+        summarization_model=sum_model,
+    )
     return {
         **get_compaction_policy(store),
         'patch_synced': synced,
         'patch_files_updated': synced_count,
         'patch_errors': sync_errors,
+        'patch_details': details,
         'restart_required': synced,
+        'restart_services': ['oak-dsh', 'oak-tieba'] if synced else [],
     }
 
 

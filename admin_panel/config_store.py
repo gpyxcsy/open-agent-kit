@@ -18,6 +18,9 @@ DEFAULTS = {
     'rag_mode': 'auto', 'read_comments': False, 'use_memory': True, 'allow_base_model': True,
     'auto_reply_tieba': False, 'kb_epoch': 0, 'custom_presets': {},
     'compaction_threshold_ratio': 0.45, 'compaction_retain_ratio': 0.08,
+    'compaction_max_tokens': 4096,
+    'compaction_summarization_provider': '',
+    'compaction_summarization_model': '',
     'compaction_sync_archive': True, 'strict_acl': False,
     **MEMORY_POLICY_DEFAULTS,
 }
@@ -25,6 +28,12 @@ COMPACTION_RANGES = {
     'compaction_threshold_ratio': (0.10, 0.90),
     'compaction_retain_ratio': (0.01, 0.50),
 }
+_COMPACTION_INT_RANGES = {
+    'compaction_max_tokens': (512, 32768),
+}
+_COMPACTION_PROVIDER_RE = re.compile(r'^[A-Za-z0-9._-]{1,64}$')
+_COMPACTION_MODEL_RE = re.compile(r'^[A-Za-z0-9._:/-]{1,128}$')
+_COMPACTION_PAIR_KEYS = ('compaction_summarization_provider', 'compaction_summarization_model')
 
 
 CHANNELS = frozenset({'feishu', 'qq'})
@@ -146,6 +155,19 @@ class ConfigStore:
                 if type(value) not in (int, float) or not minimum <= value <= maximum:
                     raise ValueError(f'{key} must be a number between {minimum} and {maximum}')
                 updates[key] = float(value)
+            elif key in _COMPACTION_INT_RANGES:
+                minimum, maximum = _COMPACTION_INT_RANGES[key]
+                if type(value) is not int or not minimum <= value <= maximum:
+                    raise ValueError(f'{key} must be an integer between {minimum} and {maximum}')
+                updates[key] = value
+            elif key in _COMPACTION_PAIR_KEYS:
+                if type(value) is not str:
+                    raise ValueError(f'{key} must be a string')
+                cleaned = value.strip()
+                pattern = _COMPACTION_PROVIDER_RE if key == 'compaction_summarization_provider' else _COMPACTION_MODEL_RE
+                if cleaned and not pattern.fullmatch(cleaned):
+                    raise ValueError(f'invalid {key}')
+                updates[key] = cleaned
             elif key not in DEFAULTS or key in ('kb_epoch', 'custom_presets') or type(value) is not type(DEFAULTS[key]):
                 raise ValueError(f'invalid config field: {key}')
             if key in choices and value not in choices[key]:
@@ -154,8 +176,9 @@ class ConfigStore:
                 raise ValueError('custom persona prompt exceeds 8000 characters')
         builtin = _builtin_personas() if 'active_persona' in updates else ()
         validate_ratios = not COMPACTION_RANGES.keys().isdisjoint(updates)
+        validate_compaction_pair = not set(_COMPACTION_PAIR_KEYS).isdisjoint(updates)
         with self._connect() as db:
-            if 'active_persona' in updates or validate_ratios:
+            if 'active_persona' in updates or validate_ratios or validate_compaction_pair:
                 db.execute('BEGIN IMMEDIATE')
             if 'active_persona' in updates:
                 active = updates['active_persona']
@@ -166,6 +189,11 @@ class ConfigStore:
                                      for key in COMPACTION_RANGES)
                 if retain >= threshold:
                     raise ValueError('compaction_retain_ratio must be less than compaction_threshold_ratio')
+            if validate_compaction_pair:
+                provider, model = (updates[key] if key in updates else self._read_config_value(db, key)
+                                   for key in _COMPACTION_PAIR_KEYS)
+                if bool(provider) != bool(model):
+                    raise ValueError('compaction_summarization_provider and compaction_summarization_model must both be set or both be empty')
             if not MEMORY_POLICY_DEFAULTS.keys().isdisjoint(updates):
                 cap = updates.get('mem_max_stability_days', self._read_config_value(db, 'mem_max_stability_days'))
                 for key in ('mem_default_stability_days', 'mem_deep_stability_days'):
