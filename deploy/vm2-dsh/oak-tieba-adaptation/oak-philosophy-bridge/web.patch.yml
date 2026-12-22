@@ -22,7 +22,7 @@
               headroomTokens: 16384
               maxTokens: 4096
               summarizationProvider: vibeai
-              summarizationModel: gpt-6.3-astra
+              summarizationModel: gpt-6.2-sol
       - id: persona
         name: '@deepseek-ai/dsh-persona'
         config:
