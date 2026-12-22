@@ -12,7 +12,7 @@ from fastapi import HTTPException
 
 OPERATIONS = {
     'overview', 'persona', 'save-persona', 'extract', 'reset-cursor', 'stats',
-    'chats', 'read', 'forget', 'compress', 'save-settings', 'get-model', 'save-model',
+    'chats', 'read', 'forget', 'compress', 'save-settings', 'get-model', 'save-model', 'list-models',
 }
 MAX_FRAME = 1024 * 1024
 _PRESETS_DIR = Path(__file__).resolve().parents[1] / 'dsh-bundle' / 'open-agent-kit' / 'presets'

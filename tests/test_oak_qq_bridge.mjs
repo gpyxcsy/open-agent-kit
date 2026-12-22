@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import adapter, { checkedReply, REPLY_RPC_MS } from '../deploy/vm2-dsh/aurabot-modules/oak-philosophy/index.mjs';
-import { extractionModel, startOakQQ } from '../deploy/vm2-dsh/oak-qq/service.mjs';
+import { extractionModel, fetchProviderModels, startOakQQ } from '../deploy/vm2-dsh/oak-qq/service.mjs';
 import { DatabaseSync } from 'node:sqlite';
 
 const owner = '10001';
@@ -43,6 +43,25 @@ function fakeHost() {
     tools: (chat, level = 'social') => factory({ chat, level, sessionId: 'test-session' }),
     close: () => cleanup.forEach((fn) => fn()) };
 }
+
+test('fetchProviderModels pulls sorted unique ids from /models and rejects malformed responses', async (t) => {
+  const srv = createServer((req, res) => {
+    assert.equal(req.headers.authorization, 'Bearer test-key-123');
+    if (req.url === '/v1/models') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ data: [{ id: 'gpt-6.2-sol' }, { id: 'gpt-6.3-astra' }, { id: 'gpt-6.2-sol' }, { id: 'bad id' }] }));
+      return;
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ invalid: true }));
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  t.after(() => srv.close());
+  const base = `http://127.0.0.1:${srv.address().port}`;
+  const ok = await fetchProviderModels({ baseUrl: `${base}/v1`, apiKey: 'test-key-123' });
+  assert.deepEqual(ok, { ok: true, count: 2, models: ['gpt-6.2-sol', 'gpt-6.3-astra'] });
+  await assert.rejects(() => fetchProviderModels({ baseUrl: `${base}/bad`, apiKey: 'test-key-123' }), /标准模型列表/);
+});
 
 test('adapter never returns undefined or throws into hub original-draft fallback on RPC failure', async () => {
   assert.equal(REPLY_RPC_MS, 165_000);

@@ -286,6 +286,50 @@ class TiebaMemoryService:
         finally:
             temporary.unlink(missing_ok=True)
 
+    def list_models(self, args):
+        import urllib.error
+        import urllib.parse
+        import urllib.request
+        base_url = (args.get('baseUrl') if isinstance(args.get('baseUrl'), str) and args.get('baseUrl').strip()
+                    else (self.config.get('baseUrl') or self.model_info.get('baseUrl') or '')).strip().rstrip('/')
+        api_key = (args.get('apiKey').strip() if isinstance(args.get('apiKey'), str) and args.get('apiKey').strip()
+                   else (self.saved_key() or self.system_key() or ''))
+        if not base_url:
+            return {'ok': False, 'message': '请先填写中转站 Base URL'}
+        if not api_key:
+            return {'ok': False, 'message': '请先填写 API 密钥，或确保服务已挂载系统凭据'}
+        parsed = urllib.parse.urlparse(base_url)
+        if (parsed.username or parsed.password or parsed.query or parsed.fragment
+                or not (parsed.scheme == 'https' or (parsed.scheme == 'http' and parsed.hostname in ('127.0.0.1', 'localhost')))):
+            return {'ok': False, 'message': 'Base URL 格式无效，仅支持 HTTPS 或本机 HTTP'}
+        req = urllib.request.Request(
+            f'{base_url}/models',
+            headers={'Authorization': f'Bearer {api_key}'},
+            method='GET',
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                payload = json.loads(resp.read().decode('utf-8'))
+        except urllib.error.HTTPError as exc:
+            return {'ok': False, 'message': f'拉取模型列表 HTTP {exc.code}'}
+        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, ValueError):
+            return {'ok': False, 'message': '拉取模型列表失败，请检查 Base URL 或网络'}
+        raw_list = payload.get('data') if isinstance(payload, dict) else None
+        if not isinstance(raw_list, list):
+            raw_list = payload.get('models') if isinstance(payload, dict) else None
+        if not isinstance(raw_list, list):
+            return {'ok': False, 'message': '厂商未返回标准模型列表（data 数组）'}
+        seen = set()
+        models = []
+        for item in raw_list:
+            mid = item.strip() if isinstance(item, str) else (item.get('id', '').strip() if isinstance(item, dict) and isinstance(item.get('id'), str) else '')
+            if not mid or len(mid) > 160 or re.search(r'[\s\x00-\x1f\x7f]', mid) or mid in seen:
+                continue
+            seen.add(mid)
+            models.append(mid)
+        models.sort()
+        return {'ok': True, 'count': len(models), 'models': models}
+
     def saved_key(self):
         try:
             return (self.root / 'model.key').read_text(encoding='utf-8').strip() or None
@@ -669,6 +713,8 @@ class TiebaMemoryService:
             return self.save_settings(args.get('settings'))
         if operation == 'get-model':
             return self.model_info.copy()
+        if operation == 'list-models':
+            return self.list_models(args)
         if operation == 'save-model':
             return self.save_model(args)
         if operation == 'persona':

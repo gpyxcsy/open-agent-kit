@@ -339,6 +339,13 @@ export async function startOakQQ({ socketPath, adminSocketPath, adminGid = proce
               settings: publicSettings(), history: historyCounts(), ...ov, chats };
           }
           case 'get-model': return publicModelInfo();
+          case 'list-models': {
+            const baseUrl = typeof args.baseUrl === 'string' && args.baseUrl.trim() ? args.baseUrl.trim() : (liveModelConfig.baseUrl || '');
+            const apiKey = typeof args.apiKey === 'string' && args.apiKey.trim() ? args.apiKey.trim() : resolveKey().key;
+            if (!baseUrl) throw new Error('请先填写中转站地址（Base URL）');
+            if (!apiKey) throw new Error('请先填写 API 密钥，或确保服务已挂载系统凭据');
+            return fetchProviderModels({ baseUrl, apiKey });
+          }
           case 'save-model': {
             const baseUrl = typeof args.baseUrl === 'string' ? args.baseUrl.trim() : liveModelConfig.baseUrl || '';
             const nextModelId = typeof args.modelId === 'string' ? args.modelId.trim() : liveModelConfig.modelId || '';
@@ -430,6 +437,32 @@ export async function startOakQQ({ socketPath, adminSocketPath, adminGid = proce
     adminServer?.close();
     server.close();
   } };
+}
+
+export async function fetchProviderModels({ baseUrl, apiKey, timeoutMs = 15_000 }) {
+  const url = URL.parse(`${String(baseUrl || '').trim().replace(/\/+$/, '')}/models`);
+  if (!url || url.username || url.password || (url.protocol !== 'https:'
+      && !(url.protocol === 'http:' && ['127.0.0.1', 'localhost'].includes(url.hostname)))) {
+    throw new Error('Invalid OAK channel model URL');
+  }
+  const response = await fetch(url, {
+    method: 'GET', redirect: 'error', signal: AbortSignal.timeout(timeoutMs),
+    headers: { Authorization: `Bearer ${apiKey}` },
+  }).catch(() => { throw new Error('拉取模型列表失败，请检查 Base URL 或网络'); });
+  if (!response.ok) throw new Error(`拉取模型列表 HTTP ${response.status}`);
+  const payload = await response.json().catch(() => { throw new Error('厂商模型列表返回了无效 JSON'); });
+  const rawList = Array.isArray(payload?.data) ? payload.data : (Array.isArray(payload?.models) ? payload.models : null);
+  if (!rawList) throw new Error('厂商未返回标准模型列表（data 数组）');
+  const seen = new Set();
+  const models = [];
+  for (const item of rawList) {
+    const id = typeof item === 'string' ? item.trim() : (typeof item?.id === 'string' ? item.id.trim() : '');
+    if (!id || id.length > 160 || /[\s\u0000-\u001f\u007f]/u.test(id) || seen.has(id)) continue;
+    seen.add(id);
+    models.push(id);
+  }
+  models.sort();
+  return { ok: true, count: models.length, models };
 }
 
 export function extractionModel({ baseUrl, model, apiKey, defaultTemperature, defaultMaxTokens, reasoningEffort = '' }) {

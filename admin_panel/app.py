@@ -529,7 +529,7 @@ def create_app(store=None, service=None, *, admin_token=None, gateway_token=None
 
     @api.get('/api/channels/{operation}', dependencies=admin)
     def channel_read(operation: str, request: Request, channel: str = 'qq'):
-        if operation not in {'overview', 'chats', 'read', 'stats', 'persona', 'get-model'}:
+        if operation not in {'overview', 'chats', 'read', 'stats', 'persona', 'get-model', 'list-models'}:
             raise HTTPException(405, 'Use POST for channel mutations')
         arguments = dict(request.query_params)
         arguments.pop('channel', None)
