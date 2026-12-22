@@ -4,6 +4,8 @@ x-app: &app
   build:
     context: ../..
     dockerfile: deploy/single-node/Dockerfile
+    args:
+      PIP_INDEX_URL: ${PIP_INDEX_URL:-https://pypi.org/simple}
   restart: unless-stopped
   networks: [oak-net]
 
