@@ -13,7 +13,7 @@ import {createHash} from 'node:crypto';
 const args=new Map();
 for(let i=2;i<process.argv.length;i++){
  const name=process.argv[i];
- assert.ok(['--apply','--exclusive-owner-ack','--root','--session','--session-file','--provider-config','--service-env','--install-dir'].includes(name),'unknown argument');
+ assert.ok(['--apply','--exclusive-owner-ack','--root','--session','--session-file','--provider-config','--service-env','--install-dir','--summarizer-provider','--summarizer-model'].includes(name),'unknown argument');
  if(name==='--apply'||name==='--exclusive-owner-ack')args.set(name,true);
  else{assert.ok(process.argv[i+1]&&!process.argv[i+1].startsWith('--'),'missing argument');args.set(name,process.argv[++i]);}
 }
@@ -64,7 +64,9 @@ try{
   try{
    for(const [plugin,config]of [[llm.LlmRuntime,undefined],[LocalAttachmentStore,{dshHome:home}],[pi.default??pi,{providers:found[0]}]]){const m=ctx.plugin(plugin,config);mounts.push(m);await m.await();}
    const info=await ctx.llm.resolveModelInfo(route.provider,route.model);assert.equal(info.context.contextWindow,report.contextWindow,'actual model and stored window must agree');
-   const engineCtx=ctx.extend({tokenMeter:meter});const engine=new BasicCompactionEngine(engineCtx,{auto:false,thresholdRatio:.25,retainRatio:.08,headroomTokens:16384,maxTokens:4096});
+   const sumProvider=args.get('--summarizer-provider')??'';const sumModel=args.get('--summarizer-model')??'';
+   assert.equal(Boolean(sumProvider),Boolean(sumModel),'summarizer provider and model must be set together');
+   const engineCtx=ctx.extend({tokenMeter:meter});const engine=new BasicCompactionEngine(engineCtx,{auto:false,thresholdRatio:.25,retainRatio:.08,headroomTokens:16384,maxTokens:4096,summarizationProvider:sumProvider,summarizationModel:sumModel});
    let calls=0;const stream=ctx.llm.stream.bind(ctx.llm);ctx.llm.stream=async function*(o){assert.equal(o.purpose,'compaction');assert.ok(++calls<=16,'8 chunks times 2 fresh attempts');yield*stream(o)};
    const oldTail=session.surface.nodes.at(-1),tailEvent=JSON.stringify(session.eventAt(oldTail));
    const turn=Math.max(0,...events.filter(e=>e.type==='turn/start').map(e=>e.data.turn))+1;

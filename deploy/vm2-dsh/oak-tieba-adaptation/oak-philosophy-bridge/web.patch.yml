@@ -21,6 +21,8 @@
               retainRatio: 0.08
               headroomTokens: 16384
               maxTokens: 4096
+              summarizationProvider: vibeai
+              summarizationModel: gpt-6.3-astra
       - id: persona
         name: '@deepseek-ai/dsh-persona'
         config:
