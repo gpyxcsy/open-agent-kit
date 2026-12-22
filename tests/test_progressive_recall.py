@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from mcp_hub.context_cache import ContextManager, Evidence, estimate_tokens
 from mcp_hub.mcp_server import MCPServer
-from mcp_hub.mem0_adapter import SQLiteMemoryAdapter
+from mcp_hub.mem0_adapter import Mem0Adapter, SQLiteMemoryAdapter
 from mcp_hub.rag_mem_service import Principal, RAGMemoryService
 from mcp_hub.retention import Archive, MemoryItem, MemoryRetentionEngine, retention_score
 
@@ -116,6 +116,136 @@ class ProgressiveRecallTests(unittest.TestCase):
                          [high_pin.memory_id, high_retention.memory_id, high_vector.memory_id])
         self.assertEqual([row['pinned'] for row in result['items']], [True, False, False])
         self.assertEqual([row['score'] for row in result['items']], [.6, .7, .85])
+
+    def seed_recall_regression(self, *, hits=1):
+        now = datetime.now(UTC)
+        residents = []
+        for index in range(18):
+            item = MemoryItem.create('alice', 'group', f'Unrelated archived rule {index}',
+                                     now=now - timedelta(days=14), source_type='verified_case',
+                                     utility_score=1., stability_days=15., is_pinned=index % 2 == 0)
+            item = self.memory.upsert(replace(item, access_count=11,
+                                              last_accessed_at=now - timedelta(days=1)), reconcile=False)
+            self.assertGreaterEqual(retention_score(item, now), .7)
+            residents.append(item)
+        matched = []
+        for index in range(hits):
+            item = MemoryItem.create('alice', 'group',
+                                     f'[讨论结论] [2026-12-09 13:39] Worldsedit(3976028) topic {index}',
+                                     now=now - timedelta(days=2), stability_days=5.)
+            matched.append(self.memory.upsert(item, reconcile=False))
+        return residents, matched
+
+    def test_keyword_recall_beats_many_residents_and_only_reinforces_hits(self):
+        residents, matched = self.seed_recall_regression(hits=14)
+        self.service.settings = lambda: {'mem_cooldown_hours': 0.}
+        for deep, limit in ((True, 12), (False, 5)):
+            with self.subTest(deep=deep):
+                before = {item.memory_id: item for item in self.memory.list_items('alice')}
+                result = self.service.memory_recall(self.alice, '3976028', deep=deep, include_pinned=True,
+                                                     zone='group', limit=limit, max_tokens=4000)
+                ids = [row['memory_id'] for row in result['items']]
+                self.assertEqual(len(ids), limit)
+                self.assertTrue(set(ids) <= {item.memory_id for item in matched})
+                after = {item.memory_id: item for item in self.memory.list_items('alice')}
+                for item in residents:
+                    self.assertEqual(after[item.memory_id], before[item.memory_id])
+                for item in matched:
+                    previous, current = before[item.memory_id], after[item.memory_id]
+                    if item.memory_id in ids:
+                        self.assertGreater(current.last_accessed_at, previous.last_accessed_at)
+                        self.assertEqual(current.access_count, previous.access_count + 1)
+                        boost = 2. if deep else 1.6
+                        self.assertEqual(current.stability_days, min(30., previous.stability_days * boost))
+                    else:
+                        self.assertEqual(current, previous)
+
+    def test_pinned_supplements_are_bounded_last_and_never_touched(self):
+        residents, matched = self.seed_recall_regression()
+        for deep in (False, True):
+            before = {item.memory_id: item for item in self.memory.list_items('alice')}
+            result = self.service.memory_recall(self.alice, '3976028', include_pinned=True,
+                                                 deep=deep, zone='group', max_tokens=4000)
+            self.assertEqual(result['items'][0]['memory_id'], matched[0].memory_id)
+            supplements = result['items'][1:]
+            self.assertEqual(len(supplements), 0 if deep else 2)
+            self.assertTrue(all(row['pinned'] for row in supplements))
+            after = {item.memory_id: item for item in self.memory.list_items('alice')}
+            for item in residents:
+                self.assertEqual(after[item.memory_id], before[item.memory_id])
+        with patch.object(self.service, '_touch_memory') as touch:
+            result = self.service.memory_recall(self.alice, 'Completely absent quux', include_pinned=True, zone='group')
+            self.assertEqual(len(result['items']), 2)
+            touch.assert_called_once()
+            self.assertEqual(touch.call_args.args[1], [])
+        self.assertEqual(self.service.memory_recall(self.alice, 'Completely absent quux', include_pinned=True,
+                                                   deep=True, zone='group')['items'], [])
+
+    def test_wildcard_recent_and_id_modes_remain_separate_with_include_pinned(self):
+        residents, matched = self.seed_recall_regression()
+        summary = self.store('Recent handoff summary')
+        before = self.memory.list_items('alice')
+        with patch.object(self.memory, 'search', side_effect=AssertionError('No semantic search')):
+            wildcard = self.service.memory_recall(self.alice, '*', include_pinned=True, zone='group')
+            self.assertTrue(wildcard['items'])
+            self.assertTrue(all(row['memory_id'] in {item.memory_id for item in residents}
+                                for row in wildcard['items']))
+            recent = self.service.memory_recall(self.alice, 'recent', brief=True, include_pinned=True)
+            self.assertEqual([row['memory_id'] for row in recent['items']], [summary.memory_id])
+        self.assertEqual(self.memory.list_items('alice'), before)
+        result = self.service.memory_recall(self.alice, memory_id=matched[0].memory_id,
+                                             include_pinned=True, deep=True, zone='group')
+        self.assertEqual([row['memory_id'] for row in result['items']], [matched[0].memory_id])
+        after = {item.memory_id: item for item in self.memory.list_items('alice')}
+        self.assertEqual(after[matched[0].memory_id].access_count, 1)
+        self.assertEqual(after[matched[0].memory_id].stability_days, 10.)
+        for item in residents:
+            self.assertEqual(after[item.memory_id], item)
+
+    def test_exact_ids_survive_long_summary_dilution_and_retention_blend(self):
+        # The ID is beyond terms()'s 4096-char index window, and the shorter ID
+        # must not match a fragment of a different account number.
+        content = ('background ' * 450) + ' Worldsedit(3976028) [讨论结论]精确召回'
+        hit = self.store(content, zone='group')
+        self.store('Another account (139760280)', zone='group')
+        for query in ('3976028', '精确召回'):
+            rows = self.memory.search('alice', query, zone='group')
+            self.assertEqual([item.memory_id for item, _ in rows], [hit.memory_id])
+            self.assertGreaterEqual(rows[0][1], .25)
+            for deep in (False, True):
+                self.assertEqual(self.service.memory_recall(self.alice, query, zone='group', deep=deep)
+                                 ['items'][0]['memory_id'], hit.memory_id)
+        self.assertEqual(self.memory.search('alice', '397602', zone='group'), [])
+        pinned = self.memory.upsert(MemoryItem.create('alice', 'group', 'Unrelated high vector rule',
+                                                      is_pinned=True, source_type='verified_case', utility_score=1.))
+        with patch.object(self.memory, 'search', return_value=[(pinned, 1.), (hit, .5)]):
+            result = self.service.memory_recall(self.alice, '3976028', zone='group', limit=1)
+            self.assertEqual(result['items'][0]['memory_id'], hit.memory_id)
+
+    def test_mem0_hybrid_keeps_exact_id_when_vectors_and_reranker_bury_it(self):
+        from unittest.mock import Mock
+        remote = Mock()
+        adapter = Mem0Adapter(':memory:', {}, client=remote, rerank=lambda _q, texts: [0.] * len(texts))
+        self.addCleanup(adapter.close)
+        hit = adapter.metadata.upsert(MemoryItem.create('alice', 'group',
+            ('background ' * 450) + ' Worldsedit(3976028) conclusion'), reconcile=False)
+        remote_rows = []
+        for index in range(30):
+            item = adapter.metadata.upsert(MemoryItem.create('alice', 'group', f'Unrelated vector {index}'),
+                                           reconcile=False)
+            remote_rows.append({'id': item.memory_id, 'metadata': {'owner': 'alice', 'zone': 'group',
+                                'local_id': item.memory_id}, 'score': .99})
+        remote.search.return_value = {'results': remote_rows}
+        # Even a limit of one must retain the local ID; a failed vector backend
+        # must provide the same exact recall using SQLite alone.
+        for failure in (False, True):
+            remote.search.side_effect = OSError('offline') if failure else None
+            rows = adapter.search('alice', '3976028', zone='group', limit=1)
+            self.assertEqual([item.memory_id for item, _ in rows], [hit.memory_id])
+            self.assertGreaterEqual(rows[0][1], .25)
+        remote.search.side_effect = None
+        result = RAGMemoryService(adapter).memory_recall(self.alice, '3976028', zone='group', limit=1)
+        self.assertEqual(result['items'][0]['memory_id'], hit.memory_id)
 
     def test_evidence_budget_reapplied_to_cached_items(self):
         calls = []

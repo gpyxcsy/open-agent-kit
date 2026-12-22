@@ -180,14 +180,31 @@ export function apply(ctx, config = {}) {
       } else {
         // Keep a separate durable context per bar, serially under this round's existing quota.
         const results = []
+        const stopsRound = item => item.errorCode === 'INTERRUPTED' || item.timedOut || item.errorCode === 'ROUND_BUSY'
         for (const barKw of cfg.bars || []) {
           const item = await runRound({ ...options, barKw, modelPatch: mapping.patchFile })
           results.push({ barKw, ...item })
-          if (item.errorCode === 'INTERRUPTED' || item.timedOut || item.errorCode === 'SESSION_LOCKED') break
+          if (stopsRound(item)) break
+          if (item.errorCode === 'SESSION_LOCKED') {
+            log(`${barKw}吧会话当前被占用（SESSION_LOCKED），已跳过本吧并继续巡逻其余吧`)
+          }
         }
-        const failure = results.find(item => !item.ok)
+        // A round-wide stop takes precedence over an earlier per-bar lock failure.
+        const failure = results.find(stopsRound) || results.find(item => !item.ok && item.errorCode !== 'SESSION_LOCKED') || results.find(item => !item.ok)
         result = failure || results.at(-1) || { ok: false, error: '没有可巡逻的吧' }
         result = { ...result, barResults: results }
+        const locked = results.filter(item => item.errorCode === 'SESSION_LOCKED')
+        if (locked.length) {
+          const succeeded = results.filter(item => item.ok).length
+          const failed = results.filter(item => !item.ok).length
+          const unattempted = (cfg.bars || []).length - results.length
+          const otherFailures = results.filter(item => !item.ok && item.errorCode !== 'SESSION_LOCKED')
+          result.ok = false
+          result.error = `${succeeded ? '部分贴吧完成' : '本轮贴吧未完成'}（${succeeded}/${(cfg.bars || []).length}）；成功${succeeded}吧，失败${failed}吧` +
+            (unattempted ? `，未执行${unattempted}吧` : '') +
+            `；以下吧固定会话被占用已跳过：${locked.map(item => item.barKw).join('、')}。` +
+            (otherFailures.length ? `其他未完成吧：${otherFailures.map(item => item.barKw).join('、')}。${publicRunError(result.errorCode, result.timedOut)}` : '')
+        }
       }
     } catch (error) {
       result = { ok: false, code: -1, errorCode: 'MODEL_MAPPING_FAILED',
@@ -271,7 +288,10 @@ export function apply(ctx, config = {}) {
     try { gstate = JSON.parse(fs.readFileSync(statePath, 'utf8')) } catch {}
     const nowChina = new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10)
     const dailyUsed = gstate && gstate.date === nowChina ? Number(gstate.daily || 0) : 0
-    const pendingCount = gstate && gstate.pending && typeof gstate.pending === 'object' ? Object.keys(gstate.pending).length : 0
+    // Only count today's non-followup pending reservations against the daily main-reply quota.
+    const pendingCount = gstate && gstate.pending && typeof gstate.pending === 'object'
+      ? Object.values(gstate.pending).filter((p) => p && p.kind !== 'followup' && p.date === nowChina).length
+      : 0
     return { policy, dailyUsed, pendingCount, nowChina }
   }
   const quotaSnapshot = (cfg = cfgOf()) => {

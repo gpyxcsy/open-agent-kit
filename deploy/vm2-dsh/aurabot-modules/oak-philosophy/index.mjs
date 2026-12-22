@@ -3,7 +3,7 @@ import { connectPeer } from './rpc.mjs';
 
 const SOCKET = '/run/oak-qq/bridge.sock';
 const TOOL_UNAVAILABLE = { ok: false, message: 'OAK 当前不可用。' };
-export const REPLY_RPC_MS = 90_000;
+export const REPLY_RPC_MS = 135_000;
 const warnReply = (log, message) => { try { log?.warn?.(message); } catch {} };
 
 // Returning undefined or throwing here makes hub.deliverTurn keep the unchecked original.
@@ -64,7 +64,7 @@ export default {
           const { system, text, maxTokens, temperature, model, timeoutMs } = data ?? {};
           if (typeof system !== 'string' || typeof text !== 'string' || system.length + text.length > 200_000
               || !Number.isInteger(maxTokens) || maxTokens < 1 || maxTokens > 2400) throw new Error('Invalid model request');
-          if (timeoutMs !== undefined && (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 25_000)) throw new Error('Invalid model deadline');
+          if (timeoutMs !== undefined && (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 60_000)) throw new Error('Invalid model deadline');
           let timer;
           try {
             const answer = api.ask({ system, text, maxTokens, temperature,

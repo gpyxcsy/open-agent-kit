@@ -31,7 +31,7 @@ test('bar patrol and follow-ups reuse one session; errors do not fork sessions',
   for(const error of ['SERVER','TRANSPORT','CONTEXT_WINDOW_EXCEEDED','SESSION_LOCKED']){
    fs.writeFileSync(failure,error==='SESSION_LOCKED'?'session "fixture" is already owned by an active write handle':`dsh: ${error}: synthetic failure`)
    const result=await run({barKw:'哲学'});assert.equal(result.ok,false);assert.equal(result.errorCode,error)
-   assert.equal(readSessionMap().barSessions['哲学'],one)
+   assert.deepEqual(readSessionMap().barSessions,{'哲学':one,'经济':two})
   }
   assert.equal(readSessionMap().patrolSessionId,'');assert.equal(readSessionMap().followUpSessionId,'');assert.deepEqual(readSessionMap().threads,{})
  }finally{if(old===undefined)delete process.env.DSH_HOME;else process.env.DSH_HOME=old;fs.rmSync(root,{recursive:true,force:true})}

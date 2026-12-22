@@ -11,23 +11,14 @@ const FOLLOW_UPS = new Set(['tieba_reply_sub', 'tieba_reply_mention']);
 const MEMORY = new Set(['ping', 'smart_rag_query', 'memory_recall', 'memory_remember', 'distill_and_promote']
   .map(name => 'mcp__oak_philosophy__' + name));
 export const chinaDate = (now = Date.now()) => new Date(now + 8 * 3600000).toISOString().slice(0, 10);
-// A draft gets a specific rejection and can be rewritten before any send occurs.
-export const DEFENSIVE_PHRASES = Object.freeze(['但这并不代表', '这并不意味着', '不能一概而论',
-  '这不代表', '这不意味着', '并不代表', '并不意味着', '也不等于', '并不等于',
-  '不必然意味着', '不意味着', '不能据此证明', '不能简单地将', '不能片面地认为',
-  '不能以偏概全', '以偏概全地', '非黑即白地', '需要强调的是', '需要说明的是',
-  '评论材料', '以上相关分析为转述', '非经典作家原话', '并非经典作家原话', '不代表经典作家观点', '仅供参考', '仅作参考', '不构成任何建议',
-  '反对必要的逻辑限定', '支持冗余表达', '尚未穷尽所有可能', '并非没有价值',
-  '不能简单否定', '不能全盘肯定', '不能全盘否定', '存在一定合理性但也有局限', '需要指出的是',
-  '综上所述', '总的来说', '总而言之', '简而言之', '值得注意的是', '作为AI', '作为助手',
-  '希望对你有帮助', '如有疑问', '库里没翻到', '只能按已有资料说到这', '资料库中暂无对应原文',
-  '早就讲透了', '早就说透了', '讲得很明白', '说得很明白', '写得很清楚', '写得清清楚楚',
-  '早就拆穿了', '早就点破了', '早就说破了',
-  '应当收回', '收回前面的观点', '收回之前的话', '我承认我错了', '确实是我说错了', '确实是我写错了',
-  '是我没说清', '是我没讲清', '我检讨', '算我错', '算我说错了', '你说得对', '你是对的',
-  '刚才写得太略', '确实写得太略', '算笔账', '这本账', '算一算账',
-  '算明白账', '看清', '看透', '摸到门道', '归根结底',
-  '死死', '压根', '稳稳', '根子在', '挖根子', '顺着这个', '顺着问', '老死结', '死结']);
+// Compact guard list targeting genuine boilerplate/disclaimer tails without over-blocking normal Chinese reasoning.
+export const DEFENSIVE_PHRASES = Object.freeze([
+  '但这并不代表', '这并不意味着', '不必然意味着', '不能一概而论',
+  '不能全盘肯定', '不能全盘否定', '以偏概全', '需要强调的是', '需要指出的是',
+  '评论材料', '以上相关分析为转述', '非经典作家原话', '并非经典作家原话', '不代表经典作家观点', '仅供参考',
+  '综上所述', '总而言之', '总的来说', '简而言之', '值得注意的是',
+  '作为AI', '作为助手', '希望对你有帮助', '如有疑问',
+]);
 
 export function denial(name, input, allowSend = process.env.OAK_TIEBA_ALLOW_SEND === '1') {
   if (typeof name !== 'string' || (!name.startsWith('tieba_') && !MEMORY.has(name)))
@@ -93,9 +84,11 @@ function contentDenial(name, input, cfg, { strictPunctuation = true, isOwner = f
   if (name === 'tieba_reply') {
     const sourceTags = [...body.matchAll(/^E([1-9]\d*)\s*——\s*([^\n]+)$/gm)];
     const inlineTags = [...bodyWithoutTail.matchAll(/\[E([1-9]\d*)\]/g)].map(m => m[1]);
+    const tailIds = sourceTags.map(m => m[1]);
+    if (new Set(tailIds).size !== tailIds.length) return '末尾出处编号存在重复，请合并或重新编号后重试。';
     if (inlineTags.some(tag => !sourceTags.some(m => m[1] === tag))) return '正文证据编号缺少对应的详细出处，请补齐对应的出处段落。';
     if (sourceTags.some(m => !inlineTags.includes(m[1]))) return '末尾出处没有对应正文证据编号。';
-    if (sourceTags.some(m => !/《[^》]+》/.test(m[2]) || !m[2].replace(/《[^》]+》/g, '').replace(/[，。 （）()\s]/g, ''))) return '出处过于简略，请写明真实作者和完整书名，章节卷次版本页码有则补齐，不得编造。';
+    if (sourceTags.some(m => !/《[^》]+》/.test(m[2]) || !m[2].replace(/《[^》]+》/g, '').replace(/[，。、·\-－–（）()\s]/g, ''))) return '出处过于简略，请写明真实作者和完整书名，章节卷次版本页码有则补齐，不得编造。';
   }
   // Reject long single-block walls of text on main replies (>220 chars without any newline)
   if (name === 'tieba_reply' && [...body].length > 220 && !body.includes('\n')) {
@@ -103,8 +96,13 @@ function contentDenial(name, input, cfg, { strictPunctuation = true, isOwner = f
   }
   // Mandatory output contract, independent of the legacy strictPunctuation switch.
   // Only draft content is checked. Recipient protocol is added later by the Tieba transport.
-  const punctuationDraft = body.replace(/\[E[1-9]\d*\]/g, '').replace(/^E[1-9]\d*\s*——\s*/gm, '');
-  if (/[^\p{L}\p{N} ，。~～《》（）()\r\n]/u.test(punctuationDraft)) return '公开回复只用中文逗号句号和自然分段，另允许书名号注释括号波浪号及规范证据编号出处，禁止冒号分号引号及其他符号。';
+  // Allow page-range hyphens (－/-/–) inside `E1 —— ...` citation tail lines only.
+  const punctuationDraft = body
+    .replace(/^E[1-9]\d*\s*——\s*([^\r\n]+)$/gm, (_line, src) => src.replace(/[-－–]/g, ''))
+    .replace(/\[E[1-9]\d*\]/g, '');
+  if (/[^\p{L}\p{N} ，。、·~～《》（）()\r\n]/u.test(punctuationDraft)) {
+    return '公开回复禁止冒号、分号、各类引号及其他杂乱符号；正文使用中文逗号、句号和自然分段，允许顿号、译名间隔号、波浪号、书名号、出处注释括号及规范 [E1]/E1 —— 出处格式。';
+  }
 
 }
 

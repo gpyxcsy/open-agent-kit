@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { createConnection } from 'node:net';
+import { createConnection, createServer as createNetServer } from 'node:net';
 import { connectPeer } from '../deploy/vm2-dsh/aurabot-modules/oak-philosophy/rpc.mjs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -45,6 +45,7 @@ function fakeHost() {
 }
 
 test('adapter never returns undefined or throws into hub original-draft fallback on RPC failure', async () => {
+  assert.equal(REPLY_RPC_MS, 135_000);
   const logs = [];
   const log = { warn: message => logs.push(message) };
   for (const result of [undefined, null, {}, 42, '', { status: 'passed' }, { status: 'rewritten', text: '' },
@@ -62,6 +63,39 @@ test('adapter never returns undefined or throws into hub original-draft fallback
   assert.doesNotMatch(logs.join(' '), /unchecked draft/);
   assert.equal(await checkedReply(async () => ({ status: 'rewritten', text: 'checked final' }), 'draft', group.chatId, log), 'checked final');
   assert.equal(await checkedReply(async () => 'legacy checked final', 'draft', group.chatId, log), 'legacy checked final');
+});
+
+test('adapter background ask accepts 45s and 60s deadlines and rejects invalid bounds', async t => {
+  const socketPath = process.platform === 'win32' ? `\\\\.\\pipe\\oak-deadline-${process.pid}` : join(tmpdir(), `oak-deadline-${process.pid}.sock`);
+  const previous = process.env.OAK_QQ_SOCKET;
+  process.env.OAK_QQ_SOCKET = socketPath;
+  let peer;
+  let connection;
+  const server = createNetServer(socket => {
+    connection = socket;
+    peer = connectPeer(socket, method => {
+      assert.equal(method, 'manifest');
+      return { persona: '测试人设', ruleAppendix: '', commands: [], tools: [] };
+    });
+  });
+  server.listen(socketPath); await once(server, 'listening');
+  const host = fakeHost();
+  let calls = 0;
+  host.api.ask = async () => { calls++; return '校对正文。'; };
+  t.after(async () => {
+    host.close(); connection?.destroy();
+    await new Promise(resolve => server.close(resolve));
+    if (previous === undefined) delete process.env.OAK_QQ_SOCKET; else process.env.OAK_QQ_SOCKET = previous;
+  });
+  await adapter.setup(host.api);
+  const request = { system: '纯文本校对器', text: '正文。', maxTokens: 2400 };
+  for (const timeoutMs of [45_000, 60_000]) {
+    assert.equal(await peer.call('ask', { ...request, timeoutMs }), '校对正文。');
+  }
+  for (const timeoutMs of [0, -1, 60_001, 45_000.5, '45000']) {
+    await assert.rejects(peer.call('ask', { ...request, timeoutMs }), /RPC failed/);
+  }
+  assert.equal(calls, 2);
 });
 
 test('QQ adapter preserves behavior over a separate OAK process boundary without local data or credentials', async (t) => {
@@ -111,6 +145,11 @@ test('QQ adapter preserves behavior over a separate OAK process boundary without
   assert.match(rewriteCalls[0].reasons.join(' '), /U\+FF1A/);
   assert.match(rewriteCalls[1].reasons.join(' '), /U\+FF1B/);
   assert.equal(await host.hooks.get('reply')('原样通过。', { chatId: group.chatId }), '原样通过。');
+  for (const range of ['－', '-', '–']) {
+    const legal = `马克思·恩格斯讨论生产、交换[E1]。\nE1 —— 马克思、莫里斯·拉沙特尔，《资本论》，第433${range}434页。`;
+    assert.equal(await host.hooks.get('reply')(legal, { chatId: group.chatId }), legal);
+  }
+  assert.equal(rewriteCalls.length, 2, 'legal punctuation must not invoke the background model');
   host.api.ask = async () => undefined;
   assert.equal(await host.hooks.get('reply')('保留事实：内容。', { chatId: group.chatId }), null);
   host.api.ask = extractionAsk;
@@ -166,7 +205,7 @@ test('QQ adapter preserves behavior over a separate OAK process boundary without
   const overview = await call('overview');
   assert.equal(overview.connected, true);
   assert.equal(overview.replyGate[group.chatId].status, 'blocked');
-  assert.equal(overview.replyGate[group.chatId].attempts, 3);
+  assert.equal(overview.replyGate[group.chatId].attempts, 2);
   assert.match(overview.replyGate[group.chatId].reasons.join(' '), /完整正文/);
   assert.match(overview.replyGate[group.chatId].message, /未发送原稿/);
   assert.doesNotMatch(JSON.stringify(overview.replyGate), /保留事实|原样通过/);

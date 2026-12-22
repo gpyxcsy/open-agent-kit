@@ -261,10 +261,11 @@ export function runRound({ profile = 'headless', dshBin = '', timeoutMs = 20 * 6
     prompt = customPrompt
   } else if (sessionBar && !isThreadMode) {
     prompt = [
-      `【贴吧单吧固定会话 · ${sessionBar}吧】本轮只巡逻 ${sessionBar}吧，不跨吧。先用 tieba_settings 核对配置和剩余额度，再读取本吧新帖并按需要回复。`,
+      `【贴吧单吧固定会话 · ${sessionBar}吧】本轮只巡逻 ${sessionBar}吧，不跨吧。`,
+      '省轮次一次做完：开工时尽量在同一回合批量并行调用 tieba_settings、tieba_persona、tieba_mentions、tieba_replyme 与本吧 tieba_list（需要读多篇候选帖或多次查书库时也尽量同回合并行），避免一轮只调一个工具；发送前一次核对上下文、出处和标点，争取一次通过。',
       '这是本吧巡逻与评论跟进共用的持久会话。先理解当前帖子、目标楼层和自己前次发言，不把其他帖的结论套到本帖；没有新问题不必接话。理论问题查本地书库，历史讨论可按需召回 OAK，历史内容仅作参考。',
       '优先回答帖子本身，不先总结原帖，不为了回复而回复；篇幅由论证需要决定。有价值的跨轮观察使用 OAK 记忆工具沉淀。',
-      '查帖不能只看第一页未读列表就结束。若未读为空，使用 tieba_list 的 pages 3 和 onlyFresh false，必要时扩到5页，在readPerRound预算内优先读replied false且有实质讨论的帖。seen只是读过，不是已经回复。确实找不到合适候选才不发言，不绕过答疑开关和同帖限额。',
+      '查帖不能只看第一页未读列表就结束。若未读为空，使用 tieba_list 的 pages 3 和 onlyFresh false，必要时扩到5页，在readPerRound预算内优先读replied false且有实质讨论的帖。seen只是读过，不是已经回复。确实找不到合适候选才简洁收尾，不绕过答疑开关和同帖限额。',
       capabilitySection(),
     ].join('\n')
   } else if (isThreadMode) {
@@ -278,10 +279,10 @@ export function runRound({ profile = 'headless', dshBin = '', timeoutMs = 20 * 6
           ].join('\n')
     } else {
       prompt = existingId
-        ? `【帖子跟进 · ${threadKw}吧 · p/${threadId}】${threadTitle ? `（${threadTitle}）` : ''}先用 tieba_settings、tieba_replyme、tieba_mentions 与 tieba_thread({tid: "${threadId}"}) 读清本帖当前楼层与最新评论并回复；若遇到质疑、反驳或以“AI”名义贬斥否定，先查哲学知识库与记忆核对原文论据，只要能在知识库找到依据就绝不认错、绝不认为对方是对的（不要在第一段复述概述对方或原帖写了什么，直接从具体道理切入，有理有据讲清即可，无需写日报）。`
+        ? `【帖子跟进 · ${threadKw}吧 · p/${threadId}】${threadTitle ? `（${threadTitle}）` : ''}先在同一回合用 tieba_settings、tieba_replyme、tieba_mentions 与 tieba_thread({tid: "${threadId}"}) 读清本帖当前楼层与最新评论；遇到质疑或反驳先查哲学知识库与记忆核对事实，有依据就讲清道理，核实确实有错就改那一处。不要在第一段复述原帖，有实质新问题再回复，无需写日报。`
         : [
             `【贴吧互动跟进专席 · ${threadKw}吧 · p/${threadId}】${threadTitle || '帖子跟进'}`,
-            `这是${sessionBar ? `${sessionBar}吧巡逻与评论跟进共用的固定会话` : '复用的贴吧评论/@ 互动会话'}。请先调用 tieba_settings、tieba_mentions、tieba_replyme 与 tieba_thread({tid: "${threadId}"}) 读全当前楼层与新评论，核对自己前次发言与对方现在的问题；没有新问题不必回复。遇到质疑或反驳先查哲学知识库原文和相关记忆，核对事实与逻辑后作答（严禁开头复述概述原帖或下判断总结，无需写日报）。`,
+            `这是${sessionBar ? `${sessionBar}吧巡逻与评论跟进共用的固定会话` : '复用的贴吧评论/@ 互动会话'}。请先在同一回合调用 tieba_settings、tieba_mentions、tieba_replyme 与 tieba_thread({tid: "${threadId}"}) 读全当前楼层与新评论，核对自己前次发言与对方现在的问题；没有新问题不必回复。遇到质疑或反驳先查哲学知识库原文和相关记忆，核对事实与逻辑后作答（严禁开头复述概述原帖或下判断总结，无需写日报）。`,
             capabilitySection(),
           ].join('\n')
     }
@@ -299,10 +300,10 @@ export function runRound({ profile = 'headless', dshBin = '', timeoutMs = 20 * 6
     ].join('\n')
   }
 
-  if (current) return Promise.resolve({ ok: false, errorCode: 'SESSION_LOCKED', error: '上一轮仍在运行或停止清理中，请等待完成。', log: logFile() })
+  if (current) return Promise.resolve({ ok: false, errorCode: 'ROUND_BUSY', error: publicRunError('ROUND_BUSY'), log: logFile() })
   const lock = acquireLock()
   if (!lock.ok) {
-    return Promise.resolve({ ok: false, error: `另一个进程正在跑（pid ${lock.pid}），不重复起轮`, log: logFile() })
+    return Promise.resolve({ ok: false, errorCode: 'ROUND_BUSY', error: publicRunError('ROUND_BUSY'), log: logFile() })
   }
 
   let bin = resolveDshBin(dshBin || process.env.DSH_BIN || '')

@@ -502,7 +502,7 @@ export default {
         // 用户会以为记忆根本没存（0.1.2 的实际反馈：一直看不了）。
         // 补最近原文片段，让「L0 有内容」这件事看得见。
         if (!out.days.length) {
-          out.lines = db.prepare('SELECT t, who, text FROM vault_lines WHERE chatId = ? ORDER BY t DESC LIMIT ?')
+          out.lines = db.prepare('SELECT t, who, text FROM vault_lines WHERE chatId = ? ORDER BY t DESC, rowid DESC LIMIT ?')
             .all(chatId, Math.min(200, Math.max(1, lineLimit)))
             .reverse()
         }

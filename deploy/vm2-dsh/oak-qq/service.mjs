@@ -198,7 +198,7 @@ export async function startOakQQ({ socketPath, adminSocketPath, adminGid = proce
       }
       if (!peer || !authenticated) throw new Error('Channel background model unavailable');
       const { signal, ...wireOptions } = options;
-      // Rewrite calls carry their own 25s limit; extraction keeps its existing 90s budget.
+      // Rewrite calls carry their own 45s limit; extraction keeps its existing 90s budget.
       return peer.call('ask', wireOptions, options.timeoutMs ?? 90_000);
     },
     onebot: (action, { message_id }) => {

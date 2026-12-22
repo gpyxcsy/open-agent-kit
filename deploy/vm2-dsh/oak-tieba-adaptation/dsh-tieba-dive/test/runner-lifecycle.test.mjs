@@ -19,7 +19,7 @@ test('stop exit-zero is interrupted; reentry blocked until close; later task hea
   await until(()=>fs.existsSync(ready));assert.equal(isRunning(),true)
   assert.equal(stopRound().ok,true);assert.equal(isRunning(),true)
   const blocked=await runRound({dshBin:child,customPrompt:'must not start'})
-  assert.equal(blocked.ok,false);assert.match(blocked.error,/停止清理/)
+  assert.equal(blocked.ok,false);assert.equal(blocked.errorCode,'ROUND_BUSY');assert.match(blocked.error,/停止清理/)
   const result=await pending
   assert.equal(result.ok,false);assert.equal(result.code,0);assert.equal(result.errorCode,'INTERRUPTED');assert.equal(isRunning(),false)
   fs.writeFileSync(hb,JSON.stringify({pid:process.pid,roundId:'new',at:Date.now()}))

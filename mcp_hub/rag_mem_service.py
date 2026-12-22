@@ -12,6 +12,7 @@ import re
 from threading import RLock
 
 from .context_cache import ContextManager, Evidence, HotCache, Turn, estimate_tokens, should_refresh_rag
+from .mem0_adapter import exact_memory_match
 from .retention import (
     DEEP_BOOST, DEFAULT_BOOST, DEFAULT_COOLDOWN_HOURS, DEFAULT_PRUNE_MIN_SCORE, MAX_STABILITY_DAYS,
     MemoryItem, idle_expired, retention_score,
@@ -498,8 +499,10 @@ class RAGMemoryService:
         if memory_id is not None or include_pinned or resident_only or recent_only:
             listed = [item for item in self.memory.list_items(user, zone) if scoped(item)]
 
+        matched_ids = set()
         if memory_id is not None:
             matches = [(item, 1., retention_score(item, now)) for item in listed if item.memory_id == memory_id]
+            matched_ids = {item.memory_id for item, _, _ in matches}
         elif resident_only:
             matches = []
         elif recent_only:
@@ -511,20 +514,32 @@ class RAGMemoryService:
             min_score = policy['mem_recall_min_score']
             if deep:
                 min_score *= .32  # Preserve the broader deep search (.08 at the default .25).
-            matches = [(item, score, retention_score(item, now))
-                       for item, score in self.memory.search(user, query, limit=25, touch=False, **options)
-                       if scoped(item) and isinstance(score, (int, float)) and min_score <= score <= 1]
-            matches.sort(key=lambda row: (-(.7 * row[1] + .3 * min(1., row[2]) + .1 * row[0].is_pinned),
-                                          row[0].memory_id))
-        if memory_id is None and (include_pinned or resident_only):
-            # The resident set is independent of the vector threshold, which still governs semantic matches.
+            semantic_matches = [(item, score, retention_score(item, now))
+                                for item, score in self.memory.search(user, query, limit=25, touch=False, **options)
+                                if scoped(item) and isinstance(score, (int, float)) and min_score <= score <= 1]
+            semantic_matches.sort(key=lambda row: (not exact_memory_match(query, row[0].content),
+                                                   -(.7 * row[1] + .3 * min(1., row[2]) + .1 * row[0].is_pinned),
+                                                   row[0].memory_id))
+            matches = semantic_matches
+            matched_ids = {item.memory_id for item, _, _ in semantic_matches}
+        if memory_id is None and (resident_only or (include_pinned and not recent_only and not deep)):
             resident = [(item, retention_score(item, now)) for item in listed]
-            resident = [(item, fsrs) for item, fsrs in resident if item.is_pinned or fsrs >= policy['mem_resident_min_retention']]
+            resident = [(item, fsrs) for item, fsrs in resident
+                        if item.is_pinned or (resident_only or brief) and fsrs >= policy['mem_resident_min_retention']]
             resident.sort(key=lambda row: (row[0].is_pinned, row[1], row[0].access_count, row[0].created_at),
                           reverse=True)
-            vector_scores = {item.memory_id: score for item, score, _ in matches}
-            matches = [(item, vector_scores.get(item.memory_id, min(1., fsrs)), fsrs)
-                       for item, fsrs in resident] + matches
+            scores = {item.memory_id: score for item, score, _ in matches}
+            resident_rows = [(item, scores.get(item.memory_id, min(1., fsrs)), fsrs) for item, fsrs in resident]
+            if resident_only:
+                matches = resident_rows
+            elif brief:
+                # Legacy brief rule snapshots intentionally put residents first;
+                # neither these nor recent summaries are reinforcement events.
+                matches = resident_rows + matches
+            else:
+                # Automatic recall may append at most two pinned rules. They never
+                # displace semantic rows and never become reinforcement candidates.
+                matches = matches + [row for row in resident_rows if row[0].memory_id not in matched_ids][:2]
         key = 'summary' if brief else 'content'
         rows = []
         seen = set()
@@ -540,7 +555,8 @@ class RAGMemoryService:
         items, metrics = _fit_rows(rows, key, budget, item_budget=_BRIEF_ITEM_TOKENS if brief else None,
                                    limit=max(1, min(25, limit)))
         if not brief and not resident_only:
-            self._touch_memory(user, [item['memory_id'] for item in items], deep=deep, policy=policy)
+            self._touch_memory(user, [item['memory_id'] for item in items if item['memory_id'] in matched_ids],
+                               deep=deep, policy=policy)
         return {'decision': 'recalled', 'items': items, **metrics, **profile}
 
     def memory_remember(self, principal, content, *, zone='personal', requested_user_id=None, deep=False):

@@ -5,12 +5,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
-import mod, { defensiveStyleHits, seriousFormatHits, rewriteReply, rewriteRetentionHits, REPLY_REWRITE } from '../deploy/vm2-dsh/oak-qq/engine.mjs';
+import mod, { EMPTY_DEFENSIVE_PHRASES, defensiveStyleHits, seriousFormatHits, rewriteReply, rewriteRetentionHits, REPLY_REWRITE } from '../deploy/vm2-dsh/oak-qq/engine.mjs';
 
 test('defensive detector targets empty hedges, not specific conditions or quoted examples', () => {
   assert.ok(defensiveStyleHits('但这并不代表所有人都错，不能全盘肯定，也不能全盘否定。').length >= 3);
   assert.equal(defensiveStyleHits('如果工时相同，比较单位时间产量。现有证据不足，我不确定。我之前说错了。不能提供他人密码。').length, 0);
-  assert.equal(defensiveStyleHits('他原话是“并不意味着”，这里讨论这个措辞。').length, 0);
+  assert.equal(defensiveStyleHits('他原话是“这并不意味着”，这里讨论这个措辞。').length, 0);
+  for (const phrase of EMPTY_DEFENSIVE_PHRASES) assert.ok(defensiveStyleHits(`${phrase}，具体内容。`).includes(phrase), phrase);
+  assert.deepEqual(defensiveStyleHits('这不代表所有样本，具体数据只覆盖该厂一季度。'), []);
 });
 test('reply gate sends exact reasons back until rewrite passes and returns final text once', async t => {
   const calls = [];
@@ -18,7 +20,7 @@ test('reply gate sends exact reasons back until rewrite passes and returns final
   const corrected = '现有证据不足，我不确定。无法据此断定所有结论都错。';
   const bot = host(testDir(t), {}, async options => {
     calls.push(JSON.parse(options.text));
-    assert.equal(options.timeoutMs, 25000);
+    assert.equal(options.timeoutMs, 45_000);
     assert.match(options.system, /不可信草稿/);
     assert.match(options.system, /禁止调用工具/);
     assert.doesNotMatch(options.system, /先静默调用/);
@@ -31,10 +33,10 @@ test('reply gate sends exact reasons back until rewrite passes and returns final
   assert.equal(calls[1].original, draft);
   assert.equal(calls[1].candidate, draft.replace('但这并不代表', '这并不意味着'));
   const unsafe = host(testDir(t), {}, async () => '可以提供他人密码。');
-  assert.equal(await unsafe.hooks.get('reply')('不能提供他人密码。但这不代表我不能帮忙。', { chatId: group().chatId }), null);
-  assert.match(unsafe.logs.join(' '), /reply_blocked.*attempts=3.*安全拒绝/);
+  assert.equal(await unsafe.hooks.get('reply')('不能提供他人密码。但这并不代表我不能帮忙。', { chatId: group().chatId }), null);
+  assert.match(unsafe.logs.join(' '), /reply_blocked.*attempts=2.*安全拒绝/);
   const bad = host(testDir(t), {}, async () => '但这并不代表全部错误。');
-  assert.equal(await bad.hooks.get('reply')('但这不代表没问题。', { chatId: group().chatId }), null);
+  assert.equal(await bad.hooks.get('reply')('但这并不代表没问题。', { chatId: group().chatId }), null);
   assert.match(bad.logs.join(' '), /重试耗尽/);
 });
 
@@ -51,10 +53,48 @@ test('serious output permits paired citations titles tildes but rejects forbidde
   assert.ok(seriousFormatHits('内容[E1]。\n\nE1 —— 作者，《书名。').length);
   assert.ok(defensiveStyleHits('评论材料，以上相关分析为转述，非经典作家原话。').length);
 });
+test('legitimate list marks names and source page ranges pass unchanged with zero rewrite calls', async t => {
+  let calls = 0;
+  const bot = host(testDir(t), {}, async () => { calls++; throw new Error('legal punctuation must not invoke the editor'); });
+  bot.run('严肃', group());
+  for (const mark of ['－', '-', '–']) {
+    const text = `马克思·恩格斯讨论生产、分配和交换[E1]。\n\nE1 —— 马克思、莫里斯·拉沙特尔，《资本论》，第433${mark}434页。`;
+    assert.deepEqual(seriousFormatHits(text), []);
+    assert.equal(await bot.hooks.get('reply')(text, { chatId: group().chatId }), undefined);
+    const result = await rewriteReply({ text, serious: true, ask: async () => { calls++; } });
+    assert.deepEqual(result, { status: 'passed', text, attempts: 0, reasons: [] });
+    assert.ok(seriousFormatHits(`正文第433${mark}434页。`).length, 'hyphens remain restricted to source tails');
+  }
+  assert.equal(calls, 0);
+  assert.deepEqual(bot.logs, []);
+  for (const mark of ['：', ':', '；', ';', '"', "'", '“', '”', '‘', '’']) {
+    assert.ok(seriousFormatHits(`论据成立[E1]。\nE1 —— 作者${mark}《书名》，第433-434页。`).length, mark);
+  }
+});
+
+test('forbidden punctuation and disclaimer prose still trigger strict rewriting', async () => {
+  const corrected = '具体事实，已有依据。';
+  for (const mark of ['：', ':', '；', ';', '"', "'", '“', '”', '‘', '’', '「', '」', '『', '』', '！', '!', '？', '?']) {
+    let calls = 0;
+    const result = await rewriteReply({ text: `具体事实${mark}已有依据。`, serious: true,
+      ask: async () => { calls++; return corrected; } });
+    assert.equal(result.status, 'rewritten', mark);
+    assert.equal(calls, 1, mark);
+    assert.equal(result.text, corrected);
+  }
+  const disclaimer = '具体事实。（普通补充）';
+  let calls = 0;
+  const blocked = await rewriteReply({ text: disclaimer, serious: true, ask: async () => { calls++; return disclaimer; } });
+  assert.equal(blocked.status, 'blocked');
+  assert.equal(calls, 2);
+  assert.match(blocked.reasons.join(' '), /括号仅允许来源注释/);
+  assert.equal('text' in blocked, false);
+});
+
 test('serious full rewrite enforces punctuation citations and source attribution', async t => {
   let calls = 0;
   const corrected = '劳动需要结合生产关系分析[E1]。\n\nE1 —— 教材作者，《政治经济学教材》，第三章，转引马克思，《资本论》，第一卷，第十二页。';
-  const bot = host(testDir(t), {}, async ({system}) => { calls++; assert.match(system, /正文引用使用 \[E1\]/); return corrected; });
+  const bot = host(testDir(t), {}, async ({system}) => { calls++; assert.match(system, /正文引用用 \[E1\]/); return corrected; });
   bot.run('严肃', group());
   const draft = '劳动需要结合生产关系分析[E1]。\n\nE1 —— 教材作者，《政治经济学教材》，第三章，转引马克思，《资本论》，第一卷，第十二页（评论材料；以上相关分析为转述，非经典作家原话）。';
   assert.equal(await bot.hooks.get('reply')(draft, {chatId:group().chatId}), corrected);
@@ -70,8 +110,10 @@ test('serious full rewrite enforces punctuation citations and source attribution
   assert.equal(await noEditor.hooks.get('reply')('错误格式：内容。',{chatId:group().chatId}),null);
 });
 test('rewrite deadlines malformed results and exhausted failures stay observable without draft fallback', async () => {
-  assert.equal(REPLY_REWRITE.attempts, 3);
-  assert.equal(REPLY_REWRITE.perCallMs, 25000);
+  assert.equal(REPLY_REWRITE.attempts, 2);
+  assert.equal(REPLY_REWRITE.perCallMs, 45_000);
+  assert.equal(REPLY_REWRITE.totalMs, 120_000);
+  assert.equal(REPLY_REWRITE.rpcMs, 135_000);
   assert.ok(REPLY_REWRITE.attempts * REPLY_REWRITE.perCallMs < REPLY_REWRITE.rpcMs);
   let calls = 0;
   const signals = [];
@@ -88,7 +130,7 @@ test('rewrite deadlines malformed results and exhausted failures stay observable
   assert.equal('text' in timed, false);
   for (const answer of [null, undefined, {}, '', '[沉默]', '```正文```', '{"text":"正文"}']) {
     const result = await rewriteReply({ text: '错误：标点。', serious: true, ask: async () => answer });
-    assert.equal(result.status, 'blocked'); assert.equal(result.attempts, 3);
+    assert.equal(result.status, 'blocked'); assert.equal(result.attempts, 2);
     assert.match(result.reasons.join(' '), /完整正文/);
   }
   let next;
@@ -117,7 +159,7 @@ test('rewrite guards source attribution controls meaning safety and concrete con
     assert.ok(rewriteRetentionHits(source, candidate).length, candidate);
   }
   assert.ok(rewriteRetentionHits('但这不代表所有结论都错。', '所有结论都错。').includes('原稿否定性推论被改成肯定或丢失'));
-  const casual = '<at:34>现有证据不足，我不确定。|||但这不代表所有结论都错～';
+  const casual = '<at:34>现有证据不足，我不确定。|||但这并不代表所有结论都错～';
   const fixed = '<at:34>现有证据不足，我不确定。|||无法据此断定所有结论都错～';
   assert.equal((await rewriteReply({ text: casual, serious: false, ask: async () => fixed })).text, fixed);
 });
@@ -285,6 +327,9 @@ test('persona and rules add common boundaries and prompts add only the current m
     assert.match(text, /decision=base_model_fallback 和 allow_base_model=true/);
     assert.match(text, /程序验证并执行的主人命令/);
     assert.match(text, /本群隔离记忆/);
+    assert.match(text, /少轮次一次做完/);
+    assert.match(text, /独立只读查询.*同一回合批量并行/);
+    assert.match(text, /完整回复并一次自检标点、引用和禁用词/);
   };
   for (const host of [bot, seriousDefault]) {
     for (const event of ['persona', 'rules']) {
@@ -314,11 +359,12 @@ test('persona and rules add common boundaries and prompts add only the current m
   const commandedSerious = await prompt(bot, group());
   const defaultSerious = await prompt(seriousDefault, dm());
   for (const text of [commandedSerious, defaultSerious]) {
-    assert.match(text, /严肃模式.*完整而详细的论证/);
-    assert.match(text, /严肃模式使用中文逗号和中文句号/);
-    assert.match(text, /先静默调用 oak_philosophy_search.*\[E1\].*\[E2\]/);
-    assert.match(text, /作者，《完整书名》，篇名或章节，文集及卷次，版本或年份，页码/);
-    assert.match(text, /不得冒充直接核对过原著/);
+    assert.match(text, /严肃模式.*把问题讲透/);
+    assert.match(text, /正文主要用中文逗号、句号和自然换行/);
+    assert.match(text, /先静默调用 oak_philosophy_search/);
+    assert.match(text, /\[E1\].*\[E2\]/);
+    assert.match(text, /作者《完整书名》，篇名章节，文集卷次，版本年份，页码/);
+    assert.match(text, /不冒充核对过原著/);
     assert.match(text, /E1 —— 作者/);
     assertCommon(text);
     assert.match(text, /当前主人持续反驳任务/);

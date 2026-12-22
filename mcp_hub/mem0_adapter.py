@@ -80,6 +80,16 @@ def _default_decision(content, ranked):
     return 'ADD', None
 
 
+def exact_memory_match(query, content):
+    """Match a normalized phrase anywhere, but never a fragment of an ASCII ID."""
+    needle = canonical(query).strip().casefold()
+    if not needle:
+        return False
+    left = r'(?<![a-z0-9])' if needle[0].isascii() and needle[0].isalnum() else ''
+    right = r'(?![a-z0-9])' if needle[-1].isascii() and needle[-1].isalnum() else ''
+    return re.search(left + re.escape(needle) + right, canonical(content).casefold()) is not None
+
+
 class SQLiteMemoryAdapter:
     def __init__(self, path, *, reconciler=None):
         self.reconciler = reconciler
@@ -321,11 +331,17 @@ class SQLiteMemoryAdapter:
             results = []
             for item, words in zip(items, documents, strict=True):
                 numerator = sum(weighted[term] for term in relevant & words)
-                if numerator:
+                exact = exact_memory_match(query, item.content)
+                if numerator or exact:
                     doc_norm = sum(weighted[term] for term in words)
-                    results.append((item, numerator / math.sqrt(query_norm * doc_norm)))
-            results.sort(key=lambda result: (-result[1], result[0].memory_id))
-            ranked = results[:limit]
+                    score = numerator / math.sqrt(query_norm * doc_norm) if numerator else 0.
+                    # Long summaries dilute cosine scores and terms() indexes only the
+                    # first 4096 chars. A full-content exact hit must survive recall's
+                    # default .25 threshold without bypassing stricter policy settings.
+                    results.append((item, max(.5 if exact else 0., score), score))
+            results.sort(key=lambda result: (not exact_memory_match(query, result[0].content),
+                                             -result[2], result[0].memory_id))
+            ranked = [(item, score) for item, score, _ in results[:limit]]
             if touch:
                 touched = self.touch_ids(user_id, (item.memory_id for item, _ in ranked))
                 return [(touched[item.memory_id], score) for item, score in ranked if item.memory_id in touched]
@@ -489,7 +505,14 @@ class Mem0Adapter:
                     scores[mid] = .7 * score + .3 * scores[mid]
                 pool_ids = set(pool)
                 base_order = sorted(pool, key=lambda mid: -scores[mid]) + [mid for mid in base_order if mid not in pool_ids]
-        ranked = [(known[mid], scores[mid]) for mid in base_order[:limit]]
+        # Reserve candidate slots for exact local hits even when vectors or a
+        # cross-encoder bury them. Keep reranker ordering among the selected rows;
+        # memory_recall applies exact-first ordering before its retention blend.
+        exact_ids = [mid for mid in base_order if exact_memory_match(query, known[mid].content)]
+        exact_set = set(exact_ids)
+        selected = set((exact_ids + [mid for mid in base_order if mid not in exact_set])[:limit])
+        ranked = [(known[mid], max(.5 if mid in exact_ids else 0., scores[mid]))
+                  for mid in base_order if mid in selected]
         if touch:
             touched = self.touch_ids(user_id, (item.memory_id for item, _ in ranked))
             return [(touched[item.memory_id], score) for item, score in ranked if item.memory_id in touched]
