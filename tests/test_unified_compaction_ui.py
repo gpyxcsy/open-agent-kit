@@ -287,7 +287,7 @@ class UnifiedCompactionTests(unittest.TestCase):
             'id="c-sum-provider"', 'id="c-sum-model"', 'id="c-sync"',
             'id="c-patch-files"', 'id="restart-dsh-btn"', 'id="restart-tieba-btn"',
             'compaction_max_tokens', 'compaction_summarization_provider', 'compaction_summarization_model',
-            'id="m-id-options"', 'id="m-fetch-models"', "call('list-models'",
+            'id="m-id-select"', 'id="m-fetch-models"', "call('list-models'",
         ):
             self.assertIn(marker, html)
         scripts = re.findall(r'<script>(.*?)</script>', html, re.S)

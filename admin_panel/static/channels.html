@@ -280,15 +280,15 @@ details summary { cursor: pointer; font-weight: 650; padding: 4px 0; color: var(
       <form id="model-form" class="sub-card" hidden>
         <div class="field-grid">
           <label class="field-label">中转站 Base URL<input id="m-url" placeholder="https://vibeai.tech/v1" required></label>
-          <label class="field-label" for="m-id">模型 ID（点输入框或按钮可拉取厂商列表）
+          <label class="field-label" for="m-id">模型 ID（拉取后从下拉框选择或手填）
             <div style="display:flex;gap:8px;align-items:center">
-              <input id="m-id" list="m-id-options" placeholder="gpt-6.2-sol" autocomplete="off" style="flex:1" required>
+              <input id="m-id" placeholder="gpt-6.2-sol" autocomplete="off" style="flex:1;min-width:0" required>
               <button id="m-fetch-models" type="button" class="sm">拉取模型列表</button>
             </div>
-            <datalist id="m-id-options"></datalist>
+            <select id="m-id-select" aria-label="已拉取的厂商模型列表" style="margin-top:6px" hidden></select>
             <small id="m-models-hint" style="color:#52616b">点击输入框或「拉取模型列表」会按当前 Base URL（及已保存或刚输入的 API Key）向厂商请求 <code>/models</code>。</small>
           </label>
-          <label class="field-label">API Key（留空则保留现有密钥）<input id="m-key" type="password" autocomplete="new-password" placeholder="sk-..."></label>
+          <label class="field-label">API Key（留空则保留现有密钥）<input id="m-key" type="password" autocomplete="one-time-code" data-lpignore="true" data-1p-ignore="true" readonly placeholder="sk-..."></label>
           <label class="field-label" id="m-effort-field" hidden>提炼推理档位<select id="m-effort"></select><small>默认不传档位；仅在中转模型支持时选择 low、medium 或 high。此设置只影响 QQ 后台提炼与历史压缩。</small></label>
           <div class="field-grid">
             <label class="field-label">Temperature (0–2)<input id="m-temp" type="number" min="0" max="2" step="0.1" value="0.2"></label>
@@ -757,6 +757,8 @@ function renderMeta(meta) {
   renderAllPresetsModal();
 }
 function renderModelForm(m) {
+  if ($('m-id-select')) $('m-id-select').hidden = true;
+  if ($('m-models-hint')) $('m-models-hint').textContent = '点击输入框或「拉取模型列表」会按当前 Base URL（及已保存或刚输入的 API Key）向厂商请求 /models。';
   if (!m) { $('model-offline').hidden = false; $('model-form').hidden = true; return; }
   $('model-offline').hidden = true;
   $('model-form').hidden = false;
@@ -982,27 +984,45 @@ async function fetchProviderModels({ silent = false } = {}) {
   try {
     const res = await call('list-models', { baseUrl, ...(apiKey ? { apiKey } : {}) });
     const list = Array.isArray(res.models) ? res.models : [];
-    const dl = $('m-id-options');
-    if (dl) {
-      dl.replaceChildren();
+    const sel = $('m-id-select');
+    if (sel) {
+      sel.replaceChildren();
+      const placeholder = document.createElement('option');
+      placeholder.value = '';
+      placeholder.textContent = list.length ? `请选择厂商模型（共 ${list.length} 个）` : '厂商返回空列表';
+      sel.append(placeholder);
       for (const id of list) {
         const opt = document.createElement('option');
         opt.value = id;
-        dl.append(opt);
+        opt.textContent = id;
+        sel.append(opt);
       }
+      const currentVal = $('m-id').value.trim();
+      sel.value = list.includes(currentVal) ? currentVal : '';
+      sel.hidden = list.length === 0;
     }
     modelListLoadedFor = cacheKey;
-    if (hint) hint.textContent = list.length ? `已从厂商拉取 ${list.length} 个模型（点击输入框可直接下拉选择，也支持手填）` : '厂商返回空模型列表，请手填模型 ID';
+    if (hint) hint.textContent = list.length ? `已从厂商拉取 ${list.length} 个模型（在上方下拉框直接选择，也支持手动输入）` : '厂商返回空模型列表，请手填模型 ID';
     if (!silent) msg(`已拉取 ${list.length} 个可用模型`);
   } catch (err) {
     if (hint) hint.textContent = `拉取模型列表失败：${err.message}`;
     if (!silent) throw err;
   }
 }
+$('m-id-select')?.addEventListener('change', () => {
+  const chosen = $('m-id-select').value;
+  if (chosen) $('m-id').value = chosen;
+});
+$('m-id').addEventListener('input', () => {
+  const sel = $('m-id-select');
+  if (sel && !sel.hidden) sel.value = [...sel.options].some(o => o.value === $('m-id').value.trim()) ? $('m-id').value.trim() : '';
+});
 $('m-id').addEventListener('focus', () => { fetchProviderModels({ silent: true }).catch(() => {}); });
 bind('m-fetch-models', () => fetchProviderModels({ silent: false }));
 $('m-url').addEventListener('change', () => { modelListLoadedFor = ''; });
+$('m-key').addEventListener('focus', () => { $('m-key').readOnly = false; });
 $('m-key').addEventListener('change', () => { modelListLoadedFor = ''; });
+if ($('m-id-select')) $('m-id-select').style.width = '100%';
 $('model-form').onsubmit = e => run(e, async () => {
   const payload = {
     baseUrl: $('m-url').value.trim(),
