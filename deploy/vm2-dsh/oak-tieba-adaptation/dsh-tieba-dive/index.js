@@ -15,7 +15,8 @@ import { defineTool as hostDefineTool } from './lib/toolkit.mjs'
 import * as tieba from './lib/tieba.js'
 import { resolveNotificationTarget } from './lib/reply-target.mjs'
 import { readConfig, writeConfig, DEFAULTS, configFile } from './lib/config.mjs'
-import { freshState, writeState, audit, pruneSeen, today } from './lib/state.mjs'
+import { freshState, writeState, audit, replyAuditRows, pruneSeen, today } from './lib/state.mjs'
+import { orderBarsForPatrol, computeCooldown, classifyToolDenyCode } from './lib/rotation.mjs'
 import { readSchedule, writeSchedule } from './lib/schedule.mjs'
 import { appendDiary, readDiary, diaryStats, diaryFile } from './lib/diary.mjs'
 import { writeReport, readReport, listReports, reportsDir } from './lib/reports.mjs'
@@ -165,10 +166,20 @@ export function apply(ctx, config = {}) {
     return c
   }
 
+  // Per-process, per-round metadata only: never retain reply bodies or credentials here.
+  let roundDenies = {}
+  const replyTargets = new Map()
+
   // All manual, scheduled, owner and per-thread rounds use the same model mapping.
   const runModelRound = async (options) => {
     const cfg = cfgOf()
-    const active = freshState().round
+    const initialState = freshState()
+    const active = initialState.round
+    // Legacy closure-only fakes have no sending configuration or IO helpers.
+    const orderedBars = typeof orderBarsForPatrol === 'function'
+      ? orderBarsForPatrol(cfg.bars, initialState.barLastReplyAt, initialState.barOrderCursor) : (cfg.bars || [])
+    const withCounts = (barKw, item, from, until, before) => ({ bar: barKw, barKw, ...item,
+      ...(typeof barRoundCounts === 'function' ? barRoundCounts(barKw, from, until, before) : { sentCount: 0, deniedCount: 0, denyReason: '' }) })
     const startedAt = options.startedAt || active?.startedAt || Date.now()
     let mapping
     let result
@@ -176,23 +187,49 @@ export function apply(ctx, config = {}) {
       mapping = await prepareModelMapping({ ctx, profile: options.profile || cfg.headlessProfile,
         provider: cfg.replyProvider, model: cfg.replyModel, reasoningEffort: cfg.replyReasoningEffort })
       if (options.threadId || options.barKw) {
-        result = await runRound({ ...options, modelPatch: mapping.patchFile })
+        const from = Date.now()
+        const barKw = options.barKw || options.threadKw || ''
+        const before = typeof roundDenies !== 'undefined' ? Number(roundDenies[barKw]?.count || 0) : 0
+        const item = await runRound({ ...options, modelPatch: mapping.patchFile })
+        result = { ...item, barResults: [withCounts(barKw, item, from, Date.now(), before)] }
       } else {
         // Keep a separate durable context per bar, serially under this round's existing quota.
         const results = []
         const stopsRound = item => item.errorCode === 'INTERRUPTED' || item.timedOut || item.errorCode === 'ROUND_BUSY'
-        for (const barKw of cfg.bars || []) {
+        for (const barKw of orderedBars) {
+          const qNow = typeof quotaSnapshot === 'function' ? quotaSnapshot(cfg) : {}
+          const skipReason = cfg.autoReply && qNow.allowSend
+            ? (qNow.remainingToday <= 0 ? 'QUOTA_EXHAUSTED' : qNow.gapRemainingSec > 0 ? 'RATE_COOLDOWN' : '') : ''
+          if (skipReason) {
+            results.push({ bar: barKw, barKw, ok: true, skipped: true, skipReason,
+              ...(skipReason === 'RATE_COOLDOWN' ? { gapRemainingSec: qNow.gapRemainingSec } : {}),
+              sentCount: 0, deniedCount: 0, denyReason: skipReason })
+            if (skipReason === 'RATE_COOLDOWN') log(`全局冷却中（剩余 ${qNow.gapRemainingSec} 秒），本轮跳过 ${barKw}吧以节省轮次`)
+            continue
+          }
+          const from = Date.now()
+          const before = typeof roundDenies !== 'undefined' ? Number(roundDenies[barKw]?.count || 0) : 0
           const item = await runRound({ ...options, barKw, modelPatch: mapping.patchFile })
-          results.push({ barKw, ...item })
+          results.push(withCounts(barKw, item, from, Date.now(), before))
           if (stopsRound(item)) break
           if (item.errorCode === 'SESSION_LOCKED') {
             log(`${barKw}吧会话当前被占用（SESSION_LOCKED），已跳过本吧并继续巡逻其余吧`)
           }
         }
+        if (typeof writeState === 'function') {
+          const st = freshState()
+          st.barOrderCursor = Number(st.barOrderCursor || 0) + 1
+          writeState(st)
+        }
         // A round-wide stop takes precedence over an earlier per-bar lock failure.
         const failure = results.find(stopsRound) || results.find(item => !item.ok && item.errorCode !== 'SESSION_LOCKED') || results.find(item => !item.ok)
         result = failure || results.at(-1) || { ok: false, error: '没有可巡逻的吧' }
         result = { ...result, barResults: results }
+        if (results.length && results.every(item => item.skipReason === 'RATE_COOLDOWN')) {
+          const seconds = Math.max(...results.map(item => item.gapRemainingSec))
+          result = { ...result, ok: false, errorCode: 'RATE_COOLDOWN',
+            error: `全局发帖冷却中，还需等待 ${seconds} 秒，未启动重复轮次。` }
+        }
         const locked = results.filter(item => item.errorCode === 'SESSION_LOCKED')
         if (locked.length) {
           const succeeded = results.filter(item => item.ok).length
@@ -215,11 +252,17 @@ export function apply(ctx, config = {}) {
         result.error = modelMappingPublicError(error)
       }
     } finally { try { await mapping?.cleanup() } catch {} }
+    const deliveredFailures = (result.barResults || []).filter(item => !item.ok && item.sentCount > 0)
+    if (deliveredFailures.length) result.error = (result.error || publicRunError(result.errorCode, result.timedOut)) +
+      deliveredFailures.map(item => `（${item.barKw}吧已成功发出 ${item.sentCount} 条，请勿盲目重跑）`).join('')
     const lastRun = { roundId: options.roundId || active?.id || '', startedAt, finishedAt: Date.now(),
       ok: result.ok === true, code: result.code ?? -1, errorCode: result.errorCode || '',
       error: result.error || '', model: mapping?.selection || { provider: cfg.replyProvider, model: cfg.replyModel },
       ...(result.barResults ? { bars: result.barResults.map(item => ({ bar: item.barKw, ok: item.ok === true,
-        sessionId: item.sessionId || '', errorCode: item.errorCode || '', error: item.error || '' })) } : {}) }
+        sessionId: item.sessionId || '', errorCode: item.errorCode || '', error: item.error || '',
+        sentCount: item.sentCount || 0, deniedCount: item.deniedCount || 0, denyReason: item.denyReason || '',
+        ...(item.skipped ? { skipped: true, skipReason: item.skipReason,
+          ...(item.gapRemainingSec !== undefined ? { gapRemainingSec: item.gapRemainingSec } : {}) } : {}) })) } : {}) }
     try { writeLastRun(lastRun) } catch { log('无法保存最近轮次状态，请检查磁盘权限或空间') }
     if (!lastRun.ok) noteError('后台模型轮', lastRun.error)
     else if (lastError?.where === '后台模型轮') lastError = null
@@ -229,6 +272,7 @@ export function apply(ctx, config = {}) {
   /** 开一轮：重置本轮计数（每轮上限靠它硬拦） */
   const startRound = (trigger = 'manual') => {
     const st = freshState()
+    roundDenies = {}
     st.round = { id: Date.now(), startedAt: Date.now(), replies: 0, trigger }
     writeState(st)
     log(`开始一轮（${trigger === 'auto' ? '自动' : '手动'}）`)
@@ -268,7 +312,23 @@ export function apply(ctx, config = {}) {
     const wrapped = {
       ...spec,
       execute: async (...a) => {
-        try { return await spec.execute(...a) } catch (e) { noteError('工具 ' + spec.name, e); throw e }
+        const isReply = ['tieba_reply', 'tieba_reply_sub', 'tieba_reply_mention'].includes(spec.name)
+        const finish = value => {
+          if (!isReply || value?.ok !== false) return value
+          const reasonCode = value.reasonCode || classifyToolDenyCode(value.error)
+          const args = a[0] || {}
+          const kw = String(args.kw || replyTargets.get(String(args.postId || args.subId || '')) ||
+            freshState().replied?.[String(args.tid)]?.kw || '').trim()
+          const previous = roundDenies[kw]
+          roundDenies[kw] = { count: Number(previous?.count || 0) + 1, lastReason: reasonCode }
+          // Metadata only, also visible to the parent patrol across headless processes.
+          audit({ kind: 'reply-denied', kw, reasonCode })
+          return { ...value, reasonCode }
+        }
+        try { return finish(await spec.execute(...a)) } catch (e) {
+          if (isReply) return finish({ ok: false, error: String(e?.message || e) })
+          noteError('工具 ' + spec.name, e); throw e
+        }
       },
     }
     try { ctx.tools.register(hostDefineTool(wrapped)) } catch (e) {
@@ -305,7 +365,13 @@ export function apply(ctx, config = {}) {
     const remainingToday = allowSend && cfg.autoReply ? Math.max(0, effectiveLimit - usedToday) : 0
     const threadLimit = policy.threadReplyLimit !== undefined ? Number(policy.threadReplyLimit) : 3
     const followUpLimit = policy.followUpPerFloorLimit !== undefined ? Number(policy.followUpPerFloorLimit) : Number(cfg.followUpPerFloor ?? 3)
+    const cooldown = computeCooldown(cfg, st.lastReplyAt)
     return {
+      ...cooldown,
+      canReplyNow: allowSend && cfg.autoReply && remainingToday > 0 && cooldown.gapRemainingSec === 0,
+      remainingRound: Math.max(0, Number(cfg.replyPerRound || 1) - Number(st.round?.replies || 0)),
+      barLastReplyAt: { ...st.barLastReplyAt },
+      orderedBars: orderBarsForPatrol(cfg.bars, st.barLastReplyAt, st.barOrderCursor),
       allowSend,
       effectiveDailyLimit: effectiveLimit,
       usedToday,
@@ -321,6 +387,15 @@ export function apply(ctx, config = {}) {
     }
   }
 
+
+  const barRoundCounts = (kw, from, until, before = 0) => {
+    const rows = replyAuditRows({ includeDenies: true }).filter(row => row.kw === kw && row.at >= from && row.at <= until)
+    const denies = rows.filter(row => row.reasonCode)
+    const local = roundDenies[kw]
+    return { sentCount: rows.filter(row => !row.reasonCode).length,
+      deniedCount: Math.max(denies.length, Number(local?.count || 0) - before),
+      denyReason: denies.at(-1)?.reasonCode || (Number(local?.count || 0) > before ? local.lastReason : '') }
+  }
 
   if (typeof ctx.settings?.register === 'function' && Config) {
     try { ctx.settings.register('tieba-duty', Config, { base: {}, applies: 'live' }) } catch (e) {
@@ -1243,6 +1318,7 @@ export function apply(ctx, config = {}) {
         if (now / 1000 - a.time > cfg.mentionMaxAgeMin * 60) return false
         return true
       }).map((a) => {
+        replyTargets.set(String(a.pid), a.fname)
         const isOwner = tieba.isTiebaOwner(a.replyer, cfg.ownerIds)
         const floorKey = `${a.tid}:${a.quotePid || a.pid}`
         const used = Number((st.floorFollowUps || {})[floorKey] || 0)
@@ -1280,6 +1356,7 @@ export function apply(ctx, config = {}) {
         if (now / 1000 - a.time > cfg.mentionMaxAgeMin * 60) return false
         return true
       }).map((a) => {
+        replyTargets.set(String(a.pid), a.fname)
         const isOwner = tieba.isTiebaOwner(a.replyer, cfg.ownerIds)
         const targetPid = a.quotePid || a.pid
         const floorKey = `${a.tid}:${targetPid}`
@@ -1336,6 +1413,7 @@ export function apply(ctx, config = {}) {
       let target
       try { target = await resolveNotificationTarget(at, tieba) }
       catch (error) { return json({ ok: false, error: error.message }) }
+      replyTargets.set(String(args.postId), at.fname)
       const floorKey = `${at.tid}:${target.quoteId}`
       const isOwner = tieba.isTiebaOwner(at.replyer, cfg.ownerIds)
       const maxLen = isOwner ? 500 : 300
@@ -1698,7 +1776,10 @@ export function apply(ctx, config = {}) {
       }
       if (r.ok) {
         st.replies += 1
-        st.lastReplyAt = Date.now()
+        const now = Date.now()
+        st.lastReplyAt = now
+        st.barLastReplyAt = st.barLastReplyAt || {}
+        st.barLastReplyAt[args.kw] = now
         if (st.round) st.round.replies = (Number(st.round.replies) || 0) + 1
         st.seen[`reply:${args.tid}`] = Date.now()
         st.replied = st.replied || {}

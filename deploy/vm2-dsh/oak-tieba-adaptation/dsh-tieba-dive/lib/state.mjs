@@ -11,6 +11,22 @@ export const auditFile = () => path.join(homeDir(), 'audit.jsonl')
 import { localToday } from './time.mjs'
 export const today = () => localToday()
 
+/** Read-only audit projection; a damaged line never hides later valid records. */
+export function replyAuditRows({ includeDenies = false } = {}) {
+  let lines
+  try { lines = fs.readFileSync(auditFile(), 'utf8').split(/\r?\n/) } catch { return [] }
+  return lines.flatMap(line => {
+    try {
+      const row = JSON.parse(line)
+      const at = typeof row.at === 'number' ? row.at : Date.parse(row.at)
+      const sent = row.kind === 'reply' && row.result?.ok === true
+      const denied = includeDenies && row.kind === 'reply-denied'
+      return (sent || denied) && row.kw && Number.isFinite(at)
+        ? [{ kw: row.kw, at, ...(denied ? { reasonCode: row.reasonCode } : {}) }] : []
+    } catch { return [] }
+  })
+}
+
 export function readState() {
   try {
     const s = JSON.parse(fs.readFileSync(stateFile(), 'utf8'))
@@ -23,6 +39,8 @@ export function readState() {
       subReplied: s.subReplied || {},     // { subId: timestamp } 已回过的楼中楼评论 ID
       floorFollowUps: s.floorFollowUps || {}, // { 'tid:pid': count } 每帖每楼累计追问次数（不占当天主楼限额）
       lastReplyAt: Number(s.lastReplyAt) || 0,
+      barLastReplyAt: s.barLastReplyAt && typeof s.barLastReplyAt === 'object' && !Array.isArray(s.barLastReplyAt) ? s.barLastReplyAt : {},
+      barOrderCursor: Number(s.barOrderCursor) || 0,
       signed: s.signed || {},   // { 吧名: 'YYYY-MM-DD' }
       seen: s.seen || {},       // { 帖子id: 时间戳 }
       replied: s.replied || {}, // { 帖子id: { kw, at, content } } —— 自己回过的，方便回读楼中楼
@@ -31,7 +49,7 @@ export function readState() {
       newThreads: s.newThreads || { date: '', count: 0 },
     }
   } catch {
-    return { date: today(), replies: 0, subReplies: 0, mentionReplies: 0, mentionReplied: {}, subReplied: {}, floorFollowUps: {}, lastReplyAt: 0, signed: {}, seen: {}, replied: {}, round: null, imagesToday: { date: '', count: 0, byId: {} }, newThreads: { date: '', count: 0 } }
+    return { date: today(), replies: 0, subReplies: 0, mentionReplies: 0, mentionReplied: {}, subReplied: {}, floorFollowUps: {}, lastReplyAt: 0, barLastReplyAt: {}, barOrderCursor: 0, signed: {}, seen: {}, replied: {}, round: null, imagesToday: { date: '', count: 0, byId: {} }, newThreads: { date: '', count: 0 } }
   }
 }
 
@@ -43,6 +61,9 @@ export function writeState(s) {
 /** 每天零点（按日期字符串）自动把当日计数清零 */
 export function freshState() {
   const s = readState()
+  if (!Object.keys(s.barLastReplyAt).length) {
+    for (const row of replyAuditRows()) s.barLastReplyAt[row.kw] = Math.max(Number(s.barLastReplyAt[row.kw] || 0), row.at)
+  }
   if (s.date !== today()) {
     s.date = today()
     s.replies = 0

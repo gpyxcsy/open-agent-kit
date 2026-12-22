@@ -20,6 +20,40 @@ export const DEFENSIVE_PHRASES = Object.freeze([
   '作为AI', '作为助手', '希望对你有帮助', '如有疑问',
 ]);
 
+export function classifyDenialCode(reason) {
+  const text = String(reason || '');
+  const explicit = text.match(/\b(STYLE_REJECTED|RATE_COOLDOWN|QUOTA_EXHAUSTED|UNAUTHORIZED|THREAD_LIMIT|DUPLICATE_THREAD|SECURITY_BLOCKED)\b/);
+  if (explicit) return explicit[1];
+  if (/冷却|太快|再等|cooldown/i.test(text)) return 'RATE_COOLDOWN';
+  if (/同帖.*(?:上限|已回复)|此楼.*已回复|本楼追问额度/.test(text)) return 'THREAD_LIMIT';
+  if (/已经回过|已回过|重复回复/.test(text)) return 'DUPLICATE_THREAD';
+  if (/每日主楼总回复|额度.*(?:用完|已满)|每日.*上限/.test(text)) return 'QUOTA_EXHAUSTED';
+  if (/尚未授权|未授权|confirm|白名单|未开启|关着/.test(text)) return 'UNAUTHORIZED';
+  if (/泄露|密钥|密码|令牌|凭据|内网|外链|系统、文件|门禁|状态.*(?:损坏|无效)|真实.*tid|无法确认/.test(text)) return 'SECURITY_BLOCKED';
+  if (/正文|纯文本|Markdown|HTML|超过.*字|防御性|客服|第一段|开头|八股|字句|出处|证据编号|分段|换行|公开回复禁止/.test(text)) return 'STYLE_REJECTED';
+  return 'DENIED';
+}
+
+// Strip only validated single title marks for punctuation checking; never alter sent text.
+function titlePunctuationDraft(body) {
+  return body.split('\n').map(line => {
+    const tail = /^E[1-9]\d*\s*——\s*/.test(line);
+    let doubleDepth = 0, singleDepth = 0, valid = true, output = '';
+    for (const char of line) {
+      if (char === '《') { if (singleDepth) valid = false; doubleDepth++; }
+      if (char === '》') { if (singleDepth || !doubleDepth) valid = false; doubleDepth--; }
+      if (char === '〈') {
+        if (singleDepth || (!doubleDepth && (!tail || /[《》]/u.test(line)))) valid = false;
+        singleDepth++;
+      } else if (char === '〉') {
+        if (singleDepth !== 1) valid = false;
+        singleDepth--;
+      } else output += char;
+    }
+    return valid && singleDepth === 0 && doubleDepth === 0 ? output : line;
+  }).join('\n');
+}
+
 export function denial(name, input, allowSend = process.env.OAK_TIEBA_ALLOW_SEND === '1') {
   if (typeof name !== 'string' || (!name.startsWith('tieba_') && !MEMORY.has(name)))
     return '本实例仅允许贴吧工具与五个 OAK 哲学/贴吧记忆工具，禁止系统、文件和网页工具。';
@@ -88,7 +122,7 @@ function contentDenial(name, input, cfg, { strictPunctuation = true, isOwner = f
     if (new Set(tailIds).size !== tailIds.length) return '末尾出处编号存在重复，请合并或重新编号后重试。';
     if (inlineTags.some(tag => !sourceTags.some(m => m[1] === tag))) return '正文证据编号缺少对应的详细出处，请补齐对应的出处段落。';
     if (sourceTags.some(m => !inlineTags.includes(m[1]))) return '末尾出处没有对应正文证据编号。';
-    if (sourceTags.some(m => !/《[^》]+》/.test(m[2]) || !m[2].replace(/《[^》]+》/g, '').replace(/[，。、·\-－–（）()\s]/g, ''))) return '出处过于简略，请写明真实作者和完整书名，章节卷次版本页码有则补齐，不得编造。';
+    if (sourceTags.some(m => !/(?:《[^》]+》|〈[^〈〉]+〉)/u.test(m[2]) || !m[2].replace(/《[^》]+》|〈[^〈〉]+〉/gu, '').replace(/[，。、·\-－–（）()\s]/g, ''))) return '出处过于简略，请写明真实作者和完整书名，章节卷次版本页码有则补齐，不得编造。';
   }
   // Reject long single-block walls of text on main replies (>220 chars without any newline)
   if (name === 'tieba_reply' && [...body].length > 220 && !body.includes('\n')) {
@@ -97,7 +131,7 @@ function contentDenial(name, input, cfg, { strictPunctuation = true, isOwner = f
   // Mandatory output contract, independent of the legacy strictPunctuation switch.
   // Only draft content is checked. Recipient protocol is added later by the Tieba transport.
   // Allow page-range hyphens (－/-/–) inside `E1 —— ...` citation tail lines only.
-  const punctuationDraft = body
+  const punctuationDraft = titlePunctuationDraft(body)
     .replace(/^E[1-9]\d*\s*——\s*([^\r\n]+)$/gm, (_line, src) => src.replace(/[-－–]/g, ''))
     .replace(/\[E[1-9]\d*\]/g, '');
   if (/[^\p{L}\p{N} ，。、·~～《》（）()\r\n]/u.test(punctuationDraft)) {

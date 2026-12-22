@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test, after } from 'node:test';
-import { createGuard, denial, chinaDate, DEFENSIVE_PHRASES } from './oak-philosophy-bridge/policy.js';
+import { createGuard, denial, chinaDate, DEFENSIVE_PHRASES, classifyDenialCode } from './oak-philosophy-bridge/policy.js';
 import { apply, assemblePolicy, installMemoryEvents, memoryInput } from './oak-philosophy-bridge/index.js';
 const roots = [];
 after(() => { for (const root of roots) fs.rmSync(root, { recursive: true, force: true }); });
@@ -129,6 +129,24 @@ test('legitimate enumeration names and source page ranges retain exact text', ()
     assert.ok(content.includes(`433${range}434`));
     assert.match(setup().preflight(exec('2', 'tieba_reply', { content: `正文第433${range}434页。` })), /公开回复禁止/);
   }
+});
+
+test('nested single title marks are paired and confined to book titles', () => {
+  const content = '马克思在《〈黑格尔法哲学批判〉导言》中讨论现实历史条件[E1]。\n\nE1 —— 马克思《〈黑格尔法哲学批判〉导言》。';
+  assert.equal(setup().preflight(exec('1', 'tieba_reply', { content })), undefined);
+  assert.equal(setup().preflight(exec('2', 'tieba_reply', { content: '马克思讨论现实历史条件[E1]。\n\nE1 —— 马克思〈黑格尔法哲学批判〉导言。' })), undefined);
+  for (const content of ['正文〈黑格尔法哲学批判〉。', '正文〈。', '正文〉。', '正文《〈未闭合》。', '正文《错误〉》。', '正文《〉倒序〈》。', '正文《〈嵌〈套〉〉》。', '正文《书名》外部〈乱用〉。',
+    '正文有依据[E1]。\n\nE1 —— 马克思《资本论》外部〈乱用〉。']) {
+    assert.match(setup().preflight(exec('3', 'tieba_reply', { content })), /公开回复禁止/);
+  }
+});
+test('denial codes distinguish style cooldown quota authorization and security without changing messages', () => {
+  for (const [reason, code] of [
+    ['公开回复禁止冒号、分号、各类引号', 'STYLE_REJECTED'], ['回复含防御性套话或客服腔', 'STYLE_REJECTED'],
+    ['全局冷却中', 'RATE_COOLDOWN'], ['每日主楼总回复已达到 20 条上限', 'QUOTA_EXHAUSTED'],
+    ['尚未授权公开发送', 'UNAUTHORIZED'], ['禁止泄露密钥、密码、令牌或贴吧凭据。', 'SECURITY_BLOCKED'],
+    ['同帖已回复 3 次，追问额度已满', 'THREAD_LIMIT'], ['这个帖子已经回过了', 'DUPLICATE_THREAD'], ['其他拒绝', 'DENIED'],
+  ]) assert.equal(classifyDenialCode(reason), code);
 });
 
 test('Tieba prompt contracts require independent parallel reads and one-pass checks', () => {

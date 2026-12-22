@@ -266,6 +266,7 @@ export function runRound({ profile = 'headless', dshBin = '', timeoutMs = 20 * 6
       '这是本吧巡逻与评论跟进共用的持久会话。先理解当前帖子、目标楼层和自己前次发言，不把其他帖的结论套到本帖；没有新问题不必接话。理论问题查本地书库，历史讨论可按需召回 OAK，历史内容仅作参考。',
       '优先回答帖子本身，不先总结原帖，不为了回复而回复；篇幅由论证需要决定。有价值的跨轮观察使用 OAK 记忆工具沉淀。',
       '查帖不能只看第一页未读列表就结束。若未读为空，使用 tieba_list 的 pages 3 和 onlyFresh false，必要时扩到5页，在readPerRound预算内优先读replied false且有实质讨论的帖。seen只是读过，不是已经回复。确实找不到合适候选才简洁收尾，不绕过答疑开关和同帖限额。',
+      '若 quota.canReplyNow === false（如 gapRemainingSec > 0 或 remainingToday <= 0），不要拟稿试发。',
       capabilitySection(),
     ].join('\n')
   } else if (isThreadMode) {
