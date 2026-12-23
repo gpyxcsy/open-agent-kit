@@ -24,9 +24,9 @@ Open Agent Kit 将 **统一 API 调度网关（`:8000` OpenAPI / 分级限流 / 
 | :--- | :--- | :--- |
 | **唯一 API 调度网关** | `oak-prod-gateway-1 (:8000)`：OpenAPI `/docs`、`GATEWAY_API_TOKEN` 鉴权、`/mcp/public` 强剥离私密头、普通 `1 MiB` / 上传 `128 MiB` 分级限流、保留外部 `Host` 与多值 `Set-Cookie` | [oak_gateway/app.py](oak_gateway/app.py) |
 | **统一 Profile 化全量 Docker** | 一份 Compose 覆盖全部 14 个服务：默认 5 核心（`gateway`/`admin-panel`/`mcp-core`/`memory-engine`/`maintenance`），可选 `--profile vector/qq/tieba/portal` | [deploy/compose/docker-compose.yml](deploy/compose/docker-compose.yml) |
-| **统一提炼与防重防污染** | QQ / 贴吧 / 飞书共用 `UNIFIED_EXTRACT_SYSTEM` + `extract_memories_from_timeline()`；近义 **`bigram Jaccard >= 0.72`** `NOOP` 合并；三端统一剥离 `Intent and Constraints` / `Primary Request and Intent` / `Current State` 压缩模板 | [mcp_hub/channel_memory.py](mcp_hub/channel_memory.py)、[mcp_hub/mem0_adapter.py](mcp_hub/mem0_adapter.py) |
-| **抗滚雪球召回 + 贴吧吧友记忆** | 排序 **`0.95 × 相关性 + 0.05 × FSRS 保留分`**；弱命中（`< 0.55`）不强化；置顶走 `resident_rows` 稳定带出；贴吧新增 `tieba_user_notes` + 只读工具 `tieba_user_history` | [mcp_hub/rag_mem_service.py](mcp_hub/rag_mem_service.py)、[deploy/vm2-dsh/oak-tieba/mem_service.py](deploy/vm2-dsh/oak-tieba/mem_service.py) |
-| **统一 DSH 压缩 v4 与后台面板** | `/channels` 一处配置同步 8 份 DSH YAML（`25% / 8% / 4096 / vibeai / gpt-6.2-sol`）；原生下拉拉取厂商 `/models`；`/memory-studio` 支持创建/访问时间排序 | [admin_panel/channel_hub.py](admin_panel/channel_hub.py)、[admin_panel/static/memory_studio.html](admin_panel/static/memory_studio.html) |
+| **统一提炼与防重防污染** | QQ / 贴吧 / 飞书共用 `UNIFIED_EXTRACT_SYSTEM` + `extract_memories_from_timeline()`；**自动压缩摘要同样先剥模板再走 AI 提炼**（空提炼丢弃）；近义 **`bigram Jaccard >= 0.72`** `NOOP` 合并；逐行状态机剥离 `Intent and Constraints` / `Primary Request and Intent` / `Current State` / `Next Action` / `Next Steps`；`memory_remember` 对 `tieba_forum` 拦截规则复读 | [mcp_hub/channel_memory.py](mcp_hub/channel_memory.py)、[mcp_hub/mem0_adapter.py](mcp_hub/mem0_adapter.py) |
+| **抗滚雪球召回 + 贴吧吧友记忆** | 排序 **`0.95 × 相关性 + 0.05 × FSRS 保留分`**；弱命中（`< 0.55`）不强化；置顶走 `resident_rows` 稳定带出；贴吧新增 `tieba_user_notes` + `tieba_user_history`、`maxThreadAgeDays` 防挖坟、手动「跳过冷却立即跑」、`SESSION_LOCKED` 临时会话回退与单轮读帖预算 | [mcp_hub/rag_mem_service.py](mcp_hub/rag_mem_service.py)、[deploy/vm2-dsh/oak-tieba/mem_service.py](deploy/vm2-dsh/oak-tieba/mem_service.py) |
+| **统一 DSH 压缩 v4 与后台面板** | `/channels` 一处配置同步 8 份 DSH YAML（`25% / 8% / 4096 / vibeai / gpt-6.2-sol`）；原生下拉拉取厂商 `/models`；`/memory-studio` 支持创建/访问时间排序并修复第 6 名及以后所有者切换 | [admin_panel/channel_hub.py](admin_panel/channel_hub.py)、[admin_panel/static/memory_studio.html](admin_panel/static/memory_studio.html) |
 
 ---
 

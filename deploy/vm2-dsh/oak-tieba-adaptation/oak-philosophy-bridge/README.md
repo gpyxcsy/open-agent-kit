@@ -1,6 +1,6 @@
 # 贴吧哲学与独立记忆连接
 
-> **2026-12-23 最新更新**：上游代理 `oak-tieba-mem`（`:8075`）现已改为经 **`http://127.0.0.1:8000/mcp/philosophy`（`oak-prod-gateway-1`）** 访问哲学专库与 `tieba_forum` 长期记忆；定时 AI 提炼已统一复用 `mcp_hub.channel_memory` 的 `UNIFIED_EXTRACT_SYSTEM` + `extract_memories_from_timeline`（`deep=False` 严禁置顶）；贴吧巡逻已上线公平轮转、冷却前置跳过、nested `〈〉` 书名号放行与结构化拒绝码；DSH 上下文压缩由 OAK `/channels` 统一控制并已升级 v4 补丁。详见 [docs/PRODUCTION_PIPELINE_AND_ARCHITECTURE.md](../../../../docs/PRODUCTION_PIPELINE_AND_ARCHITECTURE.md)。
+> **2026-12-23 最新更新（Git `main`：`2b4ab93`）**：上游代理 `oak-tieba-mem`（`:8075`）经 **`http://127.0.0.1:8000/mcp/philosophy`（`oak-prod-gateway-1`）** 访问哲学专库与 `tieba_forum` 长期记忆；定时 AI 提炼与 **`compaction/summary` 压缩归档** 统一复用 `mcp_hub.channel_memory` 的逐行状态机 `strip_compaction_template()`、`is_tieba_rule_or_ops_noise()` 与 `UNIFIED_EXTRACT_SYSTEM` + `extract_memories_from_timeline`（空提炼丢弃、`deep=False` 严禁置顶）；新增隔离表 `tieba_user_notes` 与只读工具 **`tieba_user_history`**（按 UID 辨识吧友历史发言）；贴吧插件已上线公平轮转、冷却前置跳过、nested `〈〉` 书名号、**`@`/楼中楼关闭自动跳过**、**手动「跳过冷却立即跑」**、**`SESSION_LOCKED` 一次性临时会话回退**、**`maxThreadAgeDays`（默认 `14` 天）防挖坟**、单轮读帖预算与配置缓存、2×2 对称设置页及去重报错框。详见 [docs/PRODUCTION_PIPELINE_AND_ARCHITECTURE.md](../../../../docs/PRODUCTION_PIPELINE_AND_ARCHITECTURE.md)。
 
 本包是 dsh-tieba-dive 的独立适配层。标准 MCP stdio 门面默认连接 `http://127.0.0.1:8075/mcp`，可用 `OAK_TIEBA_MCP_URL` 覆盖；启动不连接上游。仅暴露 ping、smart_rag_query、memory_recall、memory_remember、distill_and_promote，所有参数严格白名单，禁止 requested_user_id。上游专用代理负责固定 tieba_forum 身份及长期记忆隔离。
 

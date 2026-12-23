@@ -130,7 +130,8 @@ sudo docker compose -p oak-prod \
 ### 安全边界提醒
 - 生产密钥（`.env.prod`、`gateway.token`、`/etc/open-agent-kit/docker-secrets/vibeai.key`、`tieba-gateway.env`）均严控最小权限，绝不入库 Git。
 - 网页端「重启服务」按钮因容器隔离已设为禁用（`OAK_SYSTEM_CONTROL_ENABLED=0`），防止将宿主机 `systemctl` / `docker.sock` 暴露给容器；如后续需要网页一键重启，应在宿主机侧另建白名单受限代理（如 `oak-control`）通过 Unix socket 仅允许重启固定服务列表。
-- **2026-12-23 最新状态补充**：
+- **2026-12-23 最新状态补充（Git `main`：`2b4ab93`）**：
   - **统一 Profile 化全量编排**：见 [deploy/compose/README.md](../deploy/compose/README.md) 与 [deploy/compose/docker-compose.yml](../deploy/compose/docker-compose.yml)（默认 5 核心容器，可选 `--profile vector/qq/tieba/portal`，不需 SSH 免密、无 Master 节点）。
-  - **记忆质量与防重**：已升级 `bigram Jaccard >= 0.72` 近义 `NOOP` 去重、三端剥离 `Intent and Constraints` / `Primary Request and Intent` / `Current State` 压缩模板、防滚雪球 `0.95 × 相关性 + 0.05 × FSRS` 排序与 `touch_min_score = 0.55`、以及贴吧 `tieba_user_notes` / `tieba_user_history` 吧友历史发言辨识。
-  - **云端飞书（`103.121.92.31`）**：已同步升级统一提炼内核、近义防重、模板剥离与防滚雪球召回（维持原 systemd + 5 Docker 数据底座形态）。
+  - **记忆质量、防重与压缩 AI 提炼闭环**：已升级 `bigram Jaccard >= 0.72` 近义 `NOOP` 去重；统一逐行状态机 `strip_compaction_template()`（剥离 `Intent and Constraints` / `Primary Request and Intent` / `Current State` / `Next Action` / `Next Steps`）；QQ / 贴吧 / 飞书三端 `compaction/summary` 均已统一走 AI 提炼（空提炼直接丢弃）；`memory_remember` 对 `tieba_forum` 拦截规则/额度复读；防滚雪球 **`0.95 × 相关性 + 0.05 × FSRS`** 排序与 `touch_min_score = 0.55`（现网 `mem_recall_min_score=0.38`、`mem_cooldown_hours=48`）；`/memory-studio` 支持时间排序并修复第 6 名及以后所有者切换。
+  - **贴吧运行时稳定性与省卡**：新增 `tieba_user_notes` / `tieba_user_history` 吧友历史发言辨识；`@`/楼中楼关闭时 3 层跳过防空跑；手动「跳过冷却立即跑」+ `SESSION_LOCKED` 启动前一次性临时会话回退（不改 `sessions.json`）；`maxThreadAgeDays`（默认 `14` 天）防挖坟；单轮 `tieba_thread` 读帖预算与配置缓存；短冷却允许一轮多回；`client.js` 2×2 对称设置页与去重报错框。
+  - **监控与云端飞书**：VM135 `oak-watchdog.service` 已更新监控 4 容器（`127.0.0.1:8000/healthz` + `docker` + `caddy` + `authelia`）；云端飞书（`103.121.92.31`）已同步升级统一提炼内核、近义防重、逐行模板剥离、压缩 AI 提炼与防滚雪球召回（维持原 systemd + 5 Docker 数据底座形态）。

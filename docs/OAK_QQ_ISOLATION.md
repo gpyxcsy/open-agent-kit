@@ -1,6 +1,6 @@
 # OAK 与 QQ 插件分离
 
-> **2026-12-23 更新提示**：`oak-qq.service` 现已改为统一经 **`http://127.0.0.1:8000`（`oak-prod-gateway-1`）** 访问哲学专库/记忆（`/mcp/philosophy`）、ACL 桥接（`/api/acl/*`）与统一记忆提炼（`/v1/memory/extract` → `UNIFIED_EXTRACT_SYSTEM`）；`admin-panel` 容器通过 `/run:/host-run` 挂载访问 `/host-run/oak-qq/admin.sock`（支持 `oak-qq` 重启不失联）。详见 [PRODUCTION_PIPELINE_AND_ARCHITECTURE.md](PRODUCTION_PIPELINE_AND_ARCHITECTURE.md)。
+> **2026-12-23 更新提示（Git `main`：`2b4ab93`）**：`oak-qq.service` 现已统一经 **`http://127.0.0.1:8000`（`oak-prod-gateway-1`）** 访问哲学专库/记忆（`/mcp/philosophy`）、ACL 桥接（`/api/acl/*`）与统一记忆提炼（`/v1/memory/extract` → `UNIFIED_EXTRACT_SYSTEM`）；`compaction/summary` 现已改为先经逐行状态机 `stripCompactionTemplate()` 剥离模板（`Intent and Constraints` / `Primary Request and Intent` / `Current State` / `Next Action` / `Next Steps`），再统一走 `api.extractMemories` AI 提炼（空提炼不写入 `zone='context'`）；QQ 端仍严格隔离，不可读取贴吧 `tieba_forum` 记忆或 `tieba_user_notes`。`admin-panel` 容器通过 `/run:/host-run` 挂载访问 `/host-run/oak-qq/admin.sock`。详见 [PRODUCTION_PIPELINE_AND_ARCHITECTURE.md](PRODUCTION_PIPELINE_AND_ARCHITECTURE.md)。
 
 OAK 的记忆、人物档案、提炼队列、模式状态、人设和历史归档由独立 `oak-qq.service` 管理。Aurabot 只加载约两百行的无持久化接口代码，负责转发已核验的消息、会话信息、命令和工具调用。
 

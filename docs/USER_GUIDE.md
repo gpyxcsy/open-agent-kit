@@ -3,7 +3,8 @@
 > **2026-12-23 更新提示**：
 > - 最新生产架构与数据链路请参阅 [PRODUCTION_PIPELINE_AND_ARCHITECTURE.md](PRODUCTION_PIPELINE_AND_ARCHITECTURE.md)。
 > - `/channels` 现已升级为 **统一 DSH 会话压缩与归档设置**（支持 `thresholdRatio`、`retainRatio`、`maxTokens`、`summarizationProvider`、`summarizationModel` 与 8 份绑定 YAML 自动同步）；独立提炼模型卡片新增 **原生下拉拉取厂商 `/models` 列表**，并已统一收口 QQ / 贴吧 / 飞书至 `UNIFIED_EXTRACT_SYSTEM`；在容器部署下（`OAK_SYSTEM_CONTROL_ENABLED=0`），网页端服务重启按钮已设为禁用并提示改用宿主机命令重启。
-> - `/memory-studio` 新增 **创建/访问时间排序**（`created_desc` / `created_asc` / `recent` / `access_asc`）与创建日期提示；召回排序升级为 **`0.95 × 相关性 + 0.05 × FSRS`**（弱命中 `< 0.55` 不强化，置顶走 `resident_rows` 稳定带出）；写入前新增 **`bigram Jaccard >= 0.72` 近义 `NOOP` 去重** 与压缩模板自动剥离。
+> - `/memory-studio` 新增 **创建/访问时间排序**（`created_desc` / `created_asc` / `recent` / `access_asc`）与创建日期提示，并修复 **「全部目录」中第 6 名及以后所有者点「查看此范围」无法切换** 的 Bug；召回排序升级为 **`0.95 × 相关性 + 0.05 × FSRS`**（弱命中 `< 0.55` 不强化，置顶走 `resident_rows` 稳定带出）；写入前新增 **`bigram Jaccard >= 0.72` 近义 `NOOP` 去重**、逐行状态机压缩模板剥离，且 **QQ / 贴吧 / 飞书三端自动压缩摘要均已统一走 AI 提炼**（空提炼直接丢弃）。
+> - **贴吧控制台升级**：新增 **「跳过冷却立即跑」** 按钮（仅手动有效，仍受运行锁与每日上限保护）、`SESSION_LOCKED` 临时会话自动回退（Web 页签占锁不再阻断巡逻）、**「仅回复 N 天内新帖」**（`maxThreadAgeDays`，默认 `14`，`0=不限`）、单轮读帖预算与配置缓存防烧卡，以及 **2×2 对称卡片布局**。
 > - **统一 Profile 化全量 Docker 编排** 见 [deploy/compose/README.md](../deploy/compose/README.md)。
 
 本手册面向 **系统管理员、日常使用者与渠道接入开发者**，详细说明 OAK 三大 Web 控制台、记忆半衰期与策略调优、Linux 式权限控制（Web + QQ 对话指令）、多端接入以及常见故障排查。

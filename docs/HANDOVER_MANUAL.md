@@ -1,6 +1,23 @@
 # Open Agent Kit 工程交接手册
 
-> **2026-12-23 最新生产更新**：VM135 核心后端已从旧的 4 个 systemd 进程（`oak-mcp`、`oak-mcp-public`、`oak-mcp-philosophy`、`oak-admin`）无缝切换为 **4 容器分布式 Docker `oak-prod` + 统一 API 网关 `gateway:8000`**（见 [PRODUCTION_PIPELINE_AND_ARCHITECTURE.md](PRODUCTION_PIPELINE_AND_ARCHITECTURE.md) 与 [docker-compose.prod.yml](../deploy/vm2-dsh/docker-compose.prod.yml)）；`oak-qq` 与 `oak-tieba-mem` 现已统一经 `gateway:8000` 访问，管理员后台通过挂载 `/run:/host-run` 读取双通道 Unix socket。本文保留原双 VM 细节、故障域与回滚基线供参考。
+> **2026-12-23 最新生产更新（Git `main`：`2b4ab93`）**：
+> 1. **核心 4 容器 + 统一网关**：VM135 核心后端已从旧的 4 个 systemd 进程（`oak-mcp`、`oak-mcp-public`、`oak-mcp-philosophy`、`oak-admin`）切换为 **4 容器分布式 Docker `oak-prod` + 统一 API 网关 `gateway:8000`**（见 [PRODUCTION_PIPELINE_AND_ARCHITECTURE.md](PRODUCTION_PIPELINE_AND_ARCHITECTURE.md) 与 [docker-compose.prod.yml](../deploy/vm2-dsh/docker-compose.prod.yml)）；`oak-qq` 与 `oak-tieba-mem` 均经 `gateway:8000` 访问，后台经 `/run:/host-run` 读取双通道 Unix socket；`oak-watchdog.service` 已同步改为监控 `oak-dsh,oak-qq,oak-tieba,oak-tieba-mem,docker,caddy,authelia` 并探活 `127.0.0.1:8000/healthz`（原备份 `/etc/systemd/system/oak-watchdog.service.bak-20261223`）。
+> 2. **统一 Profile 化全量编排**：新增 [deploy/compose/README.md](../deploy/compose/README.md)（默认 5 核心容器：`gateway` / `admin-panel` / `mcp-core` / `memory-engine` / `maintenance`，可选 `--profile vector/qq/tieba/portal`，免 SSH 免密、无 Master 节点，单机/跨机共用一套编排）。
+> 3. **三端记忆质量、防重与统一压缩提炼**：
+>    - `mcp_hub/channel_memory.py` 新增唯一权威逐行状态机 `strip_compaction_template()` 与 `is_tieba_rule_or_ops_noise()`（剥离 `Intent and Constraints`、`Primary Request and Intent`、`Current State`、`Next Action`、`Next Steps`）；
+>    - QQ / 贴吧 / 飞书三端 `compaction/summary` 统一先剥模板再走 AI 提炼（`extract_memories_from_timeline` / `extractMemories`），空提炼直接丢弃不写入 `zone='context'`；
+>    - `mcp_hub/rag_mem_service.py` 召回权重改为 **`0.95 × 相似度 + 0.05 × FSRS`**（弱命中 `< 0.55` 不强化，置顶走 `resident_rows`；两端现网热调 `mem_recall_min_score=0.38`、`mem_cooldown_hours=48`），`distill_and_promote(zone='context')` 拒收纯模板，`memory_remember` 对 `tieba_forum` 拒收规则/额度复读；
+>    - `mcp_hub/mem0_adapter.py` 升级近义去重：数字/字面量与极性一致时，`score >= 0.78` 或 **`bigram Jaccard >= 0.72`** 直接 `NOOP` 合并；
+>    - `/memory-studio` 新增创建/访问时间排序（`created_desc`/`created_asc`/`recent`/`access_asc`）并修复第 6 名及以后所有者点「查看此范围」无法切换的 Bug。
+> 4. **贴吧稳定性、吧友识别与防烧卡改造**：
+>    - `tieba_history.sqlite` 新增隔离表 `tieba_user_notes` + loopback `/user-observe` & `/user-history` + 只读工具 `tieba_user_history`（自动沉淀吧友 UID 与实质发言）；
+>    - 修复 `@`/楼中楼关闭时模型误调用导致空跑（3 层防护）；
+>    - 新增手动 **「跳过冷却立即跑」**（仅 `trigger='manual'` 生效，仍受 `ROUND_BUSY` 单轮锁与每日上限保护）、`SESSION_LOCKED` **启动前自动回退一次性临时会话**（不改 `sessions.json`、继承 `ignoreCooldown`、仅锁错误重试防烧卡）；
+>    - 新增 **`maxThreadAgeDays`**（默认 `14` 天，`0=不限`）过滤老坟帖、单轮 `tieba_thread` 读帖预算硬上限（`readPerRound`）、`tieba_settings`/`tieba_persona` 单轮缓存、短冷却允许一轮多回；
+>    - 设置页 `client.js` 修复 401/302/HTML 轮询提示、重整 2×2 对称卡片布局并去重重复错误红框。
+> 5. **云端飞书（`103.121.92.31`）**：已同步升级统一提炼内核、近义防重、逐行模板剥离、压缩 AI 提炼与防滚雪球召回（`oak-feishu-mem`、`oak-admin`、`oak-mcp`、`oak-mcp-public`、`oak-dsh`、`caddy`、`authelia` 全 `active`，5 个 Docker 数据容器 `healthy`）。
+>
+> 本文下文保留原双 VM 细节、故障域与回滚基线供参考。
 
 适用于接管 QQ 哲学机器人、双 VM 检索与记忆服务、管理控制台和生产发布的工程师。独立运行的 SQLite 体验环境见 [项目首页](../README.md#本地启动--quick-start)。门户部署细节见 [部署与技术架构指南](DEPLOYMENT_AND_TECH_GUIDE.md)，QQ 和 DSH 预设入口见 [哲学机器人部署与语料运维](PHILOSOPHY_BOT_GUIDE.md)。
 

@@ -1,6 +1,6 @@
 # 架构与数据边界
 
-> **最新 4 容器分布式生产架构与完整主动/被动数据链路请参阅**：[PRODUCTION_PIPELINE_AND_ARCHITECTURE.md](PRODUCTION_PIPELINE_AND_ARCHITECTURE.md)（含统一网关 `gateway:8000`、`mcp-core` 三端口、`memory-engine`、`admin-panel` 与 QQ/贴吧/飞书统一矩阵）。本文保留早期双 VM 核心边界、缓存算法与 FSRS 设计原理说明。
+> **最新 4 容器分布式生产架构、统一 Profile 化 Docker 与完整主动/被动数据链路请参阅**：[PRODUCTION_PIPELINE_AND_ARCHITECTURE.md](PRODUCTION_PIPELINE_AND_ARCHITECTURE.md) 与 [deploy/compose/README.md](../deploy/compose/README.md)（含统一网关 `gateway:8000`、`mcp-core` 三端口、`memory-engine`、`admin-panel`、`maintenance`、近义 `bigram Jaccard` 防重、逐行模板剥离 + 三端压缩 AI 提炼与防滚雪球 `0.95/0.05` 召回）。本文保留早期双 VM 核心边界、缓存算法与 FSRS 设计原理说明。
 
 ```mermaid
 flowchart LR
