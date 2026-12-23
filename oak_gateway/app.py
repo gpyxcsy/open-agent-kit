@@ -17,13 +17,17 @@ Security invariants:
 from contextlib import asynccontextmanager
 from hmac import compare_digest
 import os
-from typing import Any
+from tempfile import SpooledTemporaryFile
+from typing import Any, BinaryIO
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 import httpx
 
 MAX_BODY_BYTES = 1_048_576
+MAX_UPLOAD_BODY_BYTES = 128 * 1024 * 1024
+_UPLOAD_PATHS = frozenset({'/api/corpus/upload', '/api/philosophy/upload'})
+_ADMIN_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']
 _HOP_BY_HOP = frozenset({
     'connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization',
     'te', 'trailer', 'transfer-encoding', 'upgrade', 'host', 'content-length',
@@ -44,7 +48,9 @@ def _forward_headers(request: Request, *, strip_identity: bool = False, extra: d
     headers: dict[str, str] = {}
     for k, v in request.headers.items():
         lk = k.lower()
-        if lk in _HOP_BY_HOP or lk in _STRIPPED_CLIENT_HEADERS or lk.startswith('x-oak-gateway-'):
+        # Preserve the upstream socket peer for internal-access checks while allowing
+        # the trusted edge's X-Forwarded-Proto to restore the public HTTPS origin.
+        if lk in _HOP_BY_HOP or lk in _STRIPPED_CLIENT_HEADERS or lk.startswith('x-oak-gateway-') or lk == 'x-forwarded-for':
             continue
         if strip_identity and lk in _PRIVATE_IDENTITY_HEADERS:
             continue
@@ -80,17 +86,35 @@ def _matches_token(auth_header: str, expected: str) -> bool:
     return compare_digest(token.strip(), expected)
 
 
-async def _read_bounded_body(request: Request, limit: int = MAX_BODY_BYTES) -> bytes:
-    declared = request.headers.get('content-length')
-    if declared is not None:
-        if not declared.isdigit() or int(declared) > limit:
+@asynccontextmanager
+async def _read_bounded_body(request: Request, limit: int = MAX_BODY_BYTES):
+    lengths = request.headers.getlist('content-length')
+    declared = None
+    if lengths:
+        value = lengths[0]
+        if len(lengths) != 1 or not value.isascii() or not value.isdecimal():
+            raise HTTPException(413, 'Invalid Content-Length')
+        normalized = value.lstrip('0') or '0'
+        if len(normalized) > len(str(limit)) or int(normalized) > limit:
             raise HTTPException(413, 'Request body too large')
-    body = bytearray()
-    async for chunk in request.stream():
-        if len(body) + len(chunk) > limit:
-            raise HTTPException(413, 'Request body too large')
-        body.extend(chunk)
-    return bytes(body)
+        declared = int(normalized)
+    # Spool uploads to disk above 1 MiB to stay within the gateway memory budget.
+    with SpooledTemporaryFile(max_size=MAX_BODY_BYTES) as body:
+        size = 0
+        async for chunk in request.stream():
+            size += len(chunk)
+            if size > limit:
+                raise HTTPException(413, 'Request body too large')
+            body.write(chunk)
+        if declared is not None and declared != size:
+            raise HTTPException(400, 'Content-Length does not match request body')
+        body.seek(0)
+        yield body, size
+
+
+async def _body_chunks(body: BinaryIO):
+    while chunk := body.read(64 * 1024):
+        yield chunk
 
 
 def create_app(
@@ -157,8 +181,8 @@ def create_app(
         extra_headers: dict[str, str] | None = None,
         timeout: float | None = None,
         route_label: str = '',
+        body_limit: int = MAX_BODY_BYTES,
     ) -> Response:
-        body = await _read_bounded_body(request)
         headers = _forward_headers(
             request,
             strip_identity=strip_identity,
@@ -174,13 +198,15 @@ def create_app(
             }}
         client: httpx.AsyncClient = api.state.http
         try:
-            upstream = await client.request(
-                method=request.method,
-                url=httpx.URL(target_url, query=request.url.query.encode('utf-8') if request.url.query else None),
-                headers=headers,
-                content=body if body else None,
-                timeout=timeout if timeout is not None else timeout_sec,
-            )
+            async with _read_bounded_body(request, body_limit) as (body, size):
+                headers['Content-Length'] = str(size)
+                upstream = await client.request(
+                    method=request.method,
+                    url=httpx.URL(target_url, query=request.scope.get('query_string') or None),
+                    headers=headers,
+                    content=_body_chunks(body),
+                    timeout=timeout if timeout is not None else timeout_sec,
+                )
         except httpx.TimeoutException:
             return JSONResponse({'ok': False, 'error': 'upstream_timeout', 'route': route_label}, status_code=504)
         except httpx.HTTPError:
@@ -329,20 +355,28 @@ def create_app(
         )
 
     # --- Admin Panel & Browser Routes ---
+    async def proxy_admin(request: Request, path: str, route_label: str):
+        upload = request.method == 'POST' and path in _UPLOAD_PATHS
+        return await proxy_request(
+            request, f"{upstreams['admin']}{path}", route_label=route_label,
+            extra_headers={'Host': request.headers['host']} if 'host' in request.headers else None,
+            body_limit=MAX_UPLOAD_BODY_BYTES if upload else MAX_BODY_BYTES,
+            timeout=300.0 if upload else None,
+        )
+
     @api.api_route('/admin', methods=['GET', 'HEAD'], include_in_schema=False)
-    @api.api_route('/admin/{path:path}', methods=['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD'], include_in_schema=False)
+    @api.api_route('/admin/{path:path}', methods=_ADMIN_METHODS, include_in_schema=False)
     async def admin_proxy(request: Request, path: str = ''):
-        target = f"{upstreams['admin']}/{path}" if path else f"{upstreams['admin']}/"
-        return await proxy_request(request, target, route_label='admin')
+        return await proxy_admin(request, f'/{path}', 'admin')
 
     for prefix in ('/', '/channels', '/channels/', '/memory-studio', '/memory-studio/', '/qq-admin', '/qq-admin/'):
         async def _page_proxy(request: Request, _p: str = prefix):
-            return await proxy_request(request, f"{upstreams['admin']}{_p}", route_label='admin.ui')
+            return await proxy_admin(request, _p, 'admin.ui')
 
         api.add_api_route(prefix, _page_proxy, methods=['GET', 'HEAD'], include_in_schema=False)
 
-    @api.api_route('/api/{path:path}', methods=['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD'], include_in_schema=False)
+    @api.api_route('/api/{path:path}', methods=_ADMIN_METHODS, include_in_schema=False)
     async def admin_api_proxy(request: Request, path: str):
-        return await proxy_request(request, f"{upstreams['admin']}/api/{path}", route_label='admin.api')
+        return await proxy_admin(request, f'/api/{path}', 'admin.api')
 
     return api

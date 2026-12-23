@@ -41,7 +41,7 @@ services:
   admin-panel:
     <<: *prod
     group_add: ["999"]
-    command: [uvicorn, 'admin_panel.app:create_app', --factory, --host, 0.0.0.0, --port, '8080', --no-access-log]
+    command: [uvicorn, 'admin_panel.app:create_app', --factory, --host, 0.0.0.0, --port, '8080', --no-access-log, --proxy-headers, --forwarded-allow-ips, '*']
     env_file:
       - /etc/open-agent-kit/open-agent-kit.env
       - path: /etc/open-agent-kit/ingest.env
@@ -52,6 +52,7 @@ services:
       OAK_INTERNAL_ALLOW_PRIVATE: "1"
       OAK_EXTRACT_KEY_FILE: /run/secrets/vibeai.key
       OAK_SYSTEM_CONTROL_ENABLED: "0"
+      OAK_DSH_LAUNCH_URL_FILE: ${OAK_DSH_LAUNCH_URL_FILE:-/var/lib/open-agent-kit/dsh/web-launch-url}
       OAK_TIEBA_ADMIN_SOCKET: /run/oak-tieba-mem/admin.sock
       OAK_TIEBA_LAUNCH_URL_FILE: /run/oak-tieba/launch-url
       OAK_TIEBA_DSH_PUBLIC_URL: https://oak.11.0.1.135.sslip.io/tieba-dsh/
@@ -63,6 +64,7 @@ services:
       - /run/oak-qq:/run/oak-qq
       - /run/oak-tieba-mem:/run/oak-tieba-mem
       - /run/oak-tieba:/run/oak-tieba:ro
+      - /var/lib/open-agent-kit/dsh:/var/lib/open-agent-kit/dsh:ro
       - /opt/dsh-aurabot-qq:/opt/dsh-aurabot-qq
       - /opt/oak-tieba-philosophy:/opt/oak-tieba-philosophy
       - /opt/open-agent-kit/dsh-bundle/open-agent-kit:/opt/open-agent-kit/dsh-bundle/open-agent-kit

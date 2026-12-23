@@ -280,6 +280,27 @@ class UnifiedCompactionTests(unittest.TestCase):
             self.assertEqual(meta['compaction']['compaction_summarization_model'], 'gpt-6.2-sol')
             self.assertEqual(len(meta['compaction']['patch_files']), 3)
 
+    def test_disabled_system_control_disables_restart_buttons(self):
+        html = Path('admin_panel/static/channels.html').read_text(encoding='utf-8')
+        function = html.split('async function loadServices() {', 1)[1].split('\nasync function refresh()', 1)[0]
+        script = """
+const assert = require('node:assert/strict');
+const nodes = Object.fromEntries(['service-strip', 'service-control-note', 'restart-dsh-btn', 'restart-tieba-btn']
+  .map(id => [id, {}]));
+const $ = id => nodes[id];
+const api = async () => ({ enabled: false, services: [] });
+""" + 'async function loadServices() {' + function + """
+loadServices().then(() => {
+  assert.equal(nodes['service-strip'].hidden, true);
+  assert.equal(nodes['restart-dsh-btn'].disabled, true);
+  assert.equal(nodes['restart-tieba-btn'].disabled, true);
+  assert.equal(nodes['service-control-note'].hidden, false);
+  assert.match(nodes['service-control-note'].textContent, /宿主机/);
+}).catch(error => { console.error(error); process.exitCode = 1; });
+"""
+        result = subprocess.run(['node', '-e', script], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_channels_html_controls_and_inline_script_syntax(self):
         html = Path('admin_panel/static/channels.html').read_text(encoding='utf-8')
         for marker in (
