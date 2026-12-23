@@ -56,12 +56,18 @@ def _forward_headers(request: Request, *, strip_identity: bool = False, extra: d
     return headers
 
 
-def _response_headers(upstream: httpx.Response) -> dict[str, str]:
-    out: dict[str, str] = {}
-    for k, v in upstream.headers.items():
-        if k.lower() not in _HOP_BY_HOP and k.lower() != 'content-encoding':
-            out[k] = v
-    out['Cache-Control'] = upstream.headers.get('cache-control', 'no-store')
+def _response_headers(upstream: httpx.Response) -> list[tuple[bytes, bytes]]:
+    out = []
+    has_cache_control = False
+    for key, value in upstream.headers.multi_items():
+        lower = key.lower()
+        if lower in _HOP_BY_HOP or lower == 'content-encoding':
+            continue
+        if lower == 'cache-control':
+            has_cache_control = True
+        out.append((key.encode('latin-1'), value.encode('latin-1')))
+    if not has_cache_control:
+        out.append((b'cache-control', b'no-store'))
     return out
 
 
@@ -93,6 +99,8 @@ def create_app(
     admin_url: str | None = None,
     mcp_private_url: str | None = None,
     mcp_public_url: str | None = None,
+    mcp_philosophy_url: str | None = None,
+    mcp_philosophy_token: str | None = None,
     memory_engine_url: str | None = None,
     memory_engine_token: str | None = None,
     mcp_http_token: str | None = None,
@@ -103,12 +111,15 @@ def create_app(
     gw_token = (gateway_token if gateway_token is not None else os.getenv('GATEWAY_API_TOKEN', '')).strip()
     mem_token = (memory_engine_token if memory_engine_token is not None else os.getenv('OAK_IM_MEM_TOKEN', '')).strip()
     priv_mcp_token = (mcp_http_token if mcp_http_token is not None else os.getenv('MCP_HTTP_TOKEN', '')).strip()
+    phil_mcp_token = (mcp_philosophy_token if mcp_philosophy_token is not None else
+                      os.getenv('MCP_PHILOSOPHY_TOKEN', '') or os.getenv('MCP_HTTP_TOKEN', '')).strip()
     adm_token = (admin_token if admin_token is not None else os.getenv('ADMIN_TOKEN', '')).strip()
 
     upstreams = {
         'admin': _clean_base(admin_url or os.getenv('OAK_ADMIN_URL', ''), 'http://admin-panel:8080'),
         'mcp_private': _clean_base(mcp_private_url or os.getenv('OAK_MCP_PRIVATE_URL', ''), 'http://mcp-core:8071'),
         'mcp_public': _clean_base(mcp_public_url or os.getenv('OAK_MCP_PUBLIC_URL', ''), 'http://mcp-core:8072'),
+        'mcp_philosophy': _clean_base(mcp_philosophy_url or os.getenv('OAK_MCP_PHILOSOPHY_URL', ''), 'http://mcp-core:8073'),
         'memory_engine': _clean_base(memory_engine_url or os.getenv('OAK_MEMORY_ENGINE_URL', ''), 'http://memory-engine:8074'),
     }
 
@@ -174,12 +185,13 @@ def create_app(
             return JSONResponse({'ok': False, 'error': 'upstream_timeout', 'route': route_label}, status_code=504)
         except httpx.HTTPError:
             return JSONResponse({'ok': False, 'error': 'upstream_unavailable', 'route': route_label}, status_code=502)
-        return Response(
+        response = Response(
             content=upstream.content,
             status_code=upstream.status_code,
-            headers=_response_headers(upstream),
             media_type=upstream.headers.get('content-type'),
         )
+        response.raw_headers = _response_headers(upstream)
+        return response
 
     async def probe_backend(name: str, url: str, headers: dict[str, str] | None = None) -> dict[str, Any]:
         client: httpx.AsyncClient = api.state.http
@@ -200,6 +212,10 @@ def create_app(
             await probe_backend('memory-engine', f"{upstreams['memory_engine']}/healthz"),
             await probe_backend('mcp-public', f"{upstreams['mcp_public']}/mcp"),
         ]
+        if os.getenv('OAK_MCP_PHILOSOPHY_URL', '').strip() or mcp_philosophy_url:
+            results.append(await probe_backend(
+                'mcp-philosophy', f"{upstreams['mcp_philosophy']}/mcp",
+                {'Authorization': f'Bearer {phil_mcp_token}'} if phil_mcp_token else None))
         # mcp-public returns 405 on GET /mcp, which still proves the server is alive.
         all_ok = all(item['healthy'] for item in results)
         return JSONResponse({'ok': all_ok, 'gateway': 'up', 'backends': results}, status_code=200 if all_ok else 503)
@@ -282,6 +298,23 @@ def create_app(
             extra_headers=extra,
             timeout=60.0,
             route_label='mcp.private',
+        )
+
+    @api.post('/mcp/philosophy', tags=['mcp'], dependencies=[Depends(require_gateway_auth)])
+    async def mcp_philosophy(request: Request):
+        if not phil_mcp_token:
+            raise HTTPException(503, 'MCP_PHILOSOPHY_TOKEN is not configured')
+        extra = {'Authorization': f'Bearer {phil_mcp_token}'}
+        uid = request.headers.get('x-user-id')
+        if uid:
+            extra['X-User-Id'] = uid
+        return await proxy_request(
+            request,
+            f"{upstreams['mcp_philosophy']}/mcp",
+            strip_identity=True,
+            extra_headers=extra,
+            timeout=60.0,
+            route_label='mcp.philosophy',
         )
 
     @api.post('/mcp/public', tags=['mcp'])

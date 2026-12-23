@@ -351,8 +351,20 @@ def create_app(store=None, service=None, *, admin_token=None, gateway_token=None
     require_admin = require_roles('admin')
 
     def authorize_acl_bridge(request: Request):
-        if match(request.headers.get('authorization', ''), acl_admin_token) and request.client and request.client.host in ('127.0.0.1', '::1'):
+        import ipaddress
+
+        host = request.client.host if request.client else ''
+        authorization = request.headers.get('authorization', '')
+        if match(authorization, acl_admin_token) and host in ('127.0.0.1', '::1'):
             return True
+        if os.getenv('OAK_INTERNAL_ALLOW_PRIVATE') == '1' and match(authorization, acl_admin_token):
+            try:
+                address = ipaddress.ip_address(host)
+                private_networks = ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', 'fc00::/7')
+                if address.is_private and any(address in ipaddress.ip_network(network) for network in private_networks):
+                    return True
+            except ValueError:
+                pass
         require_admin(authorize(request))
         return False
 

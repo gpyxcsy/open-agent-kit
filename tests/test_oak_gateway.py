@@ -49,6 +49,22 @@ class GatewayTests(unittest.TestCase):
                 self.assertNotIn(key, headers)
             self.assertEqual(headers['mcp-protocol-version'], '2025-03-26')
 
+    def test_philosophy_route_and_multiple_set_cookie(self):
+        def response(request):
+            return httpx.Response(200, headers=[
+                ('set-cookie', 'one=1; Path=/'), ('set-cookie', 'two=2; Path=/')])
+        with self.client(response, mcp_philosophy_token='philosophy-fixture') as client:
+            denied = client.post('/mcp/philosophy')
+            self.assertEqual(denied.status_code, 401)
+            result = client.post('/mcp/philosophy', headers={
+                'Authorization': 'Bearer gateway-fixture', 'X-User-Id': '3282484329'})
+            self.assertEqual(result.status_code, 200)
+            request = self.requests[-1]
+            self.assertEqual(str(request.url), 'http://mcp-core:8073/mcp')
+            self.assertEqual(request.headers['authorization'], 'Bearer philosophy-fixture')
+            self.assertEqual(request.headers['x-user-id'], '3282484329')
+            self.assertEqual(result.headers.get_list('set-cookie'), ['one=1; Path=/', 'two=2; Path=/'])
+
     def test_private_identity_and_protocol(self):
         with self.client() as client:
             response = client.post('/mcp/private', headers={
@@ -118,6 +134,17 @@ class GatewayTests(unittest.TestCase):
             self.assertIn('kit_data:/data', services[name]['volumes'])
         for key in ('OAK_IM_MEM_PORT', 'OAK_IM_MEM_TOKEN', 'OAK_EXTRACT_URL', 'OAK_EXTRACT_TOKEN'):
             self.assertIn(key, services['memory-engine']['environment'])
+
+    def test_production_compose_overlay(self):
+        path = Path(__file__).resolve().parents[1] / 'deploy/vm2-dsh/docker-compose.prod.yml'
+        config = yaml.safe_load(path.read_text(encoding='utf-8'))
+        services = config['services']
+        self.assertEqual(set(services), {'gateway', 'admin-panel', 'mcp-core', 'memory-engine'})
+        self.assertEqual(services['gateway']['ports'], ['127.0.0.1:8000:8000'])
+        self.assertIn('group_add', services['admin-panel'])
+        self.assertIn('/var/lib/open-agent-kit/philosophy:/data', services['mcp-core']['volumes'])
+        self.assertIn('MCP_PHILOSOPHY_PORT', services['mcp-core']['environment'])
+        self.assertIn('127.0.0.1:8073:8073', services['mcp-core']['ports'])
 
 
 if __name__ == '__main__':
