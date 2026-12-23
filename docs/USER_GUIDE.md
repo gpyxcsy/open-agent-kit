@@ -3,6 +3,8 @@
 > **2026-12-23 更新提示**：
 > - 最新生产架构与数据链路请参阅 [PRODUCTION_PIPELINE_AND_ARCHITECTURE.md](PRODUCTION_PIPELINE_AND_ARCHITECTURE.md)。
 > - `/channels` 现已升级为 **统一 DSH 会话压缩与归档设置**（支持 `thresholdRatio`、`retainRatio`、`maxTokens`、`summarizationProvider`、`summarizationModel` 与 8 份绑定 YAML 自动同步）；独立提炼模型卡片新增 **原生下拉拉取厂商 `/models` 列表**，并已统一收口 QQ / 贴吧 / 飞书至 `UNIFIED_EXTRACT_SYSTEM`；在容器部署下（`OAK_SYSTEM_CONTROL_ENABLED=0`），网页端服务重启按钮已设为禁用并提示改用宿主机命令重启。
+> - `/memory-studio` 新增 **创建/访问时间排序**（`created_desc` / `created_asc` / `recent` / `access_asc`）与创建日期提示；召回排序升级为 **`0.95 × 相关性 + 0.05 × FSRS`**（弱命中 `< 0.55` 不强化，置顶走 `resident_rows` 稳定带出）；写入前新增 **`bigram Jaccard >= 0.72` 近义 `NOOP` 去重** 与压缩模板自动剥离。
+> - **统一 Profile 化全量 Docker 编排** 见 [deploy/compose/README.md](../deploy/compose/README.md)。
 
 本手册面向 **系统管理员、日常使用者与渠道接入开发者**，详细说明 OAK 三大 Web 控制台、记忆半衰期与策略调优、Linux 式权限控制（Web + QQ 对话指令）、多端接入以及常见故障排查。
 
@@ -81,7 +83,7 @@ OAK Web 控制平面统一监听 `:8080`（生产环境经 Caddy + Authelia 门�
   - **库内实况**：实时观察当前筛选范围内所有记忆未来 120 天的整体保留率走势与红色淘汰线；
   - **选中对比**：点击下方表格任意一行，查看该记忆单条衰减轨迹，以及强化一次后的变化；
   - **参数沙盒**：自由拖动滑块模拟不同半衰期、效用分与访问次数对寿命的影响（不影响真实数据库）。
-- **五重混合召回探针（`#probe`）**：输入任意 `user_id`（如 `100000001` 或 `group-100000002`）和检索词，**只读诊断** Top-10 候选的向量/关键词得分、FSRS 保留分与综合排序（`0.7 × 相似度 + 0.3 × FSRS 保留分`），**不会增加访问次数或篡改半衰期**。
+- **五重混合召回探针（`#probe`）**：输入任意 `user_id`（如 `100000001` 或 `group-100000002`）和检索词，**只读诊断** Top-10 候选的向量/关键词得分、FSRS 保留分与综合排序（`0.95 × 相似度 + 0.05 × FSRS 保留分`），**不会增加访问次数或篡改半衰期**。
 
 ### 3. 记忆生命周期工作台（`#workbench`）
 - **高频所有者折叠与全目录检索**：

@@ -15,7 +15,7 @@
   第三方 Agent / API ───────────────────────────────────────────┤
   QQ 端：NapCat → oak-dsh (aurabot) → oak-qq ───────────────────┼──▶ gateway (:8000)
   贴吧端：oak-tieba (dsh-tieba-dive) → oak-tieba-mem (:8075) ───┘    唯一 API 调度网关
-  飞书端（仓库已统一，线上待升级）：dsh-im → memory-engine (:8074)
+  飞书端（`oak-feishu-mem` 已升级统一内核，维持原 systemd）→ memory-engine (:8074)
                                                                        │
                       ┌────────────────────────────────────────────────┼──────────────┐
                       ▼                                                ▼              ▼
@@ -77,7 +77,7 @@
 
 ## 三、QQ、贴吧、飞书统一与隔离矩阵
 
-| 维度 | QQ (`oak-qq`) | 贴吧 (`oak-tieba-mem`) | 飞书 (`dsh-im`，线上待升级) |
+| 维度 | QQ (`oak-qq`) | 贴吧 (`oak-tieba-mem`) | 飞书 (`dsh-im`) |
 |---|---|---|---|
 | **网关 / 接入入口** | `http://127.0.0.1:8000` | `http://127.0.0.1:8000/mcp/philosophy` | `http://127.0.0.1:8074`（支持 `OAK_EXTRACT_URL` 走网关） |
 | **记忆主库 & 向量底座** | 共用 `/var/lib/open-agent-kit/philosophy` + VM134 | 共用 | 仓库已对齐同一套底座 |
@@ -130,4 +130,7 @@ sudo docker compose -p oak-prod \
 ### 安全边界提醒
 - 生产密钥（`.env.prod`、`gateway.token`、`/etc/open-agent-kit/docker-secrets/vibeai.key`、`tieba-gateway.env`）均严控最小权限，绝不入库 Git。
 - 网页端「重启服务」按钮因容器隔离已设为禁用（`OAK_SYSTEM_CONTROL_ENABLED=0`），防止将宿主机 `systemctl` / `docker.sock` 暴露给容器；如后续需要网页一键重启，应在宿主机侧另建白名单受限代理（如 `oak-control`）通过 Unix socket 仅允许重启固定服务列表。
-- 云端飞书服务器（`103.121.92.31`）与本地/VM135 严格隔离，本次文档与生产切换均未触碰线上飞书服务。
+- **2026-12-23 最新状态补充**：
+  - **统一 Profile 化全量编排**：见 [deploy/compose/README.md](../deploy/compose/README.md) 与 [deploy/compose/docker-compose.yml](../deploy/compose/docker-compose.yml)（默认 5 核心容器，可选 `--profile vector/qq/tieba/portal`，不需 SSH 免密、无 Master 节点）。
+  - **记忆质量与防重**：已升级 `bigram Jaccard >= 0.72` 近义 `NOOP` 去重、三端剥离 `Intent and Constraints` / `Primary Request and Intent` / `Current State` 压缩模板、防滚雪球 `0.95 × 相关性 + 0.05 × FSRS` 排序与 `touch_min_score = 0.55`、以及贴吧 `tieba_user_notes` / `tieba_user_history` 吧友历史发言辨识。
+  - **云端飞书（`103.121.92.31`）**：已同步升级统一提炼内核、近义防重、模板剥离与防滚雪球召回（维持原 systemd + 5 Docker 数据底座形态）。

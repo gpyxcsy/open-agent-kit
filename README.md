@@ -6,16 +6,31 @@
 
 **企业级多端抗遗忘记忆底座、Parent-Child 混合知识检索与预模型权限控制平面（基于 DeepSeek Harness）。**
 
-Open Agent Kit 将 **三层抗遗忘记忆引擎（SQLite WAL 事件缓冲 → 独立推理模型指纹去重提炼 → FSRS 半衰期衰减 / 混合召回 / Markdown 冷归档）**、**Parent-Child + Overlap 混合知识检索（Milvus HNSW + 原生 BM25 + RRF + BGE 精排）**、**Linux/POSIX 式预模型访问控制（`owner / group / other` + `rwx` + TTL `sudo` 临时提权）**、**多飞书机器人并发与 Schema 2.0 清爽卡片体验**，以及 **统一会话压缩与归档闭环** 封装为独立基础设施。任何外部渠道（**飞书 `@xmanrui/dsh-im`、QQ 适配器、贴吧、DSH Web 或自研 Bot/Agent**）无需侵入改造，即可即插即用接入整套能力。
+Open Agent Kit 将 **统一 API 调度网关（`:8000` OpenAPI / 分级限流 / 公开口强隔离）**、**统一三层抗遗忘记忆引擎（SQLite WAL 事件缓冲 → `UNIFIED_EXTRACT_SYSTEM` 7 类结构化提炼 + 近义 `bigram Jaccard` 防重 → 防滚雪球 `0.95/0.05` FSRS 召回 / Markdown 冷归档）**、**Parent-Child + Overlap 混合知识检索（Milvus HNSW + 原生 BM25 + RRF + BGE 精排）**、**Linux/POSIX 式预模型访问控制（`owner / group / other` + `rwx` + TTL `sudo` 临时提权）** 以及 **统一 DSH 会话压缩 v4 与归档闭环** 封装为 **Profile 化全量 Docker 基础设施**。任何外部渠道（**飞书 `@xmanrui/dsh-im`、QQ 适配器、贴吧 `dsh-tieba-dive`、DSH Web 或自研 Bot/Agent**）只需连接网关或共享接口即可即插即用。
 
 > 📘 **面向使用者、管理员与初学者的完整文档**：
-> - **[《最新生产 4 容器 + 统一网关链路架构》（docs/PRODUCTION_PIPELINE_AND_ARCHITECTURE.md）](docs/PRODUCTION_PIPELINE_AND_ARCHITECTURE.md)**（推荐先看：网关调度、4 容器分工、主动/被动数据链路、QQ/贴吧/飞书统一矩阵）
-> - **[《Open Agent Kit 使用手册》（docs/USER_GUIDE.md）](docs/USER_GUIDE.md)**（控制台逐屏详解、FSRS 调参、ACL 授权、多端接入与排障）
+> - **[《最新生产 4 容器 + 统一网关链路架构》（docs/PRODUCTION_PIPELINE_AND_ARCHITECTURE.md）](docs/PRODUCTION_PIPELINE_AND_ARCHITECTURE.md)**（推荐先看：两层网关、4 容器分工、9 条主动/被动数据链路、QQ/贴吧/飞书统一矩阵）
+> - **[《统一 Profile 化全量 Docker 编排》（deploy/compose/README.md）](deploy/compose/README.md)**（推荐部署：默认 5 核心容器 + `--profile vector/qq/tieba/portal`，免 SSH 免密、单机/跨机一套编排）
+> - **[《Open Agent Kit 使用手册》（docs/USER_GUIDE.md）](docs/USER_GUIDE.md)**（控制台逐屏详解、记忆工作台时间排序、FSRS 调参、ACL 授权、多端接入与排障）
 > - **[《工程交接手册》（docs/HANDOVER_MANUAL.md）](docs/HANDOVER_MANUAL.md)**（故障域、快照恢复与维护手册）
 
 ---
 
-## 一、生产双 VM 全景部署拓扑与端口矩阵
+## 零、最新统一架构总览（2026-12-23 · 含 4 容器 + 统一网关）
+
+当前仓库与 VM135 生产环境已完成从「分散 systemd + 多套分叉提炼」到「**统一 API 网关 + 统一提炼/防重/召回内核 + Profile 化 Docker 编排**」的升级：
+
+| 核心能力 | 最新实现 | 关键文件 |
+| :--- | :--- | :--- |
+| **唯一 API 调度网关** | `oak-prod-gateway-1 (:8000)`：OpenAPI `/docs`、`GATEWAY_API_TOKEN` 鉴权、`/mcp/public` 强剥离私密头、普通 `1 MiB` / 上传 `128 MiB` 分级限流、保留外部 `Host` 与多值 `Set-Cookie` | [oak_gateway/app.py](oak_gateway/app.py) |
+| **统一 Profile 化全量 Docker** | 一份 Compose 覆盖全部 14 个服务：默认 5 核心（`gateway`/`admin-panel`/`mcp-core`/`memory-engine`/`maintenance`），可选 `--profile vector/qq/tieba/portal` | [deploy/compose/docker-compose.yml](deploy/compose/docker-compose.yml) |
+| **统一提炼与防重防污染** | QQ / 贴吧 / 飞书共用 `UNIFIED_EXTRACT_SYSTEM` + `extract_memories_from_timeline()`；近义 **`bigram Jaccard >= 0.72`** `NOOP` 合并；三端统一剥离 `Intent and Constraints` / `Primary Request and Intent` / `Current State` 压缩模板 | [mcp_hub/channel_memory.py](mcp_hub/channel_memory.py)、[mcp_hub/mem0_adapter.py](mcp_hub/mem0_adapter.py) |
+| **抗滚雪球召回 + 贴吧吧友记忆** | 排序 **`0.95 × 相关性 + 0.05 × FSRS 保留分`**；弱命中（`< 0.55`）不强化；置顶走 `resident_rows` 稳定带出；贴吧新增 `tieba_user_notes` + 只读工具 `tieba_user_history` | [mcp_hub/rag_mem_service.py](mcp_hub/rag_mem_service.py)、[deploy/vm2-dsh/oak-tieba/mem_service.py](deploy/vm2-dsh/oak-tieba/mem_service.py) |
+| **统一 DSH 压缩 v4 与后台面板** | `/channels` 一处配置同步 8 份 DSH YAML（`25% / 8% / 4096 / vibeai / gpt-6.2-sol`）；原生下拉拉取厂商 `/models`；`/memory-studio` 支持创建/访问时间排序 | [admin_panel/channel_hub.py](admin_panel/channel_hub.py)、[admin_panel/static/memory_studio.html](admin_panel/static/memory_studio.html) |
+
+---
+
+## 一、生产双 VM 全景部署拓扑与端口矩阵（历史基线对照）
 
 Open Agent Kit 在生产环境中采用 **算力/数据平面（VM-1）** 与 **应用/控制平面（VM-2）** 物理分离的架构：VM-1 集中运行向量数据库、本地 BGE 模型与 Mem0 引擎；VM-2 承载 DSH Web、渠道适配器、MCP 网关、控制平面与本地 SQLite 真值库 / ParentStore SSD 存储。
 
@@ -233,6 +248,7 @@ open-agent-kit/
 | 文档 | 适用对象 | 说明 |
 | --- | --- | --- |
 | **[《最新生产链路与架构》PRODUCTION_PIPELINE_AND_ARCHITECTURE.md](docs/PRODUCTION_PIPELINE_AND_ARCHITECTURE.md)** | 新手 / 运维 / 汇报 | **最新总览**：4 容器分工、两层网关、9 条数据链路（主动/被动方）、QQ/贴吧/飞书统一矩阵 |
+| **[《统一 Profile 化 Docker》deploy/compose/README.md](deploy/compose/README.md)** | 学习 / 新机一键部署 | **最新编排**：默认 5 核心 + `--profile vector/qq/tieba/portal`，单机/跨机一套文件 |
 | **[《4 容器分布式架构》deploy/single-node/ARCHITECTURE.md](deploy/single-node/ARCHITECTURE.md)** | 学习 / 便携部署 | 单机一键 `docker compose up -d` 的 4 容器拓扑与数据持久化 |
 | **[《使用手册》USER_GUIDE.md](docs/USER_GUIDE.md)** | 管理员 / 日常使用者 / 开发者 | 三大控制台操作、FSRS 调参、ACL 授权、多端接入全流程 |
 | [工程交接手册 HANDOVER_MANUAL.md](docs/HANDOVER_MANUAL.md) | 运维 / 接手工程师 | 生产双 VM 拓扑、端口、服务启停、故障排查 |
@@ -283,17 +299,20 @@ uvicorn admin_panel.app:create_app --factory --host 127.0.0.1 --port 8080
 
 浏览器打开 `http://127.0.0.1:8080` 即可进入主控制台，顶部导航可直达 `/memory-studio`（记忆科学观测台）与 `/channels`（多端接入与权限中心）。
 
-### 方式 B：4 容器分布式 Docker 一键启动（统一网关 `:8000` + 数据持久化）
+### 方式 B：统一 Profile 化 Docker Compose 一键启动（推荐）
 
 ```sh
-cd deploy/single-node
-cp .env.example .env        # 填入 GATEWAY_API_TOKEN / ADMIN_TOKEN / MCP_HTTP_TOKEN / OAK_IM_MEM_TOKEN（可选 PIP_INDEX_URL 清华源）
-docker compose up -d --build --wait
-# 唯一对外入口：http://127.0.0.1:8000（/docs 查看 OpenAPI 文档，/healthz 查看聚合健康）
-# 数据持久化在命名卷 kit_data:/data；down 后再 up 历史记忆原样保留
+cd deploy/compose
+cp .env.example .env        # 填入 4 个随机 token（GATEWAY_API_TOKEN / ADMIN_TOKEN / MCP_HTTP_TOKEN / OAK_IM_MEM_TOKEN）
+
+# 1. 最简核心 SQLite 版（5 个自研容器，仅暴露 127.0.0.1:8000）
+docker compose up -d
+
+# 2. 单机全量版（含向量底座 / QQ / 贴吧 / Portal）
+docker compose --profile vector --profile qq --profile tieba --profile portal up -d
 ```
 
-> 生产环境（VM135 对接 VM134 Milvus/BGE/Mem0 + 挂载哲学专库与双通道 socket）使用叠加编排文件 [deploy/vm2-dsh/docker-compose.prod.yml](deploy/vm2-dsh/docker-compose.prod.yml)。
+> 仍保留旧便携 4 容器版 [deploy/single-node/docker-compose.yml](deploy/single-node/docker-compose.yml) 与 VM135 生产叠加编排 [deploy/vm2-dsh/docker-compose.prod.yml](deploy/vm2-dsh/docker-compose.prod.yml)。
 
 ### 方式 C：外部 Bot / IM 一键接入记忆引擎
 
