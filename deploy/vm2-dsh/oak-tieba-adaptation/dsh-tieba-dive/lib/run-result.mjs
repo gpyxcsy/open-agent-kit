@@ -18,7 +18,7 @@ export function publicRunError(code, timedOut = false) {
     SERVER: '模型上游服务异常，本轮未完成。',
     TRANSPORT: '无法连接所选模型服务（网络或连接超时），本轮未完成。',
     CLI_ARGUMENT: '后台启动参数不兼容，本轮未进入模型请求，请检查启动器版本。',
-    SESSION_LOCKED: '该吧固定会话正被另一处（如贴吧 Web 页签）持有写锁，本轮已跳过该吧并保留原会话映射；关闭占用或重启贴吧服务即可释放。',
+    SESSION_LOCKED: '该吧固定会话被其他活动写入者占用，系统已尝试用独立临时会话执行且保留原会话映射；临时会话也失败，请查看运行日志。',
     ROUND_BUSY: '上一轮仍在运行或停止清理中，请等待完成。',
     SPAWN_FAILED: '无法启动后台进程，请检查 headless 配置。',
     MODEL_MAPPING_FAILED: '模型启动前校验失败，请检查渠道、模型和凭据。',

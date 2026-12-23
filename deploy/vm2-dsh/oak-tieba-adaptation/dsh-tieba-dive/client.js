@@ -971,7 +971,7 @@ window.__ModuleLoader__.load({
       const acceptRun = (response, prefix = '', collectionOk = true) => {
         if (!response.started) throw new Error(response.error || '模型轮未启动')
         updateRunFeedback(beginRunFeedback(runFeedbackRef.current, response, prefix, collectionOk))
-        setMsg(runFeedbackMessage(runFeedbackRef.current))
+        setMsg(null)
       }
       const [runLog, setRunLog] = React.useState(null)
       const [health, setHealth] = React.useState(null)
@@ -1119,7 +1119,7 @@ window.__ModuleLoader__.load({
               const next = advanceRunFeedback(previous, st)
               if (next !== previous) {
                 updateRunFeedback(next)
-                setMsg(runFeedbackMessage(next))
+                setMsg(null)
               }
             }
             if (n++ % 5 === 0) {

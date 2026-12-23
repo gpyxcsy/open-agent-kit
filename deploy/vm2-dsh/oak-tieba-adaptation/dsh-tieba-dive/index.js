@@ -183,6 +183,20 @@ export function apply(ctx, config = {}) {
       ? orderBarsForPatrol(cfg.bars, initialState.barLastReplyAt, initialState.barOrderCursor) : (cfg.bars || [])
     const withCounts = (barKw, item, from, until, before) => ({ bar: barKw, barKw, ...item,
       ...(typeof barRoundCounts === 'function' ? barRoundCounts(barKw, from, until, before) : { sentCount: 0, deniedCount: 0, denyReason: '' }) })
+    const runBarRound = async (roundOptions, barKw) => {
+      const item = await runRound({ ...roundOptions, barKw, cfg, modelPatch: mapping.patchFile, ignoreCooldown })
+      if (item.errorCode !== 'SESSION_LOCKED' || !barKw || roundOptions.forceNewSession) return item
+      log(`${barKw}吧固定会话被占用（SESSION_LOCKED），立即改用独立临时会话重试一次，原会话映射未变`)
+      const fallback = await runRound({ ...roundOptions, barKw, cfg, modelPatch: mapping.patchFile,
+        ignoreCooldown, sessionId: '', forceNewSession: true })
+      if (fallback.ok) {
+        const note = '原固定会话正被 Web 页签占用，本轮已自动改用独立临时会话执行（原会话映射未变）'
+        log(`${barKw}吧固定会话被占用，已用独立临时会话完成本轮，原会话映射未变`)
+        return { ...fallback, fallbackSession: true, note }
+      }
+      log(`${barKw}吧固定会话被占用，独立临时会话回退也未完成`)
+      return fallback
+    }
     const startedAt = options.startedAt || active?.startedAt || Date.now()
     let mapping
     let result
@@ -193,7 +207,7 @@ export function apply(ctx, config = {}) {
         const from = Date.now()
         const barKw = options.barKw || options.threadKw || ''
         const before = typeof roundDenies !== 'undefined' ? Number(roundDenies[barKw]?.count || 0) : 0
-        const item = await runRound({ ...options, cfg, modelPatch: mapping.patchFile, ignoreCooldown })
+        const item = await runBarRound(options, barKw)
         result = { ...item, barResults: [withCounts(barKw, item, from, Date.now(), before)] }
       } else {
         // Keep a separate durable context per bar, serially under this round's existing quota.
@@ -212,7 +226,7 @@ export function apply(ctx, config = {}) {
           }
           const from = Date.now()
           const before = typeof roundDenies !== 'undefined' ? Number(roundDenies[barKw]?.count || 0) : 0
-          const item = await runRound({ ...options, barKw, modelPatch: mapping.patchFile, ignoreCooldown })
+          const item = await runBarRound(options, barKw)
           results.push(withCounts(barKw, item, from, Date.now(), before))
           if (stopsRound(item)) break
           if (item.errorCode === 'SESSION_LOCKED') {
@@ -233,7 +247,7 @@ export function apply(ctx, config = {}) {
           result = { ...result, ok: false, errorCode: 'RATE_COOLDOWN',
             error: `全局发帖冷却中，还需等待 ${seconds} 秒，未启动重复轮次。` }
         }
-        const locked = results.filter(item => item.errorCode === 'SESSION_LOCKED')
+        const locked = results.filter(item => item.errorCode === 'SESSION_LOCKED' && !item.fallbackSession)
         if (locked.length) {
           const succeeded = results.filter(item => item.ok).length
           const failed = results.filter(item => !item.ok).length
@@ -263,6 +277,7 @@ export function apply(ctx, config = {}) {
       error: result.error || '', model: mapping?.selection || { provider: cfg.replyProvider, model: cfg.replyModel },
       ...(result.barResults ? { bars: result.barResults.map(item => ({ bar: item.barKw, ok: item.ok === true,
         sessionId: item.sessionId || '', errorCode: item.errorCode || '', error: item.error || '',
+        ...(item.fallbackSession ? { fallbackSession: true, note: item.note } : {}),
         sentCount: item.sentCount || 0, deniedCount: item.deniedCount || 0, denyReason: item.denyReason || '',
         ...(item.skipped ? { skipped: true, skipReason: item.skipReason,
           ...(item.gapRemainingSec !== undefined ? { gapRemainingSec: item.gapRemainingSec } : {}) } : {}) })) } : {}) }

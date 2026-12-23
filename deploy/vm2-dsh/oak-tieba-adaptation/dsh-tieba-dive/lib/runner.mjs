@@ -266,18 +266,19 @@ export function buildBarPatrolPrompt(sessionBar, cfg = null) {
  * 无吧名的旧调用仍兼容 patrolSessionId / followUpSessionId / threads，避免升级打断调用方。
  */
 export function runRound({ profile = 'headless', dshBin = '', timeoutMs = 20 * 60_000, roundId = '', trigger = '', ignoreCooldown: requestedIgnoreCooldown = false,
-  threadId = '', threadKw = '', threadTitle = '', barKw = '', perThreadSession = false, customPrompt = '', reuseSession = true, modelPatch = '', cfg = null } = {}) {
+  threadId = '', threadKw = '', threadTitle = '', barKw = '', perThreadSession = false, customPrompt = '', reuseSession = true,
+  forceNewSession = false, sessionId = undefined, modelPatch = '', cfg = null } = {}) {
   const smap = readSessionMap()
   const isThreadMode = Boolean(threadId)
   const sessionBar = String(barKw || threadKw || '').trim()
   const useIsolatedThread = !sessionBar && isThreadMode && Boolean(perThreadSession)
   // Bar identity wins over per-thread legacy settings: patrol and follow-ups share one durable session.
   // Keep the mapping even when the storage is temporarily unavailable; never silently fork history.
-  const existingId = reuseSession
+  const existingId = forceNewSession ? '' : (sessionId !== undefined ? String(sessionId || '') : (reuseSession
     ? (sessionBar ? (smap.barSessions[sessionBar] || '') : (useIsolatedThread
       ? (sessionExists(smap.threads[String(threadId)]) ? smap.threads[String(threadId)] : '')
       : (isThreadMode ? smap.followUpSessionId : smap.patrolSessionId)))
-    : ''
+    : ''))
 
   let prompt
   if (customPrompt) {
@@ -347,7 +348,7 @@ export function runRound({ profile = 'headless', dshBin = '', timeoutMs = 20 * 6
   const f = logFile()
   fs.mkdirSync(logsDir(), { recursive: true })
   const fd = fs.openSync(f, 'a')
-  fs.writeSync(fd, `\n===== ${new Date().toISOString()} 起一轮 (${existingId ? '复用会话 ' + existingId : '新建固定会话'}) =====\n$ ${bin} ${args.slice(0, 3).join(' ')} <prompt ${prompt.length} 字>\n`)
+  fs.writeSync(fd, `\n===== ${new Date().toISOString()} 起一轮 (${existingId ? '复用会话 ' + existingId : (forceNewSession ? '新建独立临时会话（不写回映射）' : '新建固定会话')}) =====\n$ ${bin} ${args.slice(0, 3).join(' ')} <prompt ${prompt.length} 字>\n`)
 
   return new Promise((resolve) => {
     let child
@@ -374,12 +375,13 @@ export function runRound({ profile = 'headless', dshBin = '', timeoutMs = 20 * 6
     let spawnFailed = false
     let timedOut = false
     let errorCode = ''
+    let modelStarted = false
     let stderrTail = ''
     const captureError = (text) => {
       const hit = String(text).match(/(?:dsh:\s*|\b)(NO_ADAPTER|MISSING_CREDENTIAL|MODEL_SWITCH_COMPACTION_FAILED|CONTEXT_WINDOW_EXCEEDED|TIMEOUT|RATE_LIMIT|SERVER|TRANSPORT)\b/)
       if (hit) errorCode = hit[1]
       if (/unknown option|unrecognized option/i.test(String(text))) errorCode = 'CLI_ARGUMENT'
-      if (/already owned by an active write handle|session "[^"]+" is live in this process/i.test(String(text))) errorCode = 'SESSION_LOCKED'
+      if (!modelStarted && /session "[^"]+" (?:is already owned by an active write handle|is live in this process)/i.test(String(text))) errorCode = 'SESSION_LOCKED'
     }
     let capturedSessionId = existingId
     let lineBuf = ''
@@ -398,16 +400,24 @@ export function runRound({ profile = 'headless', dshBin = '', timeoutMs = 20 * 6
         if (trimmed.startsWith('{')) {
           try {
             const ev = JSON.parse(trimmed)
+            // Startup lock failures precede the first turn. Once work starts, no lock fallback is safe.
+            if (ev.type === 'status' && ['turn_start', 'step_start'].includes(ev.phase)
+              || ['thinking', 'text', 'tool_call', 'tool_result', 'final'].includes(ev.type)) {
+              modelStarted = true
+              if (errorCode === 'SESSION_LOCKED') errorCode = ''
+            }
             if (ev.sessionId && !capturedSessionId) {
               capturedSessionId = String(ev.sessionId)
-              try {
-                const curMap = readSessionMap()
-                if (sessionBar) curMap.barSessions[sessionBar] = capturedSessionId
-                else if (useIsolatedThread) curMap.threads[String(threadId)] = capturedSessionId
-                else if (isThreadMode) curMap.followUpSessionId = capturedSessionId
-                else curMap.patrolSessionId = capturedSessionId
-                writeSessionMap(curMap)
-              } catch { /* ignore */ }
+              if (!forceNewSession) {
+                try {
+                  const curMap = readSessionMap()
+                  if (sessionBar) curMap.barSessions[sessionBar] = capturedSessionId
+                  else if (useIsolatedThread) curMap.threads[String(threadId)] = capturedSessionId
+                  else if (isThreadMode) curMap.followUpSessionId = capturedSessionId
+                  else curMap.patrolSessionId = capturedSessionId
+                  writeSessionMap(curMap)
+                } catch { /* ignore */ }
+              }
             }
             if (ev.type === 'tool_call') {
               fs.writeSync(fd, `[tool] ${ev.tool}\n`)

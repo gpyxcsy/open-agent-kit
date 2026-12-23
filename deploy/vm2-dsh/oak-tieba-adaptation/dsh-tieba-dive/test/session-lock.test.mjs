@@ -35,47 +35,74 @@ function temporaryHome(operation) {
 }
 
 function harness(secondResult) {
-  const called = [], logs = [], errors = []
+  const called = [], calls = [], logs = [], errors = []
   let cleaned = 0
   const run = makeRound({
     cfgOf: () => ({ bars, headlessProfile: 'fixture' }), freshState: () => ({}),
     prepareModelMapping: async () => ({ patchFile: 'fixture', selection: { provider: 'fixture', model: 'fixture' },
       cleanup: async () => { cleaned++ } }),
-    runRound: async ({ barKw }) => {
+    runRound: async options => {
+      const { barKw } = options
       called.push(barKw)
-      if (typeof secondResult === 'function') return secondResult(called.length)
+      calls.push(options)
+      if (typeof secondResult === 'function') return secondResult(called.length, options)
       return called.length === 2 ? secondResult : { ok: true, code: 0, sessionId: `session-${called.length}` }
     },
     publicRunError, modelMappingPublicError: () => 'mapping fixture', writeLastRun,
     log: message => logs.push(message), noteError: (_where, message) => errors.push(message),
   })
-  return { run, called, logs, errors, cleaned: () => cleaned }
+  return { run, called, calls, logs, errors, cleaned: () => cleaned }
 }
 
 test('public lock and busy errors describe preserved fixed sessions without forking', () => {
   const locked = publicRunError('SESSION_LOCKED')
-  assert.doesNotMatch(locked, /新建独立巡逻会话|清空|重置映射/)
-  assert.match(locked, /固定会话.*另一处.*写锁.*跳过.*保留原会话映射.*关闭占用或重启贴吧服务/)
+  assert.doesNotMatch(locked, /清空|重置映射/)
+  assert.match(locked, /固定会话.*其他活动写入者.*独立临时会话.*保留原会话映射.*临时会话也失败/)
   assert.equal(publicRunError('ROUND_BUSY'), '上一轮仍在运行或停止清理中，请等待完成。')
   assert.match(publicRunError('CONTEXT_WINDOW_EXCEEDED'), /映射已保留/)
 })
 
-test('second-bar SESSION_LOCKED skips only that bar and persists all five results', temporaryHome(async () => {
-  const h = harness({ ok: false, code: 1, errorCode: 'SESSION_LOCKED', error: publicRunError('SESSION_LOCKED') })
-  const result = await h.run({ roundId: 'fixture' })
-  assert.deepEqual(h.called, bars)
-  assert.equal(result.ok, false)
-  assert.equal(result.errorCode, 'SESSION_LOCKED')
-  assert.match(result.error, /部分贴吧完成（4\/5）.*成功4吧，失败1吧.*已跳过：马克思主义。/)
-  assert.equal(h.logs.length, 1)
-  assert.match(h.logs[0], /马克思主义吧.*SESSION_LOCKED.*继续巡逻其余吧/)
+test('second-bar SESSION_LOCKED retries once in an independent session and preserves every mapping', temporaryHome(async home => {
+  const original = { '马克思主义': 'session-fixed', '哲学': 'session-other' }
+  writeSessionMap({ barSessions: original })
+  const mapPath = path.join(home, 'tieba-duty', 'sessions.json')
+  const before = fs.readFileSync(mapPath, 'utf8')
+  const h = harness(n => n === 2 ? { ok: false, code: 1, errorCode: 'SESSION_LOCKED', error: publicRunError('SESSION_LOCKED') }
+    : { ok: true, code: 0, sessionId: `temporary-${n}` })
+  const result = await h.run({ roundId: 'fixture', trigger: 'manual', ignoreCooldown: true })
+  assert.deepEqual(h.called, [bars[0], bars[1], bars[1], ...bars.slice(2)])
+  assert.equal(result.ok, true)
+  assert.equal(h.calls[2].forceNewSession, true)
+  assert.equal(h.calls[2].sessionId, '')
+  assert.equal(h.calls[2].ignoreCooldown, true)
+  assert.equal(h.calls[2].roundId, 'fixture')
+  assert.equal(result.barResults[1].fallbackSession, true)
+  assert.equal(result.barResults[1].note, '原固定会话正被 Web 页签占用，本轮已自动改用独立临时会话执行（原会话映射未变）')
+  assert.equal(fs.readFileSync(mapPath, 'utf8'), before)
+  assert.equal(h.logs.length, 2)
+  assert.match(h.logs[0], /SESSION_LOCKED.*重试一次.*原会话映射未变/)
   assert.equal(h.cleaned(), 1)
   const last = readLastRun()
-  assert.equal(last.ok, false)
-  assert.equal(last.errorCode, 'SESSION_LOCKED')
-  assert.equal(last.error, result.error)
-  assert.deepEqual(last.bars.map(item => [item.bar, item.ok]), bars.map((bar, i) => [bar, i !== 1]))
-  assert.equal(h.errors[0], last.error)
+  assert.equal(last.ok, true)
+  assert.equal(last.bars[1].fallbackSession, true)
+  assert.equal(h.errors.length, 0)
+}))
+
+for (const errorCode of ['TIMEOUT', '', 'ROUND_BUSY']) {
+  test(`${errorCode || 'ordinary code=1'} never retries the same bar`, temporaryHome(async () => {
+    const failed = harness(() => ({ ok: false, code: 1, errorCode }))
+    assert.equal((await failed.run({ barKw: '哲学' })).ok, false)
+    assert.equal(failed.calls.length, 1)
+    assert.equal(failed.calls[0].forceNewSession, undefined)
+  }))
+}
+
+test('a failed temporary session is returned without another retry', temporaryHome(async () => {
+  const h = harness(n => ({ ok: false, code: 1, errorCode: n === 1 ? 'SESSION_LOCKED' : 'TIMEOUT' }))
+  const result = await h.run({ barKw: '哲学' })
+  assert.equal(h.calls.length, 2)
+  assert.equal(result.errorCode, 'TIMEOUT')
+  assert.equal(result.ok, false)
 }))
 
 for (const [name, failure] of [
@@ -94,16 +121,15 @@ for (const [name, failure] of [
   }))
 }
 
-test('later round-wide busy failure outranks an earlier per-bar lock and stays sanitized', temporaryHome(async () => {
+test('ROUND_BUSY during fallback stops later bars immediately', temporaryHome(async () => {
   const h = harness(n => n === 2 ? { ok: false, errorCode: 'SESSION_LOCKED' }
-    : n === 3 ? { ok: false, errorCode: 'ROUND_BUSY', error: 'fixture-secret-must-not-leak' }
+    : n === 3 ? { ok: false, errorCode: 'ROUND_BUSY', error: publicRunError('ROUND_BUSY') }
       : { ok: true, code: 0 })
   const result = await h.run({})
-  assert.deepEqual(h.called, bars.slice(0, 3))
+  assert.deepEqual(h.called, [bars[0], bars[1], bars[1]])
   assert.equal(result.ok, false)
   assert.equal(result.errorCode, 'ROUND_BUSY')
-  assert.match(result.error, /成功1吧，失败2吧，未执行2吧.*已跳过：马克思主义。.*上一轮仍在运行/)
-  assert.doesNotMatch(result.error, /fixture-secret/)
+  assert.equal(result.barResults.length, 2)
 }))
 
 test('all successful bars remain successful', temporaryHome(async () => {
