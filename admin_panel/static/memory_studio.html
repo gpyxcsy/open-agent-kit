@@ -2024,26 +2024,25 @@ function ownerStats() {
   return [...byOwner.values()].sort((a, b) => b.count - a.count || a.user_id.localeCompare(b.user_id));
 }
 
-function renderOwners() {
+function renderOwners(selectedOwner = owner()) {
   const stats = ownerStats();
   const ids = stats.map(entry => entry.user_id);
-  const previous = owner();
   const topStats = stats.slice(0, topOwnerPillLimit);
   const selectIds = topStats.map(entry => entry.user_id);
-  if (previous && ids.includes(previous) && !selectIds.includes(previous)) selectIds.push(previous);
+  if (selectedOwner && ids.includes(selectedOwner) && !selectIds.includes(selectedOwner)) selectIds.push(selectedOwner);
   const opts = [option(`全部所有者 (${num(ids.length)})`, ''), ...selectIds.map(id => {
     const item = stats.find(entry => entry.user_id === id);
     return option(`${id} (${num(item.count)})`, id);
   })];
   if (stats.length > topOwnerPillLimit) opts.push(option(`更多所有者 / 检索全部 (${num(stats.length)})…`, '__more__'));
   $('owner-filter').replaceChildren(...opts);
-  if (ids.includes(previous)) $('owner-filter').value = previous;
+  if (ids.includes(selectedOwner)) $('owner-filter').value = selectedOwner;
   $('owners').replaceChildren(...ids.map(id => option(id, id)));
-  renderOwnerPills(stats);
+  renderOwnerPills(stats, selectedOwner);
 }
 
-function renderOwnerPills(stats = ownerStats()) {
-  const activeId = owner();
+function renderOwnerPills(stats = ownerStats(), selectedOwner = owner()) {
+  const activeId = selectedOwner;
   const topIds = stats.slice(0, topOwnerPillLimit).map(entry => entry.user_id);
   if (activeId && stats.some(entry => entry.user_id === activeId) && !topIds.includes(activeId)) {
     topIds.push(activeId);
@@ -2099,7 +2098,7 @@ function renderOwnersDialog() {
     );
     const selectBtn = button(entry.user_id === owner() ? '当前已选' : '查看此范围', run(async () => {
       $('owners-dialog').close();
-      renderOwners();
+      renderOwners(entry.user_id);
       $('owner-filter').value = entry.user_id;
       await renderScope();
     }), entry.user_id === owner() ? 'primary' : '');

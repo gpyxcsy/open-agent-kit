@@ -47,6 +47,61 @@ class MemoryStudioSortTests(unittest.TestCase):
         for script in scripts:
             self.run_node(script, '--check')
 
+    def test_owner_selection_keeps_selected_owner_visible(self):
+        render_owners = re.search(
+            r'function renderOwners\(selectedOwner = owner\(\)\).*?(?=function openOwnersDialog\(\))',
+            self.html, re.S,
+        ).group(0)
+        render_dialog = re.search(
+            r'function renderOwnersDialog\(\).*?(?=function renderMetrics\()',
+            self.html, re.S,
+        ).group(0)
+        self.run_node(r'''const assert = require('node:assert/strict');
+class Element {
+  constructor(tag) { this.tagName = tag.toUpperCase(); this.value = ''; this.children = []; this.listeners = {}; this.dataset = {}; }
+  append(...items) { this.children.push(...items); }
+  replaceChildren(...items) { this.children = items; }
+  addEventListener(type, handler) { this.listeners[type] = handler; }
+  setAttribute(name, value) { this[name] = value; }
+  click() { return this.listeners.click?.({}); }
+  close() { this.closed = true; }
+  showModal() { this.open = true; }
+  focus() {}
+}
+const controls = new Proxy({}, { get(target, id) { return target[id] ||= new Element('div'); } });
+const $ = id => controls[id];
+const node = (tag, text, className) => { const element = new Element(tag); if (text !== undefined) element.textContent = text; if (className) element.className = className; return element; };
+const option = (label, value) => { const element = node('option', label); element.value = value; return element; };
+const button = (label, handler, className) => { const element = node('button', label, className); element.type = 'button'; element.addEventListener('click', handler); return element; };
+const run = task => task;
+const num = value => String(value);
+const topOwnerPillLimit = 5;
+let selected = '';
+const entries = Array.from({ length: 7 }, (_, index) => ({ user_id: `owner-${index + 1}`, count: index + 1, pinned: 0, zones: ['public'] }));
+const snapshot = { summary: { total: 28, pinned: 0 }, items: entries.flatMap(entry => Array.from({ length: entry.count }, (_, index) => ({ user_id: entry.user_id, memory_id: `${entry.user_id}-${index}` }))) };
+const ownerStats = () => entries;
+const owner = () => controls['owner-filter'].value;
+let renderCalls = 0;
+const renderScope = async () => { renderCalls += 1; };
+''' + render_owners + render_dialog + r'''
+renderOwners('owner-6');
+assert.equal(owner(), 'owner-6');
+assert.ok(controls['owner-filter'].children.some(option => option.value === 'owner-6'));
+assert.ok(controls['owner-pills'].children.some(pill => pill.textContent.startsWith('owner-6')));
+controls['owners-search'].value = '';
+controls['owners-sort'].value = '';
+renderOwnersDialog();
+const sixthRow = controls['owners-list'].children.find(row => row.children[0].children[0].textContent === 'owner-6');
+sixthRow.children[1].click().then(async () => {
+  assert.equal(owner(), 'owner-6');
+  assert.equal(renderCalls, 1);
+  controls['owners-search'].value = '';
+  renderOwnersDialog();
+  await controls['owners-list'].children[0].children[1].click();
+  assert.equal(owner(), '');
+}).catch(error => { console.error(error); process.exitCode = 1; });
+''')
+
     def test_sorting_normal_missing_invalid_and_tied_timestamps(self):
         logic = re.search(
             r'function sortTimestamp\(value\).*?(?=function renderTable\()',

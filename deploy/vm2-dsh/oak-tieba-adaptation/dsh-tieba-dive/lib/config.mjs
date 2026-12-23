@@ -61,6 +61,7 @@ export const DEFAULTS = {
   headlessProfile: 'headless',
   dshBin: '',              // 空 = 走 PATH 里的 dsh
   readPerRound: 5,   // 一轮最多读几个楼
+  maxThreadAgeDays: 14, // 只回复最近 N 天内发帖，0=不限
   replyPerRound: 1,  // 一轮最多回几条
   replyPerDay: 5,   // 新装默认全天 5 条（想多回自己调）
   replyGapSec: 30,
@@ -139,6 +140,7 @@ export function normalize(raw = {}) {
     headlessProfile: String(raw.headlessProfile || DEFAULTS.headlessProfile).slice(0, 40),
     dshBin: String(raw.dshBin || '').slice(0, 300),
     readPerRound: clampInt(raw.readPerRound, 1, 20, DEFAULTS.readPerRound),
+    maxThreadAgeDays: clampInt(raw.maxThreadAgeDays, 0, 3650, DEFAULTS.maxThreadAgeDays),
     replyPerRound: clampInt(raw.replyPerRound, 0, 10, DEFAULTS.replyPerRound),
     replyPerDay: clampInt(raw.replyPerDay, 0, 30, DEFAULTS.replyPerDay),
     replyGapSec: clampInt(raw.replyGapSec, 10, 3600, DEFAULTS.replyGapSec),

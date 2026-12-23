@@ -254,6 +254,7 @@ export function buildBarPatrolPrompt(sessionBar, cfg = null) {
     '这是本吧巡逻与评论跟进共用的持久会话。先理解当前帖子、目标楼层和自己前次发言，不把其他帖的结论套到本帖；没有新问题不必接话。理论问题查本地书库，历史讨论可按需召回 OAK，历史内容仅作参考。',
     '优先回答帖子本身，不先总结原帖，不为了回复而回复；篇幅由论证需要决定。有价值的跨轮观察使用 OAK 记忆工具沉淀。',
     '查帖不能只看第一页未读列表就结束。若未读为空，使用 tieba_list 的 pages 3 和 onlyFresh false，必要时扩到5页，在readPerRound预算内优先读replied false且有实质讨论的帖。seen只是读过，不是已经回复。确实找不到合适候选才简洁收尾，不绕过答疑开关和同帖限额。',
+    '优先挑选近期发布的新帖回复，跳过超过 maxThreadAgeDays 天仅被顶上来的老帖（坟帖）。',
     '若 quota.canReplyNow === false（如 gapRemainingSec > 0 或 remainingToday <= 0），不要拟稿试发。',
     capabilitySection(),
   ].join('\\n')
@@ -264,7 +265,7 @@ export function buildBarPatrolPrompt(sessionBar, cfg = null) {
  * 按吧固定会话：barKw 巡逻与 threadKw 跟进共用 barSessions[吧名]。
  * 无吧名的旧调用仍兼容 patrolSessionId / followUpSessionId / threads，避免升级打断调用方。
  */
-export function runRound({ profile = 'headless', dshBin = '', timeoutMs = 20 * 60_000, roundId = '',
+export function runRound({ profile = 'headless', dshBin = '', timeoutMs = 20 * 60_000, roundId = '', trigger = '', ignoreCooldown: requestedIgnoreCooldown = false,
   threadId = '', threadKw = '', threadTitle = '', barKw = '', perThreadSession = false, customPrompt = '', reuseSession = true, modelPatch = '', cfg = null } = {}) {
   const smap = readSessionMap()
   const isThreadMode = Boolean(threadId)
@@ -324,6 +325,7 @@ export function runRound({ profile = 'headless', dshBin = '', timeoutMs = 20 * 6
   let bin = resolveDshBin(dshBin || process.env.DSH_BIN || '')
   // Bootstrap flags must precede session flags; otherwise rc.5 forwards --patch to the headless parser.
   const extraFlags = ['--profile', profile, ...(modelPatch ? ['--patch', modelPatch] : []), ...(existingId ? ['--session-id', existingId] : []), '--json']
+  const ignoreCooldown = requestedIgnoreCooldown === true && trigger === 'manual'
   let args = [...extraFlags, prompt]
 
   if (process.platform === 'win32') {
@@ -353,7 +355,8 @@ export function runRound({ profile = 'headless', dshBin = '', timeoutMs = 20 * 6
       // detached：页面退出 / 父进程正常结束，这一轮也能跑完
       child = spawn(bin, args, {
         cwd: process.env.DSH_WORKSPACE || os.homedir(),
-        env: { ...process.env, TIEBA_DUTY_NO_SCHEDULE: '1', TIEBA_ROUND_ID: String(roundId) },
+        env: { ...process.env, TIEBA_DUTY_NO_SCHEDULE: '1', TIEBA_ROUND_ID: String(roundId),
+          OAK_TIEBA_IGNORE_COOLDOWN_ONCE: ignoreCooldown ? '1' : '0' },
         stdio: ['ignore', 'pipe', 'pipe'],
         detached: true,
         shell: args.length === 0,

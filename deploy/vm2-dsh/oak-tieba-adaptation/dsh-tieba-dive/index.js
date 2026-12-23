@@ -168,10 +168,13 @@ export function apply(ctx, config = {}) {
 
   // Per-process, per-round metadata only: never retain reply bodies or credentials here.
   let roundDenies = {}
+  let roundBudget = { threads: new Map(), settings: null, persona: null, successfulMainReplies: 0 }
+  const threadFreshness = new Map()
   const replyTargets = new Map()
 
   // All manual, scheduled, owner and per-thread rounds use the same model mapping.
   const runModelRound = async (options) => {
+    const ignoreCooldown = options.trigger === 'manual' && options.ignoreCooldown === true
     const cfg = cfgOf()
     const initialState = freshState()
     const active = initialState.round
@@ -190,7 +193,7 @@ export function apply(ctx, config = {}) {
         const from = Date.now()
         const barKw = options.barKw || options.threadKw || ''
         const before = typeof roundDenies !== 'undefined' ? Number(roundDenies[barKw]?.count || 0) : 0
-        const item = await runRound({ ...options, cfg, modelPatch: mapping.patchFile })
+        const item = await runRound({ ...options, cfg, modelPatch: mapping.patchFile, ignoreCooldown })
         result = { ...item, barResults: [withCounts(barKw, item, from, Date.now(), before)] }
       } else {
         // Keep a separate durable context per bar, serially under this round's existing quota.
@@ -199,7 +202,7 @@ export function apply(ctx, config = {}) {
         for (const barKw of orderedBars) {
           const qNow = typeof quotaSnapshot === 'function' ? quotaSnapshot(cfg) : {}
           const skipReason = cfg.autoReply && qNow.allowSend
-            ? (qNow.remainingToday <= 0 ? 'QUOTA_EXHAUSTED' : qNow.gapRemainingSec > 0 ? 'RATE_COOLDOWN' : '') : ''
+            ? (qNow.remainingToday <= 0 ? 'QUOTA_EXHAUSTED' : (!ignoreCooldown && qNow.gapRemainingSec > 0 ? 'RATE_COOLDOWN' : '')) : ''
           if (skipReason) {
             results.push({ bar: barKw, barKw, ok: true, skipped: true, skipReason,
               ...(skipReason === 'RATE_COOLDOWN' ? { gapRemainingSec: qNow.gapRemainingSec } : {}),
@@ -209,7 +212,7 @@ export function apply(ctx, config = {}) {
           }
           const from = Date.now()
           const before = typeof roundDenies !== 'undefined' ? Number(roundDenies[barKw]?.count || 0) : 0
-          const item = await runRound({ ...options, barKw, modelPatch: mapping.patchFile })
+          const item = await runRound({ ...options, barKw, modelPatch: mapping.patchFile, ignoreCooldown })
           results.push(withCounts(barKw, item, from, Date.now(), before))
           if (stopsRound(item)) break
           if (item.errorCode === 'SESSION_LOCKED') {
@@ -273,6 +276,7 @@ export function apply(ctx, config = {}) {
   const startRound = (trigger = 'manual') => {
     const st = freshState()
     roundDenies = {}
+    roundBudget = { threads: new Map(), settings: null, persona: null, successfulMainReplies: 0 }
     st.round = { id: Date.now(), startedAt: Date.now(), replies: 0, trigger }
     writeState(st)
     log(`开始一轮（${trigger === 'auto' ? '自动' : '手动'}）`)
@@ -783,9 +787,11 @@ export function apply(ctx, config = {}) {
             })
           }
           if (sub === '/run-headless' && req.method === 'POST') {
-            if (roundRunning) return sendJson(res, 409, { ok: false, error: '已经有一轮在跑了' })
+            const body = (await readBody(req)) || {}
+            if (roundRunning || freshState().round) return sendJson(res, 409, { ok: false, error: 'ROUND_BUSY', errorCode: 'ROUND_BUSY' })
             const stPre = freshState()
             const qPre = quotaSnapshot(cfg)
+            const ignoreCooldown = body.trigger === 'manual' && body.ignoreCooldown === true
             if (cfg.autoReply && qPre.remainingToday <= 0) {
               return sendJson(res, 409, { ok: false, error: `今天的回帖额度已经用完（${qPre.usedToday}/${qPre.effectiveDailyLimit}），先不跑模型轮了` })
             }
@@ -795,7 +801,7 @@ export function apply(ctx, config = {}) {
             const logPath = logFile()
             ;(async () => {
               // Manual patrols also go directly to per-bar patrol, without an unguarded follow-up window.
-              return runModelRound({ profile: cfg.headlessProfile, dshBin: cfg.dshBin, roundId })
+              return runModelRound({ profile: cfg.headlessProfile, dshBin: cfg.dshBin, roundId, trigger: 'manual', ignoreCooldown })
             })()
               .then((r) => log(`一轮结束：ok=${r.ok} code=${r.code ?? '-'}`))
               .catch((e) => log(`一轮出错：${e?.message ?? e}`))
@@ -986,8 +992,10 @@ export function apply(ctx, config = {}) {
     description: '看当前配置（吧列表 / 每轮读几条回几条 / 开关 / 今日已回与剩余可回复条数）。动手前先看它，别猜。',
     parameters: {},
     execute: async () => {
+      if (roundBudget.settings) return json({ _cached: true, quota: quotaSnapshot(roundBudget.settings), note: '本轮已读取配置，请沿用首次结果。' })
       const cfg = cfgOf()
-      return json({ ...cfg, quota: quotaSnapshot(cfg) })
+      roundBudget.settings = { ...cfg, quota: quotaSnapshot(cfg) }
+      return json(roundBudget.settings)
     },
   })
 
@@ -1006,10 +1014,12 @@ export function apply(ctx, config = {}) {
     description: '读当前的人设（设置页里写的，或指向的外部文件）。写日报/回帖前先读它，照着这个人设说话。',
     parameters: {},
     execute: async () => {
+      if (roundBudget.persona) return json({ _cached: true, note: '本轮已读取人设，请沿用首次人设和语气样本。' })
       const cfg = cfgOf()
       const p = resolvePersona(cfg)
       const pp = ensurePersona(cfg.styleSamples)
-      return json({ ...p, styleSamples: pp.voice.samples.join('\n') || cfg.styleSamples || '', persona: pp, prompt: renderForPrompt(pp) })
+      roundBudget.persona = { ...p, styleSamples: pp.voice.samples.join('\n') || cfg.styleSamples || '', persona: pp, prompt: renderForPrompt(pp) }
+      return json(roundBudget.persona)
     },
   })
 
@@ -1234,7 +1244,13 @@ export function apply(ctx, config = {}) {
         ...t,
         matched: kws.filter((k) => t.title.includes(k)),
       }))
-      withHit.sort((a, b) => (b.matched.length - a.matched.length) || (a.seen - b.seen))
+      withHit.sort((a, b) => {
+        const createdA = Date.parse(threadFreshness.get(String(a.id))?.createdDate || a.createdDate || '') || 0
+        const createdB = Date.parse(threadFreshness.get(String(b.id))?.createdDate || b.createdDate || '') || 0
+        return (b.matched.length - a.matched.length) || (a.seen - b.seen)
+          || (createdA && createdB ? createdB - createdA : 0)
+          || String(b.id).length - String(a.id).length || String(b.id).localeCompare(String(a.id))
+      })
       const fresh = withHit.filter((t) => !t.seen)
       try { st.seen = pruneSeen(st.seen); writeState(st) } catch { /* 清不动就算了 */ }
       const threads = (args.onlyFresh === true ? fresh : withHit).slice(0, 120)
@@ -1252,11 +1268,31 @@ export function apply(ctx, config = {}) {
     },
     execute: async (args) => {
       const tid = String(args.tid)
-      const r = await tieba.readThread(tid, { pn: Number(args.pn) || 1 })
+      const limit = Math.max(1, Number(cfgOf().readPerRound) || 3)
+      const page = Math.max(1, Math.floor(Number(args.pn) || 1))
+      const pages = roundBudget.threads.get(tid) || new Map()
+      if (pages.has(page)) return json({ ...await pages.get(page), _cached: true })
+      if (!roundBudget.threads.has(tid) && roundBudget.threads.size >= limit) return json({ ok: false, error: `本轮读帖预算已用完（最多 ${limit} 篇）。请直接从已读帖子中选最合适的一篇回复，或直接简洁收尾。` })
+      let finishRead
+      const pending = new Promise(resolve => { finishRead = resolve })
+      pages.set(page, pending)
+      roundBudget.threads.set(tid, pages)
+      let r
+      try { r = await tieba.readThread(tid, { pn: page }) }
+      catch (e) { finishRead({ ok: false, error: String(e.message || e) }); throw e }
+      if (r.createdDate || !threadFreshness.has(tid)) threadFreshness.set(tid, { createdDate: r.createdDate ?? null, ageDays: r.ageDays ?? null })
       // 真实热门：app protobuf 接口，带点赞数；失败就用手机版页面的楼中楼数
       try {
         const cfg = cfgOf()
         const hot = await tieba.hotReplies(tid, { rn: 30 })
+        const mainFloor = hot.find(p => p.floor === 1 && p.createdDate)
+        if (!r.createdDate && mainFloor) {
+          r.createdAt = mainFloor.createdAt
+          r.createdDate = mainFloor.createdDate
+          r.ageDays = mainFloor.ageDays
+        }
+        if (!r.createdDate && threadFreshness.get(tid)?.createdDate) Object.assign(r, threadFreshness.get(tid))
+        if (r.createdDate || !threadFreshness.has(tid)) threadFreshness.set(tid, { createdDate: r.createdDate ?? null, ageDays: r.ageDays ?? null })
         r.hasOwnerFloor = hot.some((p) => tieba.isTiebaOwner({ id: p.authorId }, cfg.ownerIds))
         r.hotFloors = hot.slice(0, 6).map((p) => ({
           floor: p.floor, id: p.id, likes: p.likes, replies: p.replies, text: p.text,
@@ -1285,8 +1321,11 @@ export function apply(ctx, config = {}) {
         const seenBefore = Boolean(st.seen[`t:${tid}`])
         st.seen[`t:${tid}`] = Date.now()
         writeState(st)
-        return json({ ...r, seenBefore })
-      } catch { return json(r) }
+        r = { ...r, seenBefore }
+      } catch { /* 状态写入失败仍返回读帖结果 */ }
+      finishRead(r)
+      pages.set(page, Promise.resolve(r))
+      return json(r)
     },
   })
 
@@ -1719,7 +1758,7 @@ export function apply(ctx, config = {}) {
       }
       if (st.replies >= cfg.replyPerDay) return json({ ok: false, error: `今天的额度用完了（${cfg.replyPerDay} 条）` })
       const gap = Date.now() - st.lastReplyAt
-      if (gap < cfg.replyGapSec * 1000) {
+      if (process.env.OAK_TIEBA_IGNORE_COOLDOWN_ONCE !== '1' && gap < cfg.replyGapSec * 1000) {
         return json({ ok: false, error: `太快了，再等 ${Math.ceil((cfg.replyGapSec * 1000 - gap) / 1000)} 秒` })
       }
       if (st.seen[`reply:${args.tid}`]) return json({ ok: false, error: '这个帖子今天已经回过了' })
@@ -1733,6 +1772,20 @@ export function apply(ctx, config = {}) {
       const guard = checkOutbound(args.content)
       if (!guard.ok) {
         return json({ ok: false, error: `这句里有不该发的东西（${guard.hits.join('、')}）—— 改成不带路径和链接的说法` })
+      }
+      if (cfg.maxThreadAgeDays > 0) {
+        const tid = String(args.tid)
+        let freshness = threadFreshness.get(tid)
+        if (!freshness) {
+          try { freshness = await tieba.readThread(tid); threadFreshness.set(tid, freshness) }
+          catch { /* 时间未知时放行，避免误杀 */ }
+        }
+        const ageDays = freshness?.createdDate
+          ? (Date.now() - Date.parse(freshness.createdDate)) / 86400000
+          : freshness?.ageDays ?? (freshness?.createdAt ? (Date.now() - Number(freshness.createdAt)) / 86400000 : null)
+        if (ageDays != null && Number.isFinite(ageDays) && ageDays > cfg.maxThreadAgeDays) {
+          return json({ ok: false, error: `该帖发帖已超过 ${cfg.maxThreadAgeDays} 天，已跳过避免挖坟，请改选近期新帖。` })
+        }
       }
       const intent = String(args.intent || 'chat')
       if (intent === 'answer' && !cfg.answerQuestions) {
@@ -1788,7 +1841,15 @@ export function apply(ctx, config = {}) {
         audit({ kind: 'reply', kw: args.kw, tid: args.tid, intent, mention: who, content: body, result: r })
         try { emitEvent('tieba.reply', { kw: args.kw, tid: args.tid, intent, chars: body.length }) } catch { /* ignore */ }
       }
-      return json(imageInfo ? { ...r, image: imageInfo } : r)
+      if (r.ok) roundBudget.successfulMainReplies += 1
+      const sentThisRound = Number(st.round?.replies ?? roundBudget.successfulMainReplies)
+      const remainingRound = Math.max(0, cfg.replyPerRound - sentThisRound)
+      const remainingToday = quotaSnapshot(cfg).remainingToday
+      const note = r.ok
+        ? (cfg.replyGapSec >= 300 || remainingRound <= 0 || remainingToday <= 0
+          ? '本轮主楼回复已发出，冷却或回复额度已限制继续发送，请直接简洁总结并结束本轮，不要再继续翻找新帖。'
+          : `本轮已发出 ${sentThisRound} 条，本轮剩余 ${remainingRound} 条 / 今日剩余 ${remainingToday} 条，请只在已读帖中还有值得回复的新问题时继续答复，否则直接收尾。`) : undefined
+      return json({ ...(imageInfo ? { ...r, image: imageInfo } : r), ...(note ? { note } : {}) })
     },
   })
 

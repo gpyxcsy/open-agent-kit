@@ -197,6 +197,26 @@ export function parseList(text) {
 
 /** 纯解析：楼层正文 + 图 + 楼层号/楼层 id */
 export function parseThread(text) {
+  // 仅使用主题创建时间或明确的一楼时间，缺少年份的移动版日期保持未知。
+  const source = text.replace(/&quot;|&#34;/g, '"').replace(/&#39;|&apos;/g, "'")
+  const firstPage = !/^第(?:[2-9]|\d{2,})\//.test(/<title>([^<]+)/.exec(text)?.[1] || '')
+    && !/"current_page"\s*:\s*(?:[2-9]|\d{2,})\b/.test(source)
+  const floorBlocks = [...source.matchAll(/<(?:li|div)\b[^>]*(?:data-tid=|data-field=)[\s\S]*?(?=<(?:li|div)\b[^>]*(?:data-tid=|data-field=)|$)/g)]
+  const mainFloor = floorBlocks.find(m => /(?:"(?:post_no|floor_num)"\s*:\s*1\b|\bfn=["']1["'])/.test(m[0]))?.[0] || ''
+  const mainSource = mainFloor || (firstPage && floorBlocks.length === 0 ? source : '')
+  const metadata = source.slice(0, floorBlocks[0]?.index ?? source.length)
+  const timestamp = /"(?:create_time|createTime|create_time_stamp)"\s*:\s*"?(\d{9,13})/.exec(metadata)?.[1]
+    || /"(?:create_time|createTime|date)"\s*:\s*"?(\d{9,13})/.exec(mainSource)?.[1]
+  const dateRegion = /class=["'][^"']*(?:post_tail_wrap|list_item_time)[^"']*["'][^>]*>([\s\S]*?)<\/(?:div|span)>/.exec(mainSource)?.[1]
+    || /"(?:date|create_time)"\s*:\s*"([^"]+)"/.exec(mainSource)?.[1] || ''
+  const dateText = /(\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(?::\d{2})?)/.exec(dateRegion)?.[1]
+  const rawCreated = timestamp || dateText
+  const parsedAt = rawCreated && (/^\d+$/.test(rawCreated)
+    ? Number(rawCreated) * (rawCreated.length <= 10 ? 1000 : 1)
+    : Date.parse(rawCreated.replace(' ', 'T') + '+08:00'))
+  const createdAt = Number.isFinite(parsedAt) && parsedAt > 0 && parsedAt <= Date.now() + 86400000 ? parsedAt : null
+  const createdDate = createdAt === null ? null : new Date(createdAt).toISOString()
+  const ageDays = createdAt === null ? null : Math.max(0, (Date.now() - createdAt) / 86400000)
   const rawTitle = /<title>([^<]+)/.exec(text)?.[1] || ''
   // 第 2 页起标题会变成「第2/3页,回贴列表-原标题」，把导航前缀剥掉
   const pm = /^第(\d+)\/(\d+)页,回贴列表-(.*)$/.exec(rawTitle.trim())
@@ -265,7 +285,7 @@ export function parseThread(text) {
   }
   hotFloors.sort((a, b) => b.replies - a.replies)
   return {
-    title, kw, floors, floorNos, floorIds,
+    title, kw, floors, floorNos, floorIds, createdAt, createdDate, ageDays,
     page, pages, replyNum,
     hotFloors: hotFloors.slice(0, 5), images: images.slice(0, 20), imageCount: images.length,
   }
@@ -454,11 +474,12 @@ export function parsePageResponse(buf) {
     if (top.no !== 2 || !top.b) continue
     for (const d of pbFields(top.b)) {
       if (d.no !== 6 || !d.b) continue
-      let floor = 0, likes = 0, subs = 0, text = '', id = 0, authorId = 0
+      let floor = 0, likes = 0, subs = 0, text = '', id = 0, authorId = 0, createdAt = null
       const subIds = []
       for (const f of pbFields(d.b)) {
         if (f.no === 1 && f.wire === 0) id = f.v
         else if (f.no === 3 && f.wire === 0) floor = f.v
+        else if (f.no === 4 && f.wire === 0 && f.v > 1000000000 && f.v * 1000 <= Date.now() + 86400000) createdAt = f.v * 1000
         else if (f.no === 19 && f.wire === 0) authorId = f.v
         else if (f.no === 13 && f.wire === 0) subs = f.v
         else if (f.no === 37 && f.b) {
@@ -472,7 +493,9 @@ export function parsePageResponse(buf) {
           }
         }
       }
-      if (floor) posts.push({ id, floor, authorId, likes, replies: subs, subIds, text: text.slice(0, 200) })
+      if (floor) posts.push({ id, floor, authorId, likes, replies: subs, subIds, text: text.slice(0, 200),
+        createdAt, createdDate: createdAt === null ? null : new Date(createdAt).toISOString(),
+        ageDays: createdAt === null ? null : Math.max(0, (Date.now() - createdAt) / 86400000) })
     }
   }
   return posts

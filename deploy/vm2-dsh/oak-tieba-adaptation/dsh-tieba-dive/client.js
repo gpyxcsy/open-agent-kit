@@ -963,9 +963,9 @@ window.__ModuleLoader__.load({
         runFeedbackRef.current = next
         setRunFeedback(next)
       }
-      const launchRun = async () => {
+      const launchRun = async (ignoreCooldown = false) => {
         runRequestRef.current++
-        try { return await jpost('/run-headless', {}) }
+        try { return await jpost('/run-headless', { trigger: 'manual', ignoreCooldown: ignoreCooldown === true }) }
         finally { runRequestRef.current++ }
       }
       const acceptRun = (response, prefix = '', collectionOk = true) => {
@@ -1211,6 +1211,15 @@ window.__ModuleLoader__.load({
         } catch (e) { setMsg({ ok: false, text: String(e.message || e) }) } finally { setBusy(false) }
       }
 
+      const runForceRound = async () => {
+        if (!window.confirm('跳过本次全局发帖冷却并立即启动模型轮？每日额度、运行锁和安全门禁仍有效。')) return
+        setBusy(true); setMsg({ tone: 'info', ok: null, text: '正在启动跳过冷却的模型轮，尚未完成…' })
+        try {
+          const r = await launchRun(true)
+          acceptRun(r)
+        } catch (e) { setMsg({ ok: false, text: String(e.message || e) }) } finally { setBusy(false) }
+      }
+
       const runModel = async () => {
         if (!window.confirm('跑一轮会起一个 headless 子进程，让模型读帖、写日报、按设置回帖，可能要几分钟。现在跑？')) return
         setBusy(true); setMsg({ tone: 'info', ok: null, text: '正在启动模型轮，尚未完成…' })
@@ -1316,6 +1325,7 @@ window.__ModuleLoader__.load({
             h('div', { key: 'act', className: 'tb-hero-actions' }, [
               h('button', { key: 'run', className: 'tb-btn sm', disabled: busy || running, onClick: runRound },
                 live && live.collecting ? '采集中…' : (live && live.running ? '运行中…' : '▶ 刷一轮贴吧')),
+              h('button', { key: 'force-run', className: 'tb-btn ghost sm', disabled: busy || running || Boolean(live && live.running), title: '仅跳过本次全局冷却等待；仍受运行锁、每日上限、白名单与安全门禁限制', onClick: runForceRound }, '跳过冷却立即跑'),
               h('button', { key: 'rep', className: 'tb-btn ghost sm', disabled: busy, onClick: showReport }, '看最近日报'),
             ]),
           ]),
@@ -1542,6 +1552,7 @@ window.__ModuleLoader__.load({
             h('div', { key: 'o', className: 'tb-row', style: { marginBottom: 0 } }, [
               h('button', { key: 'r', className: 'tb-btn', disabled: busy || running, onClick: runRound },
                 live && live.collecting ? '采集中…' : (live && live.running ? '模型轮进行中…' : '▶ 刷一轮贴吧')),
+              h('button', { key: 'force-r', className: 'tb-btn ghost', disabled: busy || running || Boolean(live && live.running), title: '仅跳过本次全局冷却等待；仍受运行锁、每日上限、白名单与安全门禁限制', onClick: runForceRound }, '跳过冷却立即跑'),
               h('button', { key: 'p', className: 'tb-btn ghost', disabled: busy, onClick: showReport }, '📄 看最近日报'),
               running ? h('button', { key: 's', className: 'tb-btn danger-ghost', disabled: busy,
                 onClick: async () => {
@@ -1865,77 +1876,92 @@ window.__ModuleLoader__.load({
             // 频控三宫格
             h('div', { key: 'quota', className: 'tb-subcard' }, [
               h('div', { key: 'qt', className: 'tb-subcard-title' }, [
-                h('span', { key: 'a' }, '🛡️ 回帖频率限制（四道闸硬上限）'),
+                h('span', { key: 'a' }, '🛡️ 主楼回帖频率限制'),
                 h('span', { key: 'b', className: 'tb-kv' },
                   '现状：每轮 ≤' + (c.replyPerRound ?? 1) + ' 条，全天 ≤' + (c.replyPerDay ?? 3) + ' 条'
                   + ((c.replyPerRound ?? 1) > (c.replyPerDay ?? 3) ? '（⚠️ 单轮大于全天）' : '')),
               ]),
               h('div', { key: 'qg', className: 'tb-grid-3' }, [
                 h('div', { key: 'q1', className: 'tb-param-box', style: { background: '#fff' } }, [
-                  h('span', { key: 'l', className: 'tb-kv', style: { fontWeight: 600, color: '#334155' } }, '每轮最多'),
-                  h('div', { key: 'r', className: 'tb-row', style: { margin: 0 } }, [
-                    h('input', { key: 'b', className: 'tb-num', type: 'number', ...num('replyPerRound') }),
-                    h('span', { key: 'u', className: 'tb-kv' }, '条'),
+                  h('div', { key: 'r', className: 'tb-row', style: { justifyContent: 'space-between', margin: 0 } }, [
+                    h('span', { key: 'l', className: 'tb-kv', style: { fontWeight: 600, color: '#334155' } }, '每轮最多回复'),
+                    h('div', { key: 'value', className: 'tb-row', style: { margin: 0 } }, [
+                      h('input', { key: 'b', className: 'tb-num', type: 'number', ...num('replyPerRound') }),
+                      h('span', { key: 'u', className: 'tb-kv' }, '条'),
+                    ]),
                   ]),
+                  h('div', { key: 'hint', className: 'tb-kv' }, '单轮主楼回复条数上限'),
                 ]),
                 h('div', { key: 'q2', className: 'tb-param-box', style: { background: '#fff' } }, [
-                  h('span', { key: 'l', className: 'tb-kv', style: { fontWeight: 600, color: '#334155' } }, '最小间隔'),
-                  h('div', { key: 'r', className: 'tb-row', style: { margin: 0 } }, [
-                    h('input', { key: 'd', className: 'tb-num', type: 'number', ...num('replyGapSec') }),
-                    h('span', { key: 'u', className: 'tb-kv' }, '秒'),
+                  h('div', { key: 'r', className: 'tb-row', style: { justifyContent: 'space-between', margin: 0 } }, [
+                    h('span', { key: 'l', className: 'tb-kv', style: { fontWeight: 600, color: '#334155' } }, '两次回复最小间隔'),
+                    h('div', { key: 'value', className: 'tb-row', style: { margin: 0 } }, [
+                      h('input', { key: 'b', className: 'tb-num', type: 'number', ...num('replyGapSec') }),
+                      h('span', { key: 'u', className: 'tb-kv' }, '秒'),
+                    ]),
                   ]),
+                  h('div', { key: 'hint', className: 'tb-kv' }, '主楼回复之间的等待秒数'),
                 ]),
                 h('div', { key: 'q3', className: 'tb-param-box', style: { background: '#fff' } }, [
-                  h('span', { key: 'l', className: 'tb-kv', style: { fontWeight: 600, color: '#334155' } }, '全天合计'),
-                  h('div', { key: 'r', className: 'tb-row', style: { margin: 0 } }, [
-                    h('input', { key: 'f', className: 'tb-num', type: 'number', ...num('replyPerDay') }),
-                    h('span', { key: 'u', className: 'tb-kv' }, '条'),
+                  h('div', { key: 'r', className: 'tb-row', style: { justifyContent: 'space-between', margin: 0 } }, [
+                    h('span', { key: 'l', className: 'tb-kv', style: { fontWeight: 600, color: '#334155' } }, '每天最多回复'),
+                    h('div', { key: 'value', className: 'tb-row', style: { margin: 0 } }, [
+                      h('input', { key: 'b', className: 'tb-num', type: 'number', ...num('replyPerDay') }),
+                      h('span', { key: 'u', className: 'tb-kv' }, '条'),
+                    ]),
                   ]),
+                  h('div', { key: 'hint', className: 'tb-kv' }, '当天主楼回复总条数上限'),
                 ]),
               ]),
             ]),
 
-            // 发新帖与发图双栏扩展
+            // 回复方式、发帖与新鲜度，四张卡片按两列排列
             h('div', { key: 'ext', className: 'tb-grid-2', style: { marginTop: 10 } }, [
+              h('div', { key: 'mrbox', className: 'tb-subcard', style: { marginTop: 0 } }, [
+                h(Sw, { key: 'mr', on: c.allowMentionReply === true, onChange: (v) => save({ allowMentionReply: v }),
+                  text: '允许回复 @ 我的消息' }),
+                h('div', { key: 'mrh', className: 'tb-kv' }, '不占当天主楼配额，按每层楼独立限次。'),
+              ]),
+              h('div', { key: 'subbox', className: 'tb-subcard', style: { marginTop: 0 } }, [
+                h(Sw, { key: 'sr', on: c.allowSubReply === true, onChange: (v) => save({ allowSubReply: v }),
+                  text: '允许回复评论下的楼中楼' }),
+                h('div', { key: 'srq1', className: 'tb-row', style: { justifyContent: 'space-between' } }, [
+                  h('span', { key: 'a', className: 'tb-kv' }, '每层楼追问上限（0=不限）'),
+                  h('div', { key: 'r', className: 'tb-row', style: { margin: 0 } }, [
+                    h('input', { key: 'b', className: 'tb-num', type: 'number', ...num('followUpPerFloor') }),
+                    h('span', { key: 'c', className: 'tb-kv' }, '次'),
+                  ]),
+                ]),
+              ]),
               h('div', { key: 'ntbox', className: 'tb-subcard', style: { marginTop: 0 } }, [
                 h(Sw, { key: 'cr', on: c.allowChatRun === true, onChange: (v) => save({ allowChatRun: v }),
-                  text: '允许聊天/QQ 触发一轮（默认关）' }),
-                h('div', { key: 'crh', className: 'tb-kv' }, '打开后，模型在聊天里被要求「刷一轮」才能真的启动；回帖仍受 C1 的闸门限制。'),
+                  text: '允许聊天/QQ 触发一轮' }),
+                h('div', { key: 'crh', className: 'tb-kv' }, '仍受上方主楼限额保护。'),
                 h(Sw, { key: 'nt', on: c.allowNewThread === true, onChange: (v) => save({ allowNewThread: v }),
                   text: '允许 AI 发新帖（纯文字）' }),
                 h('div', { key: 'ntq', className: 'tb-row', style: { justifyContent: 'space-between', marginBottom: 0 } }, [
-                  h('span', { key: 'a', className: 'tb-kv' }, '每天最多发帖上限'),
+                  h('span', { key: 'a', className: 'tb-kv' }, '每天发帖上限'),
                   h('div', { key: 'r', className: 'tb-row', style: { margin: 0 } }, [
                     h('input', { key: 'b', className: 'tb-num', type: 'number', ...num('newThreadPerDay') }),
                     h('span', { key: 'c', className: 'tb-kv' }, '帖'),
                   ]),
                 ]),
               ]),
-              h(Sw, { key: 'mr', on: c.allowMentionReply === true, onChange: (v) => save({ allowMentionReply: v }),
-                text: '被 @ 时必回（按每帖每楼独立额度计数，不占当天主楼配额）' }),
-              h('div', { key: 'mrh', className: 'tb-kv' }, '自动查 @我的 + 回复我的通知，挂回原楼层楼中楼；受每楼独立次数限制。'),
-              h('div', { key: 'subbox', className: 'tb-subcard', style: { marginTop: 0 } }, [
-                h(Sw, { key: 'sr', on: c.allowSubReply === true, onChange: (v) => save({ allowSubReply: v }),
-                  text: '允许回复评论下的楼中楼（不占当天主楼配额）' }),
-                h('div', { key: 'srq1', className: 'tb-row', style: { justifyContent: 'space-between' } }, [
-                  h('span', { key: 'a', className: 'tb-kv' }, '每帖每楼独立追问上限（0=不限）'),
-                  h('div', { key: 'r', className: 'tb-row', style: { margin: 0 } }, [
-                    h('input', { key: 'b', className: 'tb-num', type: 'number', ...num('followUpPerFloor') }),
-                    h('span', { key: 'c', className: 'tb-kv' }, '次'),
-                  ]),
-                ]),
-                h('div', { key: 'srh', className: 'tb-kv' }, '默认每帖每楼最多回复 3 次（含评论与 @），单独记在楼层上，不扣当天主楼额度。'),
-              ]),
               h('div', { key: 'imgbox', className: 'tb-subcard', style: { marginTop: 0 } }, [
                 h(Sw, { key: 'img', on: c.allowImages === true, onChange: (v) => save({ allowImages: v }),
                   text: '允许 AI 发图（失败降级文字）' }),
                 h('div', { key: 'imgq', className: 'tb-row', style: { justifyContent: 'space-between', marginBottom: 0 } }, [
-                  h('span', { key: 'a', className: 'tb-kv' }, '每天上限（每轮1张/24h冷却）'),
+                  h('span', { key: 'a', className: 'tb-kv' }, '每天上限 / 每轮 1 张'),
                   h('div', { key: 'r', className: 'tb-row', style: { margin: 0 } }, [
                     h('input', { key: 'b', className: 'tb-num', type: 'number', ...num('imagePerDay') }),
                     h('span', { key: 'c', className: 'tb-kv' }, '张'),
                   ]),
                 ]),
+                h('div', { key: 'age', className: 'tb-row', style: { justifyContent: 'space-between', marginBottom: 0 } }, [
+                  h('span', { key: 'a', className: 'tb-kv' }, '仅回复 N 天内新帖（0=不限）'),
+                  h('input', { key: 'b', className: 'tb-num', type: 'number', min: 0, max: 3650, ...num('maxThreadAgeDays') }),
+                ]),
+                h('div', { key: 'ageh', className: 'tb-kv' }, '优先按发帖时间过滤老帖，避免回复几个月前被顶上来的坟帖。'),
               ]),
             ]),
           ]),
