@@ -19,6 +19,17 @@ _REPLACEMENT = re.compile(r'改用|改为|不再|放弃|换成|更新为|改看|
 _TOPIC_PREFIX = re.compile(r'\s*(?:(?:排障|排查|诊断)(?:时|的时候)?)?\s*\Z')
 _NEGATION = re.compile(r'不再|不要|不使用|不看|不希望|禁止|避免|\b(?:not|no|never|avoid|disable)\b', re.I)
 _LITERAL = re.compile(r'[a-z0-9]+(?:[._-][a-z0-9]+)*')
+_POLARITY = re.compile(r'不再|不要|不使用|不看|不希望|禁止|避免|不允许|没(?:有)?|未|无|非|取消|改为|换成|升级|降级|允许|可以|使用|启用', re.I)
+
+def _bigrams(text):
+    compact = re.sub(r'[\W_]+', '', canonical(text).casefold(), flags=re.UNICODE)
+    return {compact[i:i + 2] for i in range(len(compact) - 1)} if len(compact) > 1 else set()
+
+
+def _jaccard(left, right):
+    if not left or not right:
+        return 0.0
+    return len(left & right) / len(left | right)
 _STATE_TRANSITION = re.compile(
     r'^(?P<subj>[^，,。；;]{2,28}?)\s*(?:版本)?(?:已经?)?'
     r'(?:从|由)\s*[A-Za-z0-9._-]+\s*(?:升级到|升到|更新到|切换为|切到|改为|变为|迁移到)\s*[A-Za-z0-9._-]+'
@@ -69,6 +80,10 @@ def _default_decision(content, ranked):
                 and bool(_NEGATION.search(normalized)) == bool(_NEGATION.search(old_text))):
             new_words, old_words = _reconciliation_terms(normalized), _reconciliation_terms(old_text)
             new_literals, old_literals = set(_LITERAL.findall(normalized)), set(_LITERAL.findall(old_text))
+            same_polarity = tuple(_POLARITY.findall(normalized)) == tuple(_POLARITY.findall(old_text))
+            if (new_literals == old_literals and same_polarity and not replacements
+                    and (score >= _HIGH_SIMILARITY or _jaccard(_bigrams(normalized), _bigrams(old_text)) >= .72)):
+                return 'NOOP', old.memory_id
             if ((new_words <= old_words and new_literals <= old_literals) or
                     (new_literals == old_literals and new_literals and len(new_words & old_words) >= 3)):
                 return 'NOOP', old.memory_id

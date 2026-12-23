@@ -477,7 +477,20 @@ async function mcpCall(api, name, arguments_, identity, timeoutMs = 35_000, logS
 export function stripCompactionTemplate(input) {
   if (typeof input !== 'string') return '';
   let text = input.replace(/\r\n/gu, '\n').replace(/^【会话压缩摘要】\s*/u, '').trim();
-  text = text.replace(/^#{2,3}\s*Intent\s+and\s+Constraints\b[^\n]*(?:\n|$)[\s\S]*?(?=^#{2,3}\s+\S|(?![\s\S]))/imu, '').replace(/\n{3,}/gu, '\n\n').trim();
+  const lines = text.split('\n');
+  const kept = [];
+  let dropping = false;
+  for (const line of lines) {
+    const heading = line.match(/^#{1,6}\s+(.+?)\s*$/u)?.[1] ?? line.trim();
+    const isHeading = /^#{1,6}\s+\S/u.test(line)
+      || /^(?:Intent and Constraints|Primary Request and Intent|Current State|Completed Work|Key Decisions|Files and Code|Pending(?: Jobs)?|Next Steps?|Errors and Fixes|Critical Context|Key Technical Concepts)$/iu.test(line.trim());
+    if (isHeading) {
+      dropping = /^(?:Intent\s+and\s+Constraints|Primary\s+Request\s+and\s+Intent|Current\s+State)$/iu.test(heading.trim());
+    }
+    if (!dropping) kept.push(line);
+  }
+  text = kept.join('\n');
+  text = text.replace(/\n{3,}/gu, '\n\n').trim();
   if (!text || !text.replace(/^#{1,6}\s+\S.*$/gmu, '').trim()) return '';
   return text;
 }

@@ -21,11 +21,21 @@ from mcp_hub.channel_memory import (
     ChannelMemoryEngine, OpenAICompatModel, channel_identifier, normalize_conversation_kind, valid_channel,
 )
 
-_INTENT_SECTION = re.compile(r'(?ims)^#{2,3}\s*intent\s+and\s+constraints\b[ \t]*\n?[\s\S]*?(?=^#{2,3}\s+\S|\Z)')
+_SECTION_HEAD = (
+    r'(?:^#{1,6}\s+\S|^(?:Completed Work|Key Decisions|Files and Code|Pending(?: Jobs)?|'
+    r'Next Steps?|Errors and Fixes|Critical Context|Key Technical Concepts)\s*$|(?![\s\S]))'
+)
+_INTENT_SECTION = re.compile(
+    rf'(?ims)^(?:#{1,6}\s*)?(?:intent\s+and\s+constraints|primary\s+request\s+and\s+intent)\b[ \t]*\n?[\s\S]*?(?={_SECTION_HEAD})'
+)
+_CURRENT_STATE_SECTION = re.compile(
+    rf'(?ims)^(?:#{1,6}\s*)?current\s+state\b[ \t]*\n?[\s\S]*?(?={_SECTION_HEAD})'
+)
 
 def strip_compaction_template(text):
     value = re.sub(r'^【会话压缩摘要】\s*', '', str(text).replace('\r\n', '\n').strip(), flags=re.I)
     value = _INTENT_SECTION.sub('', value)
+    value = _CURRENT_STATE_SECTION.sub('', value)
     value = re.sub(r'\n{3,}', '\n\n', value).strip()
     return value if value and re.sub(r'^#{1,6}\s+\S.*$', '', value, flags=re.M).strip() else ''
 from mcp_hub.context_cache import estimate_tokens

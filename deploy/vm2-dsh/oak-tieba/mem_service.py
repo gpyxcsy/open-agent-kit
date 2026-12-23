@@ -49,19 +49,24 @@ GUARD_POLICY_KEYS = ('guardAllowSend', 'guardDailyReplyLimit', 'guardThreadReply
 LOG = logging.getLogger('oak-tieba-mem')
 SYSTEM = UNIFIED_EXTRACT_SYSTEM
 _SECRET = re.compile(r'(?i)(?:cookie|bduss|stoken|ptoken|authorization|令牌|验证码)\s*[=:：]\s*[^\s,;，；]+')
-_INTENT_SECTION = re.compile(r'(?ims)^#{2,3}\s*intent\s+and\s+constraints\b[ \t]*\n?[\s\S]*?(?=^#{2,3}\s+\S|\Z)')
+_SECTION_HEAD = r'(?:^#{1,6}\s+\S|^(?:Completed Work|Current State|Key Decisions|Files and Code|Pending(?: Jobs)?|Next Steps?|Errors and Fixes|Critical Context|Key Technical Concepts)\s*$|\Z)'
+_INTENT_SECTION = re.compile(rf'(?ims)^(?:#{1,6}\s*)?(?:intent\s+and\s+constraints|primary\s+request\s+and\s+intent)\b[ \t]*\n?[\s\S]*?(?={_SECTION_HEAD})')
+_CURRENT_STATE = re.compile(rf'(?ims)^(?:#{1,6}\s*)?current\s+state\b[ \t]*\n?[\s\S]*?(?={_SECTION_HEAD})')
+_SYSTEM_RULE = re.compile(r'tieba_settings|tieba_persona|tieba_list|smart_rag_query|readPerRound|canReplyNow|不先总结原帖|不为了回复而回复|不为回复而回复|篇幅由论证需要决定|不套用其他帖的结论|固定会话|本轮开工并行读取|不绕过答疑开关|发送前统一核对上下文|没有新问题时不必接话|当日剩余|当轮剩余|白名单只有', re.I)
 
 
 def strip_compaction_template(text):
-    """Remove only the fixed Intent and Constraints section from summaries."""
+    """Remove only the fixed Intent and Constraints / Current State boilerplate sections."""
     if not isinstance(text, str):
         return ''
     value = text.replace('\r\n', '\n').strip()
     value = re.sub(r'^【会话压缩摘要】\s*', '', value, flags=re.I)
     value = _INTENT_SECTION.sub('', value)
+    value = _CURRENT_STATE.sub('', value)
     value = re.sub(r'\n{3,}', '\n\n', value).strip()
-    # A heading and boilerplate alone has no durable conversational value.
     if not value or not re.sub(r'^#{1,6}\s+\S.*$', '', value, flags=re.M).strip():
+        return ''
+    if _SYSTEM_RULE.search(value) and not re.search(r'费尔巴哈|《[^》]+》|资本论|全集|选集|使用价值|生产关系|唯物|辩证', value):
         return ''
     return value
 
@@ -665,8 +670,9 @@ class TiebaMemoryService:
                 raise ValueError(extracted['errorType'] or 'invalid_extraction_response')
             written = 0
             for item in extracted['items']:
-                content = item['content']
-                if content == '[固定巡逻启动]' or clean(content) != content or '[redacted]' in content:
+                content = strip_compaction_template(clean(item['content']))
+                if (not content or content == '[固定巡逻启动]' or clean(content) != content or '[redacted]' in content
+                        or (_SYSTEM_RULE.search(content) and not re.search(r'费尔巴哈|《[^》]+》|资本论|全集|选集|使用价值|生产关系|唯物|辩证', content))):
                     continue
                 key = sha256(content.casefold().rstrip('.。').encode()).hexdigest()
                 with self.history.db() as db:
