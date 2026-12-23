@@ -681,7 +681,7 @@ test('hard commands /记住 /回忆 use deep mode, compaction auto-stores and re
   assert.equal(mock.requests[3].body.params.name, 'runtime_switches');
   assert.equal(mock.requests[4].body.params.name, 'distill_and_promote');
   assert.equal(mock.requests[4].body.params.arguments.zone, 'context');
-  assert.match(mock.requests[4].body.params.arguments.content, /【会话压缩摘要】讨论了劳动价值论与商品二重性/);
+  assert.match(mock.requests[4].body.params.arguments.content, /讨论了劳动价值论与商品二重性/);
   assert.equal(mock.requests[5].body.params.name, 'memory_recall');
   const afterCompact = await prompt(bot, dm(), { queryText: '继续' });
   assert.match(afterCompact, /会话刚完成压缩，OAK 自动召回的相关长期记忆.*同步后的记忆内容/s);

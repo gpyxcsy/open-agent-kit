@@ -234,6 +234,9 @@ class FeishuMemoryTests(unittest.TestCase):
         self.assertEqual([row['text'] for row in rows], ['蓝绿部署'])
 
     def test_web_compaction_uses_existing_web_principal(self):
+        self.memory.ask_override = lambda *args, **kwargs: json.dumps([
+            {'content': '[2026-12-23] 生产数据库迁移改为双写', 'category': 'project', 'importance': 0.8, 'pinned': False, 'sourceSeq': 1}
+        ], ensure_ascii=False)
         data = {'channel': 'web', 'chatType': 'direct', 'chatId': 'oak_operator', 'sessionId': 'web-session',
                 'compactionId': 'web-summary', 'summary': '生产数据库迁移改为双写'}
         self.assertTrue(self.memory.compaction(data)['queued'])
@@ -241,6 +244,22 @@ class FeishuMemoryTests(unittest.TestCase):
         items = self.memory.service.memory.list_items('oak_operator', 'personal')
         self.assertTrue(any('数据库迁移' in item.content for item in items))
         self.assertEqual(self.memory.recall({**OWNER, 'senderId': 'ou_guest', 'senderName': '', 'query': '数据库迁移'}), {'context': ''})
+
+    def test_compaction_strips_pure_template_and_rejects_empty_extraction(self):
+        pure = (
+            '### Intent and Constraints\n- 仅巡逻马克思主义哲学吧\n\n'
+            '### Current State\n- 当轮剩余 5 条\n\n'
+            '### Next Action\n- 读取 tieba_thread\n'
+        )
+        res = self.memory.compaction({**OWNER, 'sessionId': 's-tmpl', 'compactionId': 'c-tmpl', 'summary': pure})
+        self.assertFalse(res['queued'])
+        self.memory.ask_override = lambda *args, **kwargs: '[]'
+        res2 = self.memory.compaction({**OWNER, 'sessionId': 's-empty', 'compactionId': 'c-empty', 'summary': '### Completed Work\n闲聊结束'})
+        self.assertTrue(res2['queued'])
+        self.memory.sync_compactions()
+        with self.memory._db() as db:
+            state = db.execute("SELECT state FROM feishu_compactions WHERE id='c-empty'").fetchone()['state']
+        self.assertEqual(state, 'rejected')
 
     def test_auth_http_capture_recall_compaction_restart_and_tools(self):
         base = self.start_http()
@@ -275,6 +294,9 @@ class FeishuMemoryTests(unittest.TestCase):
                                               'arguments': {'session_id': 'forged', 'query': '部署',
                                                             'requested_user_id': 'ou_lin'}})
         self.assertNotEqual(rag_group['structuredContent'].get('reason'), 'unauthorized_scope')
+        self.memory.ask_override = lambda *args, **kwargs: json.dumps([
+            {'content': '[2026-12-23] 会话压缩摘要提到本月发布主线采用分批回滚', 'category': 'project', 'importance': 0.8, 'pinned': False, 'sourceSeq': 1}
+        ], ensure_ascii=False)
         payload = {**GROUP, 'sessionId': 'session-a', 'compactionId': 'summary-a', 'summary': '本月发布主线采用分批回滚'}
         self.assertTrue(self.post(base, '/compaction', payload)['queued'])
         self.assertFalse(self.post(base, '/compaction', payload)['queued'])

@@ -570,6 +570,14 @@ class RAGMemoryService:
         return {'decision': 'recalled', 'items': items, **metrics, **profile}
 
     def memory_remember(self, principal, content, *, zone='personal', requested_user_id=None, deep=False):
+        from .channel_memory import is_tieba_rule_or_ops_noise, strip_compaction_template
+
+        if isinstance(content, str) and not strip_compaction_template(content):
+            return self._refused('empty_template')
+        if isinstance(content, str) and self._memory_scope(
+                principal, self.resolve_principal_acl(principal), write=True) == 'tieba_forum' \
+                and is_tieba_rule_or_ops_noise(content):
+            return self._refused('rule_or_ops_noise')
         if deep:
             return self._remember(principal, content, zone, requested_user_id, 'verified_case', .95,
                                   resolved=True, is_pinned=True)
@@ -615,6 +623,13 @@ class RAGMemoryService:
     def distill_and_promote(self, principal, content, *, zone='personal'):
         if not isinstance(content, str) or not content.strip() or len(content) > 32000:
             return self._refused('invalid_content')
+        if zone == 'context':
+            from .channel_memory import strip_compaction_template
+
+            stripped = strip_compaction_template(content)
+            if not stripped:
+                return self._refused('empty_template')
+            content = stripped
         clean = redact(content)
         if reason := unsafe_reason(clean):
             return self._refused(reason)

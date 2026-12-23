@@ -21,6 +21,52 @@ from .rag_mem_service import Principal
 from .security import canonical, redact, safe_identifier, unsafe_reason
 
 
+_COMPACTION_DROP_HEADINGS = frozenset({
+    'intent and constraints', 'primary request and intent', 'current state', 'next action', 'next steps',
+})
+_COMPACTION_HEADINGS = _COMPACTION_DROP_HEADINGS | frozenset({
+    'completed work', 'key decisions', 'files and code', 'pending', 'pending jobs',
+    'errors and fixes', 'critical context', 'key technical concepts',
+})
+_TIEBA_RULE_OR_OPS = re.compile(
+    r'tieba_settings|tieba_persona|tieba_list|smart_rag_query|readPerRound|canReplyNow|'
+    r'不先总结原帖|不为了回复而回复|不为回复而回复|篇幅由论证需要决定|不套用其他帖的结论|'
+    r'固定会话|固定巡逻会话|本轮开工并行读取|不绕过答疑开关|发送前统一核对上下文|'
+    r'没有新问题时不必接话|当日剩余|当轮剩余|白名单只有|回复额度不可用|巡查未读为空|'
+    r'参考\s*OAK\s*记忆|处理历史讨论时可参考|只在有新问题或有实质价值时回复|'
+    r'不尝试拟稿发送|只处理对应贴吧|查帖不止查看第一页未读|处理理论问题时偏好查询本地书库', re.I,
+)
+_TIEBA_SUBSTANTIVE = re.compile(r'费尔巴哈|《[^》]+》|资本论|全集|选集|使用价值|生产关系|唯物|辩证法')
+
+
+def strip_compaction_template(text):
+    """Strip operational compaction sections with a line-oriented heading state machine."""
+    if not isinstance(text, str):
+        return ''
+    value = text.replace('\r\n', '\n').replace('\r', '\n').strip()
+    value = re.sub(r'^【会话压缩摘要】\s*', '', value)
+    kept = []
+    dropping = False
+    has_body = False
+    for line in value.splitlines():
+        markdown = re.match(r'^#{1,6}\s+(.+?)\s*$', line)
+        heading = re.sub(r'\s+#+\s*$', '', markdown.group(1) if markdown else line.strip())
+        normalized = ' '.join(heading.casefold().split())
+        is_heading = markdown is not None or normalized in _COMPACTION_HEADINGS
+        if is_heading:
+            dropping = normalized in _COMPACTION_DROP_HEADINGS
+        if not dropping:
+            kept.append(line)
+            if line.strip() and not is_heading:
+                has_body = True
+    return re.sub(r'\n{3,}', '\n\n', '\n'.join(kept)).strip() if has_body else ''
+
+
+def is_tieba_rule_or_ops_noise(text):
+    """Identify forum patrol rules while retaining substantive theoretical discussion."""
+    return isinstance(text, str) and bool(_TIEBA_RULE_OR_OPS.search(text) and not _TIEBA_SUBSTANTIVE.search(text))
+
+
 _CATEGORIES = frozenset({'trait', 'event', 'schedule', 'preference', 'project', 'conclusion', 'rule'})
 _UNDATED_CATEGORIES = frozenset({'trait', 'preference', 'rule'})
 _DATE_PREFIX = re.compile(r'^\[\d{4}-\d{2}-\d{2}(?:[ T]\d{2}:\d{2})?\]\s*')

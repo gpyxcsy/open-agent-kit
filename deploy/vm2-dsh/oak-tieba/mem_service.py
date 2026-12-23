@@ -22,7 +22,8 @@ from threading import Event, Lock, RLock, Thread
 import time
 from urllib.request import Request, ProxyHandler as HTTPProxyHandler, HTTPRedirectHandler, build_opener
 
-from mcp_hub.channel_memory import OpenAICompatModel, UNIFIED_EXTRACT_SYSTEM, extract_memories_from_timeline
+from mcp_hub.channel_memory import (OpenAICompatModel, UNIFIED_EXTRACT_SYSTEM, extract_memories_from_timeline,
+                                    is_tieba_rule_or_ops_noise, strip_compaction_template)
 from mcp_hub.mcp_server import TOOLS
 from mcp_hub.security import canonical, redact, safe_identifier, unsafe_reason
 
@@ -49,28 +50,6 @@ GUARD_POLICY_KEYS = ('guardAllowSend', 'guardDailyReplyLimit', 'guardThreadReply
 LOG = logging.getLogger('oak-tieba-mem')
 SYSTEM = UNIFIED_EXTRACT_SYSTEM
 _SECRET = re.compile(r'(?i)(?:cookie|bduss|stoken|ptoken|authorization|令牌|验证码)\s*[=:：]\s*[^\s,;，；]+')
-_SECTION_HEAD = r'(?:^#{1,6}\s+\S|^(?:Completed Work|Current State|Key Decisions|Files and Code|Pending(?: Jobs)?|Next Steps?|Errors and Fixes|Critical Context|Key Technical Concepts)\s*$|\Z)'
-_INTENT_SECTION = re.compile(rf'(?ims)^(?:#{1,6}\s*)?(?:intent\s+and\s+constraints|primary\s+request\s+and\s+intent)\b[ \t]*\n?[\s\S]*?(?={_SECTION_HEAD})')
-_CURRENT_STATE = re.compile(rf'(?ims)^(?:#{1,6}\s*)?current\s+state\b[ \t]*\n?[\s\S]*?(?={_SECTION_HEAD})')
-_SYSTEM_RULE = re.compile(r'tieba_settings|tieba_persona|tieba_list|smart_rag_query|readPerRound|canReplyNow|不先总结原帖|不为了回复而回复|不为回复而回复|篇幅由论证需要决定|不套用其他帖的结论|固定会话|本轮开工并行读取|不绕过答疑开关|发送前统一核对上下文|没有新问题时不必接话|当日剩余|当轮剩余|白名单只有', re.I)
-
-
-def strip_compaction_template(text):
-    """Remove only the fixed Intent and Constraints / Current State boilerplate sections."""
-    if not isinstance(text, str):
-        return ''
-    value = text.replace('\r\n', '\n').strip()
-    value = re.sub(r'^【会话压缩摘要】\s*', '', value, flags=re.I)
-    value = _INTENT_SECTION.sub('', value)
-    value = _CURRENT_STATE.sub('', value)
-    value = re.sub(r'\n{3,}', '\n\n', value).strip()
-    if not value or not re.sub(r'^#{1,6}\s+\S.*$', '', value, flags=re.M).strip():
-        return ''
-    if _SYSTEM_RULE.search(value) and not re.search(r'费尔巴哈|《[^》]+》|资本论|全集|选集|使用价值|生产关系|唯物|辩证', value):
-        return ''
-    return value
-
-
 def clean(text):
     # A Cookie header can contain many unlabelled values after its first pair.
     text = re.sub(r'(?im)\b(?:cookie|set-cookie)\s*[=:：][^\r\n]*', '[redacted]', canonical(str(text)))
@@ -599,12 +578,38 @@ class TiebaMemoryService:
                             db.execute("UPDATE tieba_compactions SET state='rejected',content='' WHERE session_id=? AND id=?", key)
                         continue
                     if job['state'] == 'queued':
-                        result = self.proxy.call('distill_and_promote', {'content': content, 'zone': 'context'})
-                        if result.get('decision') != 'promoted':
-                            if result.get('reason') in ('invalid_content', 'invalid_memory_reconciliation', 'sensitive_content', 'untrusted_instruction'):
-                                with self.history.db() as db:
-                                    db.execute("UPDATE tieba_compactions SET state='rejected',content='' WHERE session_id=? AND id=?", key)
+                        with self.controls:
+                            info, model = self.model_info.copy(), self.model
+                        ask = self.ask_override or (model.ask if model else None)
+                        if ask is None:
                             continue
+                        date_label = datetime.now(UTC).astimezone().date().isoformat()
+                        extracted = extract_memories_from_timeline(
+                            ask=ask,
+                            events=[{'seq': 1, 'dateLabel': date_label, 'timeLabel': '', 'uid': '',
+                                     'speaker': '会话压缩摘要', 'owner': False, 'isBot': False, 'text': content}],
+                            chat_kind='forum', date_label=date_label, time_label='',
+                            max_tokens=info['maxTokens'], temperature=info['temperature'],
+                        )
+                        if not extracted['ok']:
+                            continue
+                        facts = []
+                        for item in extracted['items']:
+                            fact = clean(item.get('content', ''))
+                            if fact and fact != '[redacted]' and clean(fact) == fact and not is_tieba_rule_or_ops_noise(fact):
+                                facts.append(fact)
+                        if not facts:
+                            with self.history.db() as db:
+                                db.execute("UPDATE tieba_compactions SET state='rejected',content='' WHERE session_id=? AND id=?", key)
+                            continue
+                        failed = False
+                        for fact in dict.fromkeys(facts):
+                            result = self.proxy.call('distill_and_promote', {'content': fact, 'zone': 'context'})
+                            if result.get('decision') != 'promoted':
+                                failed = True
+                        if failed:
+                            continue
+                        content = '\n'.join(dict.fromkeys(facts))
                         with self.history.db() as db:
                             db.execute("UPDATE tieba_compactions SET state='promoted' WHERE session_id=? AND id=?", key)
                     result = self.proxy.call('memory_recall', {'query': content[:2000], 'zone': 'context', 'limit': 6, 'max_tokens': 900})
@@ -672,7 +677,7 @@ class TiebaMemoryService:
             for item in extracted['items']:
                 content = strip_compaction_template(clean(item['content']))
                 if (not content or content == '[固定巡逻启动]' or clean(content) != content or '[redacted]' in content
-                        or (_SYSTEM_RULE.search(content) and not re.search(r'费尔巴哈|《[^》]+》|资本论|全集|选集|使用价值|生产关系|唯物|辩证', content))):
+                        or is_tieba_rule_or_ops_noise(content)):
                     continue
                 key = sha256(content.casefold().rstrip('.。').encode()).hexdigest()
                 with self.history.db() as db:

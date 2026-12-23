@@ -19,25 +19,9 @@ from urllib.parse import urlsplit, urlunsplit
 
 from mcp_hub.channel_memory import (
     ChannelMemoryEngine, OpenAICompatModel, channel_identifier, normalize_conversation_kind, valid_channel,
+    extract_memories_from_timeline, strip_compaction_template,
 )
 
-_SECTION_HEAD = (
-    r'(?:^#{1,6}\s+\S|^(?:Completed Work|Key Decisions|Files and Code|Pending(?: Jobs)?|'
-    r'Next Steps?|Errors and Fixes|Critical Context|Key Technical Concepts)\s*$|(?![\s\S]))'
-)
-_INTENT_SECTION = re.compile(
-    rf'(?ims)^(?:#{1,6}\s*)?(?:intent\s+and\s+constraints|primary\s+request\s+and\s+intent)\b[ \t]*\n?[\s\S]*?(?={_SECTION_HEAD})'
-)
-_CURRENT_STATE_SECTION = re.compile(
-    rf'(?ims)^(?:#{1,6}\s*)?current\s+state\b[ \t]*\n?[\s\S]*?(?={_SECTION_HEAD})'
-)
-
-def strip_compaction_template(text):
-    value = re.sub(r'^【会话压缩摘要】\s*', '', str(text).replace('\r\n', '\n').strip(), flags=re.I)
-    value = _INTENT_SECTION.sub('', value)
-    value = _CURRENT_STATE_SECTION.sub('', value)
-    value = re.sub(r'\n{3,}', '\n\n', value).strip()
-    return value if value and re.sub(r'^#{1,6}\s+\S.*$', '', value, flags=re.M).strip() else ''
 from mcp_hub.context_cache import estimate_tokens
 from mcp_hub.mcp_server import MAX_BYTES, MCPServer, build_service, data_dir
 from mcp_hub.rag_mem_service import Principal
@@ -431,9 +415,11 @@ class IMMemory:
             raise ValueError('invalid_compaction_summary')
         if not self.service.runtime_switches()['compaction_sync_archive']:
             return {'queued': False}
-        # Redact before persisting a durable job.
         content = strip_compaction_template(redact('【会话压缩摘要】\n' + summary.strip()[:16000]))
         if not content or unsafe_reason(content):
+            with self._db() as db:
+                db.execute("INSERT OR REPLACE INTO feishu_compactions(session_id,id,channel_key,content,state) VALUES (?,?,?,'','rejected')",
+                           (sid, event_id, channel_key))
             return {'queued': False}
         with self._db() as db:
             result = db.execute('''INSERT OR IGNORE INTO feishu_compactions(session_id, id, channel_key, content)
@@ -462,18 +448,54 @@ class IMMemory:
             return
         _, identity, zone = scope
         channel, external = job['channel_key'].split(':', 1)
+        content = strip_compaction_template(redact(job['content']))
+        if not content or unsafe_reason(content):
+            with self._db() as db:
+                db.execute("UPDATE feishu_compactions SET state='rejected', content='' WHERE session_id=? AND id=?", args)
+            return
         if job['state'] == 'queued':
             if not self.service.runtime_switches()['compaction_sync_archive']:
                 return
-            result = self.service.distill_and_promote(Principal(identity, identity, fixed_memory_scope=True), job['content'], zone=zone)
-            if result.get('decision') != 'promoted':
-                if result.get('reason') in ('invalid_content', 'invalid_memory_reconciliation', 'sensitive_content', 'untrusted_instruction'):
-                    with self._db() as db:
-                        db.execute("UPDATE feishu_compactions SET state='rejected', content='' WHERE session_id=? AND id=?", args)
+            with self.controls:
+                model, info = self.model, self.model_info.copy()
+                ask_override = self.ask_override
+            remote_url = os.environ.get('OAK_EXTRACT_URL', '').strip()
+            remote_token = os.environ.get('OAK_EXTRACT_TOKEN', '').strip()
+            remote = self._remote_ask(remote_url, remote_token) if remote_url and not ask_override else None
+            if ask_override:
+                ask = ask_override
+            elif remote:
+                ask = remote
+            elif model:
+                ask = lambda system, prompt, **_: model.ask(
+                    system, prompt, max_tokens=info['maxTokens'], temperature=info['temperature'])
+            else:
                 return
+            date_label = datetime.now(timezone.utc).astimezone().date().isoformat()
+            extracted = extract_memories_from_timeline(
+                ask=ask,
+                events=[{'seq': 1, 'dateLabel': date_label, 'timeLabel': '', 'uid': '',
+                         'speaker': '会话压缩摘要', 'owner': False, 'isBot': False, 'text': content}],
+                chat_kind='forum' if channel == 'tieba' else 'private',
+                date_label=date_label, time_label='', max_tokens=info['maxTokens'], temperature=info['temperature'],
+            )
+            if not extracted['ok']:
+                return
+            facts = [strip_compaction_template(redact(item['content'])) for item in extracted['items']]
+            facts = [fact for fact in facts if fact and not unsafe_reason(fact)]
+            if not facts:
+                with self._db() as db:
+                    db.execute("UPDATE feishu_compactions SET state='rejected', content='' WHERE session_id=? AND id=?", args)
+                return
+            principal = Principal(identity, identity, fixed_memory_scope=True)
+            failed = any(self.service.distill_and_promote(principal, fact, zone=zone).get('decision') != 'promoted'
+                         for fact in dict.fromkeys(facts))
+            if failed:
+                return
+            content = '\n'.join(dict.fromkeys(facts))
             with self._db() as db:
                 db.execute("UPDATE feishu_compactions SET state='promoted' WHERE session_id=? AND id=?", args)
-        context = self.engine.recall_context(channel, external, job['content'])
+        context = self.engine.recall_context(channel, external, content)
         with self._db() as db:
             db.execute("UPDATE feishu_compactions SET state='ready', content='', context=? WHERE session_id=? AND id=?",
                        (context, *args))

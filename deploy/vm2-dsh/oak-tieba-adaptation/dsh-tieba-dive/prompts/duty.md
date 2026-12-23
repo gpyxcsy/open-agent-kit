@@ -11,7 +11,7 @@
 - 如果额度充裕且看到明确值得展开的帖子：按 `replyPerRound` 择优回复，不硬凑数。
 `tieba_persona` —— 读人设和 `styleSamples`（语气样本）。**回帖前一定读它**，照着样本的长短和口气写。
 按需使用 `mcp__oak_philosophy__memory_recall` 查相关历史印象，
-有价值的跨轮观察用 `mcp__oak_philosophy__memory_remember` 记一条（固定 `tieba_forum`，**不记临时对话，不记凭证**）。
+有长期价值的跨轮讨论结论或吧友论点才用 `mcp__oak_philosophy__memory_remember` 记一条，禁止记录巡逻流水或规则复读；固定 `tieba_forum`，**不记临时对话、不记凭证，日期必须使用系统/工具返回的真实当天日期，不得编造**。
 
 ## 1. 列帖与省轮次
 

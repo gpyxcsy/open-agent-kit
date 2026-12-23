@@ -476,23 +476,26 @@ async function mcpCall(api, name, arguments_, identity, timeoutMs = 35_000, logS
 
 export function stripCompactionTemplate(input) {
   if (typeof input !== 'string') return '';
-  let text = input.replace(/\r\n/gu, '\n').replace(/^【会话压缩摘要】\s*/u, '').trim();
-  const lines = text.split('\n');
+  const dropHeadings = new Set([
+    'intent and constraints', 'primary request and intent', 'current state', 'next action', 'next steps',
+  ]);
+  const knownHeadings = new Set([...dropHeadings, 'completed work', 'key decisions', 'files and code',
+    'pending', 'pending jobs', 'errors and fixes', 'critical context', 'key technical concepts']);
+  const text = input.replace(/\r\n?/gu, '\n').replace(/^【会话压缩摘要】\s*/u, '').trim();
   const kept = [];
   let dropping = false;
-  for (const line of lines) {
-    const heading = line.match(/^#{1,6}\s+(.+?)\s*$/u)?.[1] ?? line.trim();
-    const isHeading = /^#{1,6}\s+\S/u.test(line)
-      || /^(?:Intent and Constraints|Primary Request and Intent|Current State|Completed Work|Key Decisions|Files and Code|Pending(?: Jobs)?|Next Steps?|Errors and Fixes|Critical Context|Key Technical Concepts)$/iu.test(line.trim());
-    if (isHeading) {
-      dropping = /^(?:Intent\s+and\s+Constraints|Primary\s+Request\s+and\s+Intent|Current\s+State)$/iu.test(heading.trim());
+  let hasBody = false;
+  for (const line of text.split('\n')) {
+    const markdownHeading = line.match(/^#{1,6}\s+(.+?)\s*$/u);
+    const heading = (markdownHeading?.[1] ?? line.trim()).replace(/\s+#+\s*$/u, '').trim().toLocaleLowerCase();
+    const isHeading = Boolean(markdownHeading) || knownHeadings.has(heading);
+    if (isHeading) dropping = dropHeadings.has(heading);
+    if (!dropping) {
+      kept.push(line);
+      if (line.trim() && !isHeading) hasBody = true;
     }
-    if (!dropping) kept.push(line);
   }
-  text = kept.join('\n');
-  text = text.replace(/\n{3,}/gu, '\n\n').trim();
-  if (!text || !text.replace(/^#{1,6}\s+\S.*$/gmu, '').trim()) return '';
-  return text;
+  return hasBody ? kept.join('\n').replace(/\n{3,}/gu, '\n\n').trim() : '';
 }
 
 function summaryTextOf(event) {
@@ -1227,21 +1230,42 @@ export default {
       if (seenCompactions.size > 512) seenCompactions.delete(seenCompactions.values().next().value);
       const summary = summaryTextOf(event);
       if (!summary) return;
-      const content = oneLine(`【会话压缩摘要】${summary}`, 16000);
+      const dateLabel = eastEightTime(Date.now()).dateLabel;
+      const content = oneLine(summary, 16000);
       if (!content) return;
       const prev = compactionQueues.get(identity) || Promise.resolve();
       const job = prev.then(async () => {
         if (!active) return;
         const switches = await mcpCall(api, 'runtime_switches', {}, identity, 5_000);
         if (switches?.ok && switches.compaction_sync_archive === false) return;
-        const stored = await mcpCall(api, 'distill_and_promote', { content, zone: 'context' }, identity, 15_000);
-        if (!stored?.ok) {
-          api.log?.warn(`会话压缩归档写入 OAK 失败（${chatId}）：${stored?.message || 'unknown'}`);
-          return;
+        let facts = [content];
+        if (typeof api.extractMemories === 'function') {
+          const extracted = await api.extractMemories({
+            channel: 'qq', chatKind: 'private', dateLabel, timeLabel: '',
+            events: [{ seq: 1, uid: chat.kind === 'group' ? '' : String(chat.userId || ''),
+              speaker: '会话压缩摘要', owner: true, isBot: false, text: content }],
+          });
+          if (!extracted?.ok) {
+            api.log?.warn(`会话压缩摘要提炼暂不可用（${chatId}）：${extracted?.errorType || 'unknown'}`);
+            return;
+          }
+          facts = Array.isArray(extracted.items)
+            ? extracted.items.map((item) => stripCompactionTemplate(item?.content)).filter(Boolean)
+            : [];
+        }
+        if (!facts.length) return;
+        const storedItems = [];
+        for (const fact of [...new Set(facts)]) {
+          const stored = await mcpCall(api, 'distill_and_promote', { content: fact, zone: 'context' }, identity, 15_000);
+          if (!stored?.ok) {
+            api.log?.warn(`会话压缩归档写入 OAK 失败（${chatId}）：${stored?.message || 'unknown'}`);
+            return;
+          }
+          storedItems.push(fact);
         }
         const recallScope = chat.kind === 'group' ? { zone: 'group' } : {};
         const recalled = await mcpCall(api, 'memory_recall', {
-          query: content.slice(0, 600), limit: 6, max_tokens: 1600, include_pinned: true, ...recallScope,
+          query: storedItems.join(' ').slice(0, 600), limit: 6, max_tokens: 1600, include_pinned: true, ...recallScope,
         }, identity, 10_000);
         if (active && recalled?.ok && Array.isArray(recalled.items)) {
           const items = recallScope.zone ? recalled.items.filter((item) => item?.zone === recallScope.zone) : recalled.items;
