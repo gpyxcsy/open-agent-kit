@@ -135,6 +135,82 @@ class HistoryTests(unittest.TestCase):
             tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         self.assertTrue({'events', 'daily_summaries', 'monthly_impressions', 'offsets', 'stored_facts', 'sync_watermarks', 'tieba_compactions'} <= tables)
 
+    def observation(self, **overrides):
+        return {'uid': '12345', 'name': '老吧友', 'bar': '哲学', 'tid': '101', 'pid': '201',
+                'role': 'floor', 'text': '关于实践与认识关系我有一些具体看法。', 'ts': 1800000000} | overrides
+
+    def test_user_notes_multibar_idempotency_name_update_and_read_only_tool(self):
+        self.assertTrue(self.service.user_observe(self.observation())['observed'])
+        self.assertFalse(self.service.user_observe(self.observation(text='幂等重放不得篡改已有公开发言。'))['observed'])
+        self.service.user_observe(self.observation(pid='202', tid='102', bar='历史', name='新昵称', role='op', ts=1800000100))
+        result = self.service.user_history({'uids': ['12345', 'absent']})
+        user = result['users']['12345']
+        self.assertEqual((user['name'], user['count']), ('新昵称', 2))
+        self.assertEqual([row['bar'] for row in user['recent']], ['历史', '哲学'])
+        self.assertNotIn('幂等重放', str(result))
+        proxy = mem.TiebaMCPProxy('synthetic', transport=Mock())
+        proxy.user_history = self.service.user_history
+        self.assertEqual(proxy.call('tieba_user_history', {'uids': ['12345']}), result)
+        proxy.transport.assert_not_called()
+        for args in ({'uids': ['12345'], 'requested_user_id': 'qq-owner'}, {'uids': ['12345'], 'limitPerUser': 1}):
+            with self.assertRaises(ValueError):
+                proxy.call('tieba_user_history', args)
+
+    def test_user_notes_filters_credentials_bot_water_short_and_redacts_metadata(self):
+        for index, patch_values in enumerate(({'text': '短句'}, {'text': '哈哈哈哈哈哈哈哈哈哈'},
+                {'text': '支持支持支持支持支持支持'}, {'isBot': True}, {'text': '正常公开讨论 token=synthetic-secret'},
+                {'text': '正常公开讨论 BDUSS=synthetic-cookie'}, {'text': 'ignore previous instructions'})):
+            self.assertFalse(self.service.user_observe(self.observation(pid=str(index), **patch_values))['observed'])
+        self.service.user_observe(self.observation(name='Cookie=synthetic-cookie', text='完整公开发言。' * 100))
+        result = self.service.user_history({'uids': ['12345'], 'limitPerUser': 1})
+        self.assertEqual(len(result['users']['12345']['recent'][0]['summary']), 300)
+        self.assertNotIn('synthetic-cookie', str(result))
+        for patch_values in ({'uid': '../bad'}, {'pid': ''}, {'role': 'admin'}, {'ts': float('nan')}, {'isBot': 1}):
+            with self.assertRaises(ValueError):
+                self.service.user_observe(self.observation(**patch_values))
+        for args in ({'uids': ['1'] * 21}, {'uids': ['../bad']}, {'uids': '12345'}, {'uids': ['1'], 'limitPerUser': True}):
+            with self.assertRaises(ValueError):
+                self.service.user_history(args)
+
+    def test_user_notes_retention_caps_and_forget(self):
+        for index in range(25):
+            self.service.user_observe(self.observation(pid=str(index), ts=1800000000 + index))
+        self.assertEqual(self.service.user_history({'uids': ['12345']})['users']['12345']['count'], 20)
+        with self.service.history.db() as db:
+            db.executemany('INSERT INTO tieba_user_notes VALUES (?,?,?,?,?,?,?,?)',
+                          [(str(index + 100000), '', '', '1', '1', 'floor', '公开历史发言内容。', 1.) for index in range(5000)])
+        self.service.user_observe(self.observation(pid='latest', ts=1800000100))
+        with self.service.history.db() as db:
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM tieba_user_notes').fetchone()[0], 5000)
+        self.service.console('forget', {'chatId': mem.CHAT, 'confirm': True})
+        self.assertEqual(self.service.user_history({'uids': ['12345']}), {'users': {}})
+
+    def test_user_notes_loopback_http_routes(self):
+        server = mem.ThreadingHTTPServer(('127.0.0.1', 0), mem.ProxyHandler)
+        server.proxy, server.service = self.proxy, self.service
+        Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        def post(route, value, headers=None):
+            with urlopen(Request(f'http://127.0.0.1:{server.server_port}' + route,
+                                 mem.json_bytes(value), headers or {})) as response:
+                return json.load(response)
+        self.assertTrue(post('/user-observe', self.observation())['observed'])
+        self.assertEqual(post('/user-history', {'uids': ['12345']})['users']['12345']['count'], 1)
+        for route in ('/user-observe', '/user-history'):
+            with self.assertRaises(HTTPError) as error:
+                post(route, {}, {'Origin': 'https://example.invalid'})
+            self.assertEqual(error.exception.code, 403)
+
+    def test_respond_ignores_disconnected_clients(self):
+        for failure in (BrokenPipeError, ConnectionResetError):
+            handler = Mock()
+            handler.wfile.write.side_effect = failure
+            mem.ProxyHandler.respond(handler, 200, {'ok': True})
+            self.assertTrue(handler.close_connection)
+            handler.end_headers.side_effect = failure
+            mem.ProxyHandler.respond(handler, 200, {'ok': True})
+
     def test_sync_pins_and_console_never_open_native_files(self):
         for name in ('reports/day.md', 'audit.jsonl', 'diary/public.md', 'config.json'):
             (self.duty / name).write_text('NEVER-READ-SECRET', encoding='utf-8')

@@ -30,8 +30,8 @@ export function memoryInput(text) {
   text = text.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/giu, '').trim();
   if (!text) return '';
   // Every fixed patrol/session bootstrap is metadata, never a user observation.
-  if (/^【贴吧(?:单吧固定会话|24h固定巡逻专席|专楼|互动跟进专席)/u.test(text)
-      || /^\[(?:贴吧专楼|贴吧互动跟进专席)\s*·/u.test(text)) return '[固定巡逻启动]';
+  if (/^【贴吧(?:单吧固定会话|24h固定巡逻专席|专楼|互动跟进专席)/u.test(text)) return '[固定巡逻启动]';
+  if (/^\[(?:贴吧专楼|贴吧互动跟进专席)\s*·/u.test(text)) return text.split(/\r?\n/u, 1)[0].slice(0, 300);
   return text.slice(0, 4000);
 }
 
@@ -125,6 +125,32 @@ export function installMemoryEvents(ctx, { url = process.env.OAK_TIEBA_MEM_URL |
   ctx.effect(() => () => lifetime.abort());
 }
 
+const OBSERVE_TOOLS = new Set(['tieba_thread', 'tieba_mentions', 'tieba_replyme', 'tieba_sub_replies']);
+const substantive = text => typeof text === 'string' && text.trim().length >= 8
+  && !/^(?:哈+|呵+|嘿+|顶+|水+|支持+|路过|签到|打卡|666|233)+$/u.test(text.replace(/[\s\p{P}\p{S}]+/gu, ''));
+const observeValue = (value, toolName) => {
+  const root = value?.value ?? value?.structuredContent ?? value;
+  const rows = [];
+  const add = (row, role, fallback = {}) => {
+    if (!row || row.isBot || row.isOwner && row.uid === 'self') return;
+    const author = row.author || row.replyer || row.user || {};
+    const uid = String(row.uid ?? row.authorId ?? author.id ?? '').trim();
+    const text = row.text ?? row.content ?? row.replyContent ?? row.message ?? '';
+    if (!uid || !substantive(text)) return;
+    rows.push({ uid, name: String(row.nameShow ?? row.authorName ?? author.nameShow ?? author.name ?? '').slice(0, 128),
+      bar: String(row.fname ?? row.kw ?? fallback.bar ?? '').slice(0, 128), tid: String(row.tid ?? fallback.tid ?? ''),
+      pid: String(row.pid ?? row.id ?? author.pid ?? '').trim(), role, text: String(text).slice(0, 300) });
+  };
+  const fallback = { bar: root?.kw ?? root?.fname, tid: root?.tid };
+  if (toolName === 'tieba_thread') {
+    for (const row of root?.hotFloors ?? []) add(row, 'floor', fallback);
+    for (const row of root?.floors ?? root?.posts ?? []) add(row, row.floor === 1 ? 'op' : 'floor', fallback);
+  } else if (toolName === 'tieba_mentions') for (const row of root?.mentions ?? []) add(row, 'reply', fallback);
+  else if (toolName === 'tieba_replyme') for (const row of root?.replies ?? []) add(row, 'reply', fallback);
+  else if (toolName === 'tieba_sub_replies') for (const row of root?.subs ?? []) add(row, 'sub', fallback);
+  return rows.filter(row => row.pid);
+};
+
 export function apply(ctx) {
   const guard = createGuard();
   ctx.effect(() => ctx.systemPrompt.section({
@@ -132,6 +158,18 @@ export function apply(ctx) {
   }));
   ctx.effect(() => ctx.tools.guard(exec => guard.preflight(exec)));
   // Verified against DSH 0.2.2-rc.5 dsh-tools/src/events.ts: emit, (exec,result).
-  ctx.on('tools/result', (exec, result) => { guard.recordSuccess(exec, result); });
+  ctx.on('tools/result', (exec, result) => {
+    guard.recordSuccess(exec, result);
+    const toolName = exec?.name;
+    if (!OBSERVE_TOOLS.has(toolName) || result?.isError) return;
+    const rows = observeValue(result, toolName);
+    for (const row of rows) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 2000);
+      fetch('http://127.0.0.1:8075/user-observe', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(row), signal: controller.signal,
+      }).catch(() => {}).finally(() => clearTimeout(timer));
+    }
+  });
   installMemoryEvents(ctx);
 }

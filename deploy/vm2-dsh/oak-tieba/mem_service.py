@@ -29,7 +29,11 @@ from mcp_hub.security import canonical, redact, safe_identifier, unsafe_reason
 SCOPE = 'tieba_forum'
 CHAT = 'tieba:forum:public'
 MAX_FRAME = 1024 * 1024
-ALLOWED_TOOLS = frozenset({'ping', 'smart_rag_query', 'memory_recall', 'memory_remember', 'distill_and_promote'})
+ALLOWED_TOOLS = frozenset({'ping', 'smart_rag_query', 'memory_recall', 'memory_remember', 'distill_and_promote', 'tieba_user_history'})
+USER_HISTORY_TOOL = ('按真实贴吧用户 UID 只读查询最近公开发言，便于辨识同一吧友并连续交流。仅返回公开摘要，不接受 requested_user_id。',
+                     {'type': 'object', 'properties': {'uids': {'type': 'array', 'items': {'type': 'string'}, 'maxItems': 20}},
+                      'required': ['uids'], 'additionalProperties': False})
+LOCAL_TOOLS = {**TOOLS, 'tieba_user_history': USER_HISTORY_TOOL}
 DEFAULTS = {'aiExtractEnabled': True, 'aiExtractIntervalSec': 1800,
             'aiExtractMinMessages': 1, 'aiExtractSilenceSec': 60,
             'historyCompressDays': 7, 'compactionSyncArchive': True,
@@ -67,6 +71,24 @@ def clean(text):
     text = re.sub(r'(?im)\b(?:cookie|set-cookie)\s*[=:：][^\r\n]*', '[redacted]', canonical(str(text)))
     text = _SECRET.sub('[redacted]', redact(text)).strip()
     return '' if unsafe_reason(text) else text
+
+
+def validate_user_id(uid):
+    if not isinstance(uid, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,128}', uid):
+        raise ValueError('invalid_tieba_uid')
+    return uid
+
+
+def validate_user_ids(uids):
+    if not isinstance(uids, list) or len(uids) > 20:
+        raise ValueError('invalid_tieba_uids')
+    return list(dict.fromkeys(validate_user_id(uid) for uid in uids))
+
+
+def substantive_user_text(text):
+    compact = re.sub(r'[\W_]+', '', text, flags=re.UNICODE)
+    return len(compact) >= 8 and len(set(compact.casefold())) >= 4 and not re.fullmatch(
+        r'(?i)(?:哈哈|呵呵|嘿嘿|嘻嘻|顶|水|赞|支持|路过|签到|打卡|666|233|up)+', compact)
 
 
 def load_json(path, fallback):
@@ -112,6 +134,7 @@ class TiebaMCPProxy:
         if not re.match(r'^http://127\.0\.0\.1(?::\d+)?/(?:mcp|mcp/philosophy|mcp/private)$', self.url):
             raise ValueError('invalid_philosophy_mcp_url')
         self.transport = transport
+        self.user_history = None
         self.opener = build_opener(HTTPProxyHandler({}), NoRedirect())
 
     @staticmethod
@@ -130,6 +153,10 @@ class TiebaMCPProxy:
             if not isinstance(name, str) or name not in ALLOWED_TOOLS or not isinstance(arguments, dict):
                 raise ValueError('tool_not_allowed')
             # Reconstruct the envelope: never forward client identity/session headers or metadata.
+            if name == 'tieba_user_history':
+                if arguments.keys() != {'uids'}:
+                    raise ValueError('invalid_user_history_arguments')
+                validate_user_ids(arguments['uids'])
             arguments = {key: value for key, value in arguments.items() if key != 'requested_user_id'}
             if name == 'smart_rag_query':
                 sid = arguments.get('session_id', 'default')
@@ -148,10 +175,16 @@ class TiebaMCPProxy:
                    'MCP-Protocol-Version': '2025-06-18'}
         if payload['method'] == 'tools/list':
             return {'jsonrpc': '2.0', 'id': payload.get('id'), 'result': {'tools': [
-                {'name': name, 'description': TOOLS[name][0], 'inputSchema': {
-                    **TOOLS[name][1], 'properties': {k: v for k, v in TOOLS[name][1]['properties'].items()
+                {'name': name, 'description': LOCAL_TOOLS[name][0], 'inputSchema': {
+                    **LOCAL_TOOLS[name][1], 'properties': {k: v for k, v in LOCAL_TOOLS[name][1]['properties'].items()
                                                    if k != 'requested_user_id'}}}
                 for name in sorted(ALLOWED_TOOLS)]}}
+        if payload['method'] == 'tools/call' and payload['params']['name'] == 'tieba_user_history':
+            if not callable(self.user_history):
+                raise ValueError('user_history_unavailable')
+            result = self.user_history(payload['params']['arguments'])
+            return {'jsonrpc': '2.0', 'id': payload.get('id'), 'result': {
+                'structuredContent': result, 'content': [{'type': 'text', 'text': json.dumps(result, ensure_ascii=False)}]}}
         if payload['method'] == 'notifications/initialized':
             return None
         if self.transport is not None:
@@ -204,6 +237,11 @@ class TiebaHistoryStore:
                     state TEXT NOT NULL DEFAULT 'queued', context TEXT NOT NULL DEFAULT '',
                     PRIMARY KEY(session_id, id));
                 CREATE INDEX IF NOT EXISTS tieba_compaction_session ON tieba_compactions(session_id, state);
+                CREATE TABLE IF NOT EXISTS tieba_user_notes (
+                    uid TEXT NOT NULL, name TEXT NOT NULL, bar TEXT NOT NULL, tid TEXT NOT NULL,
+                    pid TEXT NOT NULL, role TEXT NOT NULL, summary TEXT NOT NULL, ts REAL NOT NULL,
+                    PRIMARY KEY(uid, pid));
+                CREATE INDEX IF NOT EXISTS tieba_user_notes_uid_ts ON tieba_user_notes(uid, ts DESC);
             ''')
         os.chmod(self.path, 0o600)
 
@@ -254,6 +292,7 @@ class TiebaMemoryService:
         self.stop, self.compaction_ready = Event(), Event()
         self.compactions = Lock()
         self.history = TiebaHistoryStore(self.root / 'tieba_history.sqlite')
+        self.proxy.user_history = self.user_history
         self.settings = {**DEFAULTS, **load_json(self.root / 'settings.json', {})}
         if not self.guard_policy_file.exists() and self.guard_policy_file.parent.is_dir():
             try:
@@ -430,6 +469,61 @@ class TiebaMemoryService:
                 or type(ts) not in (float, int) or not math.isfinite(ts) or not 0 <= ts <= 253402300799):
             raise ValueError('invalid_capture')
         return {'captured': bool(self.history.capture_event(text, is_bot, message_id, ts))}
+
+    def user_observe(self, data):
+        if data.keys() - {'uid', 'name', 'bar', 'tid', 'pid', 'role', 'text', 'ts', 'isBot'}:
+            raise ValueError('invalid_user_observation')
+        uid = validate_user_id(data.get('uid'))
+        pid, tid = validate_user_id(data.get('pid')), validate_user_id(data.get('tid'))
+        role, text = data.get('role'), data.get('text')
+        ts = data.get('ts', time.time())
+        if (role not in ('op', 'floor', 'sub', 'reply') or not isinstance(text, str)
+                or len(text) > 32000 or type(data.get('isBot', False)) is not bool
+                or type(ts) not in (int, float) or not math.isfinite(ts) or not 0 <= ts <= 253402300799):
+            raise ValueError('invalid_user_observation')
+        # Credential-bearing observations are dropped as a whole, before truncation.
+        summary = clean(text)
+        if data.get('isBot') or not summary or summary != canonical(text).strip() or '[redacted]' in summary:
+            return {'observed': False}
+        summary = summary[:300]
+        if not substantive_user_text(summary):
+            return {'observed': False}
+        metadata = []
+        for key, maximum in (('name', 128), ('bar', 128)):
+            value = data.get(key, '')
+            if not isinstance(value, str) or len(value) > 512:
+                raise ValueError('invalid_user_metadata')
+            metadata.append(clean(value)[:maximum])
+        name, bar = metadata
+        with self.history.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            inserted = db.execute('INSERT OR IGNORE INTO tieba_user_notes VALUES (?,?,?,?,?,?,?,?)',
+                                  (uid, name, bar, tid, pid, role, summary, ts)).rowcount
+            if name:
+                db.execute('UPDATE tieba_user_notes SET name=? WHERE uid=? AND name!=?', (name, uid, name))
+            db.execute('DELETE FROM tieba_user_notes WHERE uid=? AND rowid NOT IN '
+                       '(SELECT rowid FROM tieba_user_notes WHERE uid=? ORDER BY ts DESC,rowid DESC LIMIT 20)', (uid, uid))
+            db.execute('DELETE FROM tieba_user_notes WHERE rowid NOT IN '
+                       '(SELECT rowid FROM tieba_user_notes ORDER BY ts DESC,rowid DESC LIMIT 5000)')
+        return {'observed': bool(inserted)}
+
+    def user_history(self, data):
+        if data.keys() - {'uids', 'limitPerUser'}:
+            raise ValueError('invalid_user_history_arguments')
+        uids = validate_user_ids(data.get('uids'))
+        limit = data.get('limitPerUser', 3)
+        if type(limit) is not int or not 1 <= limit <= 20:
+            raise ValueError('invalid_user_history_limit')
+        users = {}
+        with self.history.db() as db:
+            for uid in uids:
+                rows = db.execute('SELECT * FROM tieba_user_notes WHERE uid=? ORDER BY ts DESC,rowid DESC', (uid,)).fetchall()
+                if rows:
+                    users[uid] = {'name': clean(rows[0]['name']), 'count': len(rows), 'recent': [
+                        {'bar': clean(row['bar']), 'tid': row['tid'], 'role': row['role'],
+                         'summary': clean(row['summary'])[:300], 'date': datetime.fromtimestamp(row['ts'], UTC).date().isoformat()}
+                        for row in rows[:limit]]}
+        return {'users': users}
 
     @staticmethod
     def recall_text(result, zone):
@@ -725,7 +819,7 @@ class TiebaMemoryService:
             if args.get('confirm') is not True or args.get('chatId') != CHAT:
                 raise ValueError('confirmation_required')
             with self.jobs, self.storage, self.history.db() as db:
-                for table in ('events', 'offsets', 'daily_summaries', 'monthly_impressions', 'tieba_compactions'):
+                for table in ('events', 'offsets', 'daily_summaries', 'monthly_impressions', 'tieba_compactions', 'tieba_user_notes'):
                     db.execute('DELETE FROM ' + table)
                 # Preserve legacy watermarks and durable fact deduplication.
             return {'ok': True, 'message': '已清除贴吧本地历史；长期记忆请在记忆观测台独立管理。'}
@@ -797,17 +891,20 @@ class ProxyHandler(BaseHTTPRequestHandler):
 
     def respond(self, status, value=None):
         body = json_bytes(value) if value is not None else b''
-        self.send_response(status)
-        self.send_header('Content-Type', 'application/json; charset=utf-8')
-        self.send_header('Content-Length', str(len(body)))
-        self.send_header('Cache-Control', 'no-store')
-        self.send_header('Connection', 'close')
-        self.end_headers()
         self.close_connection = True
-        self.wfile.write(body)
+        try:
+            self.send_response(status)
+            self.send_header('Content-Type', 'application/json; charset=utf-8')
+            self.send_header('Content-Length', str(len(body)))
+            self.send_header('Cache-Control', 'no-store')
+            self.send_header('Connection', 'close')
+            self.end_headers()
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
 
     def do_POST(self):
-        if (not ipaddress.ip_address(self.client_address[0]).is_loopback or self.path not in ('/mcp', '/mcp/', '/capture', '/recall', '/compaction')
+        if (not ipaddress.ip_address(self.client_address[0]).is_loopback or self.path not in ('/mcp', '/mcp/', '/capture', '/recall', '/compaction', '/user-observe', '/user-history')
                 or 'Origin' in self.headers or 'Transfer-Encoding' in self.headers
                 or len(self.headers.get_all('Host', [])) != 1 or self.headers.get('Host') not in ('127.0.0.1:8075', 'localhost:8075', f'127.0.0.1:{self.server.server_port}')):
             self.respond(403, {'error': 'loopback_only'})
@@ -825,7 +922,9 @@ class ProxyHandler(BaseHTTPRequestHandler):
                 if not isinstance(request, dict):
                     raise ValueError('invalid_event')
                 handler = {'/capture': self.server.service.capture_event, '/recall': self.server.service.recall,
-                           '/compaction': self.server.service.compaction}[self.path]
+                           '/compaction': self.server.service.compaction,
+                           '/user-observe': self.server.service.user_observe,
+                           '/user-history': self.server.service.user_history}[self.path]
                 result = handler(request)
             self.respond(202 if result is None else 200, result)
         except (ValueError, TypeError):

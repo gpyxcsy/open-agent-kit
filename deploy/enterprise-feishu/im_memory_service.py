@@ -20,6 +20,14 @@ from urllib.parse import urlsplit, urlunsplit
 from mcp_hub.channel_memory import (
     ChannelMemoryEngine, OpenAICompatModel, channel_identifier, normalize_conversation_kind, valid_channel,
 )
+
+_INTENT_SECTION = re.compile(r'(?ims)^#{2,3}\s*intent\s+and\s+constraints\b[ \t]*\n?[\s\S]*?(?=^#{2,3}\s+\S|\Z)')
+
+def strip_compaction_template(text):
+    value = re.sub(r'^【会话压缩摘要】\s*', '', str(text).replace('\r\n', '\n').strip(), flags=re.I)
+    value = _INTENT_SECTION.sub('', value)
+    value = re.sub(r'\n{3,}', '\n\n', value).strip()
+    return value if value and re.sub(r'^#{1,6}\s+\S.*$', '', value, flags=re.M).strip() else ''
 from mcp_hub.context_cache import estimate_tokens
 from mcp_hub.mcp_server import MAX_BYTES, MCPServer, build_service, data_dir
 from mcp_hub.rag_mem_service import Principal
@@ -414,8 +422,8 @@ class IMMemory:
         if not self.service.runtime_switches()['compaction_sync_archive']:
             return {'queued': False}
         # Redact before persisting a durable job.
-        content = redact('【会话压缩摘要】\n' + summary.strip()[:16000])
-        if unsafe_reason(content):
+        content = strip_compaction_template(redact('【会话压缩摘要】\n' + summary.strip()[:16000]))
+        if not content or unsafe_reason(content):
             return {'queued': False}
         with self._db() as db:
             result = db.execute('''INSERT OR IGNORE INTO feishu_compactions(session_id, id, channel_key, content)

@@ -17,11 +17,14 @@ window.__ModuleLoader__.load({
     const API = '/api/tieba-duty'
     const parse = async (r) => {
       const t = await r.text()
+      if (r.status === 401 || r.status === 302 || /(?:<html|登录|sign.?in)/iu.test(t)) {
+        throw new Error('登录态已失效，请刷新页面重新登录')
+      }
       try { return JSON.parse(t) } catch {
         throw new Error(`接口返回的不是 JSON（HTTP ${r.status}）：${t.slice(0, 120)}`)
       }
     }
-    const jget = async (p) => parse(await fetch(API + p, { credentials: 'same-origin' }))
+    const jget = async (p) => parse(await fetch(API + p, { credentials: 'same-origin', redirect: 'manual' }))
     const jpost = async (p, body) => parse(await fetch(API + p, {
       method: 'POST',
       credentials: 'same-origin',
@@ -1107,7 +1110,11 @@ window.__ModuleLoader__.load({
           try {
             const st = await jget('/run-status')
             if (alive && request % 2 === 0 && request === runRequestRef.current) {
-              setLive(st)
+              if (st && st.running === false && st.round == null && runFeedbackRef.current.phase !== 'idle') {
+                 updateRunFeedback({ phase: 'idle', resultKey: runFeedbackRef.current.resultKey || '' })
+                 setMsg(null)
+               }
+               setLive(st)
               const previous = runFeedbackRef.current
               const next = advanceRunFeedback(previous, st)
               if (next !== previous) {

@@ -98,7 +98,7 @@ class ProgressiveRecallTests(unittest.TestCase):
                                                 include_pinned=True)
             self.assertEqual([row['summary'] for row in result['items']], [pinned.content, high.content])
 
-    def test_semantic_ranking_blends_retention_and_pin_bonus_after_vector_filter(self):
+    def test_semantic_ranking_is_relevance_dominated_after_vector_filter(self):
         def stored(content, source_type, pinned=False):
             return self.memory.upsert(MemoryItem.create('alice', 'group', content, now=self.old,
                                                          source_type=source_type, utility_score=1., is_pinned=pinned))
@@ -113,9 +113,49 @@ class ProgressiveRecallTests(unittest.TestCase):
         ]
         result = self.service.memory_recall(self.alice, 'focus', zone='group', brief=True)
         self.assertEqual([row['memory_id'] for row in result['items']],
-                         [high_pin.memory_id, high_retention.memory_id, high_vector.memory_id])
-        self.assertEqual([row['pinned'] for row in result['items']], [True, False, False])
-        self.assertEqual([row['score'] for row in result['items']], [.6, .7, .85])
+                         [high_vector.memory_id, high_retention.memory_id, high_pin.memory_id])
+        self.assertEqual([row['pinned'] for row in result['items']], [False, False, True])
+        self.assertEqual([row['score'] for row in result['items']], [.85, .7, .6])
+
+    def test_weak_hits_return_without_reinforcement_and_explicit_modes_touch(self):
+        self.service.settings = lambda: {'mem_cooldown_hours': 0.}
+        weak = self.store('A marginally related record')
+        strong = self.store('A strongly related record')
+        literal = self.store('Exact marker UID3976028 in a long record')
+        self.memory.search = lambda *_args, **_kwargs: [(weak, .30), (strong, .55), (literal, .30)]
+        result = self.service.memory_recall(self.alice, 'UID3976028', max_tokens=4000)
+        self.assertEqual(len(result['items']), 3)
+        after = {item.memory_id: item for item in self.memory.list_items('alice')}
+        self.assertEqual(after[weak.memory_id], weak)
+        self.assertEqual(after[strong.memory_id].access_count, 1)
+        self.assertEqual(after[literal.memory_id].access_count, 1)
+        self.service.memory_recall(self.alice, 'different query', deep=True, max_tokens=4000)
+        after = {item.memory_id: item for item in self.memory.list_items('alice')}
+        self.assertEqual(after[weak.memory_id].access_count, 1)
+        self.service.memory_recall(self.alice, memory_id=weak.memory_id)
+        after = {item.memory_id: item for item in self.memory.list_items('alice')}
+        self.assertEqual(after[weak.memory_id].access_count, 2)
+
+    def test_touch_threshold_override_validation_and_untruncated_exact_match(self):
+        weak = self.store('prefix ' + 'long background ' * 200 + ' exact-marker')
+        self.service.settings = lambda: {'mem_cooldown_hours': 0.}
+        self.memory.search = lambda *_args, **_kwargs: [(weak, .30)]
+        result = self.service.memory_recall(self.alice, 'exact-marker', max_tokens=100)
+        self.assertTrue(result['items'][0]['truncated'])
+        self.assertEqual(self.memory.list_items('alice')[0].access_count, 1)
+        self.service.memory_recall(self.alice, 'unrelated', touch_min_score=.25, max_tokens=100)
+        self.assertEqual(self.memory.list_items('alice')[0].access_count, 2)
+        for threshold in (-.1, 1.1, True, '0.3', float('nan')):
+            self.assertEqual(self.service.memory_recall(self.alice, 'query', touch_min_score=threshold)['reason'],
+                             'invalid_touch_min_score')
+
+    def test_fsrs_cannot_overturn_clear_semantic_advantage(self):
+        high = self.store('High semantic affinity')
+        low = self.store('Low semantic affinity')
+        self.memory.search = lambda *_args, **_kwargs: [(low, .70), (high, .85)]
+        with patch('mcp_hub.rag_mem_service.retention_score', side_effect=lambda item, _now: 0.01 if item == high else 5.):
+            result = self.service.memory_recall(self.alice, 'unmatched phrase', brief=True)
+        self.assertEqual([row['memory_id'] for row in result['items']], [high.memory_id, low.memory_id])
 
     def seed_recall_regression(self, *, hits=1):
         now = datetime.now(UTC)

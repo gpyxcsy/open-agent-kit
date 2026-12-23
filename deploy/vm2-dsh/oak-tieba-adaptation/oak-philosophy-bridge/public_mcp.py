@@ -31,6 +31,8 @@ TOOLS = [
            {'content': CONTENT, 'zone': {'type': 'string', 'enum': ['tieba_forum']}}, ('content',)),
     schema('distill_and_promote', '提炼贴吧观察到独立长期记忆，不占用 QQ 热记忆。',
            {'content': CONTENT}, ('content',)),
+    schema('tieba_user_history', '按真实贴吧 UID 查询最近公开发言摘要，仅用于辨识同一吧友。',
+           {'uids': {'type': 'array', 'items': {'type': 'string', 'minLength': 1, 'maxLength': 128}, 'minItems': 1, 'maxItems': 20}}, ('uids',)),
 ]
 SCHEMAS = {tool['name']: tool['inputSchema'] for tool in TOOLS}
 
@@ -70,6 +72,10 @@ def call(name, args):
         if field['type'] == 'boolean':
             if type(value) is not bool:
                 raise ValueError('invalid_boolean')
+        elif field['type'] == 'array':
+            if not isinstance(value, list) or not 1 <= len(value) <= field.get('maxItems', 20) or any(
+                    not isinstance(uid, str) or not uid.strip() or len(uid) > 128 for uid in value):
+                raise ValueError('invalid_uids')
         elif not isinstance(value, str) or not value.strip() or len(value) > field.get('maxLength', 12000):
             raise ValueError('invalid_string')
         if 'enum' in field and value not in field['enum']:

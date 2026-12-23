@@ -1271,7 +1271,7 @@ def create_app(store=None, service=None, *, admin_token=None, gateway_token=None
             row['rank'] = rank
         return {'items': rows, 'collection': MEMORY_COLLECTION,
                 'backend': 'mem0' if isinstance(service.memory, Mem0Adapter) else 'sqlite',
-                'ranking': {'vector_weight': .7, 'retention_weight': .3, 'retention_cap': 1.0}}
+                'ranking': {'vector_weight': .95, 'retention_weight': .05, 'retention_cap': 1.0}}
 
     @api.post('/api/memory', dependencies=admin, status_code=201)
     def create_memory(body: MemoryCreate):

@@ -453,7 +453,7 @@ class RAGMemoryService:
 
     def memory_recall(self, principal, query=None, *, limit=5, requested_user_id=None,
                       max_tokens=None, zone=None, brief=False, memory_id=None, deep=False,
-                      include_pinned: bool = False):
+                      include_pinned: bool = False, touch_min_score=None):
         if not isinstance(principal, Principal) or requested_user_id not in (None, principal.user_id):
             return self._refused('unauthorized_scope')
         user = self._memory_scope(principal, self.resolve_principal_acl(principal))
@@ -465,6 +465,10 @@ class RAGMemoryService:
             return self._refused('invalid_content')
         if max_tokens is not None and (type(max_tokens) is not int or max_tokens < 1):
             return self._refused('invalid_budget')
+        if touch_min_score is None:
+            touch_min_score = .55
+        if type(touch_min_score) not in (int, float) or not 0 <= touch_min_score <= 1:
+            return self._refused('invalid_touch_min_score')
         try:
             if zone is not None:
                 safe_identifier(zone)
@@ -518,7 +522,7 @@ class RAGMemoryService:
                                 for item, score in self.memory.search(user, query, limit=25, touch=False, **options)
                                 if scoped(item) and isinstance(score, (int, float)) and min_score <= score <= 1]
             semantic_matches.sort(key=lambda row: (not exact_memory_match(query, row[0].content),
-                                                   -(.7 * row[1] + .3 * min(1., row[2]) + .1 * row[0].is_pinned),
+                                                   -(.95 * row[1] + .05 * min(1., row[2])),
                                                    row[0].memory_id))
             matches = semantic_matches
             matched_ids = {item.memory_id for item, _, _ in semantic_matches}
@@ -555,8 +559,14 @@ class RAGMemoryService:
         items, metrics = _fit_rows(rows, key, budget, item_budget=_BRIEF_ITEM_TOKENS if brief else None,
                                    limit=max(1, min(25, limit)))
         if not brief and not resident_only:
-            self._touch_memory(user, [item['memory_id'] for item in items if item['memory_id'] in matched_ids],
-                               deep=deep, policy=policy)
+            # Passive weak hits remain available as evidence without reinforcing them.
+            exact_ids = {item.memory_id for item, _, _ in matches
+                         if query is not None and exact_memory_match(query, item.content)}
+            touch_ids = [item['memory_id'] for item in items
+                         if item['memory_id'] in matched_ids and
+                         (deep or memory_id is not None or item['score'] >= touch_min_score or
+                          item['memory_id'] in exact_ids)]
+            self._touch_memory(user, touch_ids, deep=deep, policy=policy)
         return {'decision': 'recalled', 'items': items, **metrics, **profile}
 
     def memory_remember(self, principal, content, *, zone='personal', requested_user_id=None, deep=False):
