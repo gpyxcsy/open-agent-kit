@@ -125,7 +125,7 @@ def main():
             server.shutdown()
             server.server_close()
         for thread in threads:
-            thread.join(timeout=5)
+            thread.join(timeout=1)
         socket_path.unlink(missing_ok=True)
 
 

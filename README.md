@@ -306,10 +306,13 @@ cd deploy/compose
 cp .env.example .env        # 填入 4 个随机 token（GATEWAY_API_TOKEN / ADMIN_TOKEN / MCP_HTTP_TOKEN / OAK_IM_MEM_TOKEN）
 
 # 1. 最简核心 SQLite 版（5 个自研容器，仅暴露 127.0.0.1:8000）
-docker compose up -d
+docker compose up -d --build --wait
+# 2. 打开 http://127.0.0.1:8000/docs 查看网关 OpenAPI；/healthz 查看全部后端健康；
+#    管理后台访问 http://127.0.0.1:8000/（需用 ADMIN_TOKEN / 登录态鉴权）
 
-# 2. 单机全量版（含向量底座 / QQ / 贴吧 / Portal）
-docker compose --profile vector --profile qq --profile tieba --profile portal up -d
+# 3. 单机全量版（含向量底座 / QQ / 贴吧 / Portal）
+#    先按 deploy/compose/README.md 准备向量地址、BGE 模型、OAK_QQ_OWNER、Caddyfile 与 Authelia 配置
+docker compose --profile vector --profile qq --profile tieba --profile portal up -d --build --wait
 ```
 
 > 仍保留旧便携 4 容器版 [deploy/single-node/docker-compose.yml](deploy/single-node/docker-compose.yml) 与 VM135 生产叠加编排 [deploy/vm2-dsh/docker-compose.prod.yml](deploy/vm2-dsh/docker-compose.prod.yml)。
