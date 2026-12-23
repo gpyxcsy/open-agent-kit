@@ -1,5 +1,7 @@
 # 贴吧哲学与独立记忆连接
 
+> **2026-12-23 最新更新**：上游代理 `oak-tieba-mem`（`:8075`）现已改为经 **`http://127.0.0.1:8000/mcp/philosophy`（`oak-prod-gateway-1`）** 访问哲学专库与 `tieba_forum` 长期记忆；定时 AI 提炼已统一复用 `mcp_hub.channel_memory` 的 `UNIFIED_EXTRACT_SYSTEM` + `extract_memories_from_timeline`（`deep=False` 严禁置顶）；贴吧巡逻已上线公平轮转、冷却前置跳过、nested `〈〉` 书名号放行与结构化拒绝码；DSH 上下文压缩由 OAK `/channels` 统一控制并已升级 v4 补丁。详见 [docs/PRODUCTION_PIPELINE_AND_ARCHITECTURE.md](../../../../docs/PRODUCTION_PIPELINE_AND_ARCHITECTURE.md)。
+
 本包是 dsh-tieba-dive 的独立适配层。标准 MCP stdio 门面默认连接 `http://127.0.0.1:8075/mcp`，可用 `OAK_TIEBA_MCP_URL` 覆盖；启动不连接上游。仅暴露 ping、smart_rag_query、memory_recall、memory_remember、distill_and_promote，所有参数严格白名单，禁止 requested_user_id。上游专用代理负责固定 tieba_forum 身份及长期记忆隔离。
 
 原开源插件负责账号、设置页、读帖、日报与贴吧发送实现。本包通过独立 systemPrompt.section（interpolate:false）、tools.guard 与 tools/result 事件提供政策，无需导入插件内部模块。

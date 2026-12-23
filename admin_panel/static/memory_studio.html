@@ -1638,7 +1638,10 @@ dialog::backdrop {
               <option value="score_desc">保留分从高到低</option>
               <option value="score_asc">保留分从低到高</option>
               <option value="stability_desc">半衰期从长到短</option>
-              <option value="recent">最近访问优先</option>
+              <option value="created_desc">创建时间从新到旧</option>
+              <option value="created_asc">创建时间从旧到新</option>
+              <option value="recent">最近访问从新到旧</option>
+              <option value="access_asc">最近访问从旧到新</option>
             </select>
             <select id="page-size" aria-label="每页展示条数">
               <option value="10" selected>每页 10 条</option>
@@ -2128,6 +2131,11 @@ function renderMetrics(rows, scoped) {
   }));
 }
 
+function sortTimestamp(value) {
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
 function filteredRows() {
   const key = $('keyword').value.trim().toLowerCase();
   const filter = $('state-filter').value;
@@ -2135,12 +2143,15 @@ function filteredRows() {
     score_desc: (a, b) => b.retention_score - a.retention_score,
     score_asc: (a, b) => a.retention_score - b.retention_score,
     stability_desc: (a, b) => b.stability_days - a.stability_days,
-    recent: (a, b) => Date.parse(b.last_accessed_at) - Date.parse(a.last_accessed_at)
+    created_desc: (a, b) => sortTimestamp(b.created_at) - sortTimestamp(a.created_at),
+    created_asc: (a, b) => sortTimestamp(a.created_at) - sortTimestamp(b.created_at),
+    recent: (a, b) => sortTimestamp(b.last_accessed_at) - sortTimestamp(a.last_accessed_at),
+    access_asc: (a, b) => sortTimestamp(a.last_accessed_at) - sortTimestamp(b.last_accessed_at)
   }[$('sort').value];
   return currentRows()
     .filter(item => (!filter || item.health_state === filter) &&
       (!key || [item.content, item.memory_id, item.zone, item.source_type].some(text => text.toLowerCase().includes(key))))
-    .sort(sort);
+    .sort((a, b) => sort(a, b) || a.memory_id.localeCompare(b.memory_id));
 }
 
 function renderTable() {
@@ -2203,6 +2214,13 @@ function renderRow(item) {
   const content = node('td', undefined, 'content');
   content.append(node('div', item.content.length > 64 ? item.content.slice(0, 64) + '…' : item.content, 'preview'));
   content.title = item.content;
+  const dates = [item.created_at, item.last_accessed_at].map(value => {
+    const parsed = Date.parse(value);
+    return Number.isFinite(parsed) ? new Date(parsed).toISOString() : '未知';
+  });
+  const dateHint = node('small', `创建 ${dates[0].slice(0, 10)}`);
+  dateHint.title = `创建 ${dates[0]}\n最近访问 ${dates[1]}`;
+  content.append(dateHint);
 
   const source = node('td');
   source.append(node('span', item.source_type, 'badge'));

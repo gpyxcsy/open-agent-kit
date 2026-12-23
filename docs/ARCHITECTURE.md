@@ -1,5 +1,7 @@
 # 架构与数据边界
 
+> **最新 4 容器分布式生产架构与完整主动/被动数据链路请参阅**：[PRODUCTION_PIPELINE_AND_ARCHITECTURE.md](PRODUCTION_PIPELINE_AND_ARCHITECTURE.md)（含统一网关 `gateway:8000`、`mcp-core` 三端口、`memory-engine`、`admin-panel` 与 QQ/贴吧/飞书统一矩阵）。本文保留早期双 VM 核心边界、缓存算法与 FSRS 设计原理说明。
+
 ```mermaid
 flowchart LR
   Platform[飞书或贴吧] --> Gateway[VM-2 平台网关]

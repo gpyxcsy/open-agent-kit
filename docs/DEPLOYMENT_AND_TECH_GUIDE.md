@@ -1,5 +1,7 @@
 # Open Agent Kit 技术架构解析与部署指南
 
+> **2026-12-23 更新提示**：最新 **4 容器分布式 Docker + 统一 API 网关（`oak_gateway`）** 部署与生产叠加编排请优先参阅 [PRODUCTION_PIPELINE_AND_ARCHITECTURE.md](PRODUCTION_PIPELINE_AND_ARCHITECTURE.md)、[deploy/single-node/ARCHITECTURE.md](../deploy/single-node/ARCHITECTURE.md) 与 [deploy/vm2-dsh/docker-compose.prod.yml](../deploy/vm2-dsh/docker-compose.prod.yml)。本文保留底层切片、混合检索、缓存、FSRS 与原双 VM 细节解析。
+
 本指南面向从源码包开始部署的操作者与维护者。运行所需的密钥由部署者在私有环境中配置。文中 `example.invalid` 是保留示例域名，回环地址用于本机服务和 SSH 转发。
 
 ## 1. 六个模块与数据流

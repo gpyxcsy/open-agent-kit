@@ -45,6 +45,21 @@ GUARD_POLICY_KEYS = ('guardAllowSend', 'guardDailyReplyLimit', 'guardThreadReply
 LOG = logging.getLogger('oak-tieba-mem')
 SYSTEM = UNIFIED_EXTRACT_SYSTEM
 _SECRET = re.compile(r'(?i)(?:cookie|bduss|stoken|ptoken|authorization|令牌|验证码)\s*[=:：]\s*[^\s,;，；]+')
+_INTENT_SECTION = re.compile(r'(?ims)^#{2,3}\s*intent\s+and\s+constraints\b[ \t]*\n?[\s\S]*?(?=^#{2,3}\s+\S|\Z)')
+
+
+def strip_compaction_template(text):
+    """Remove only the fixed Intent and Constraints section from summaries."""
+    if not isinstance(text, str):
+        return ''
+    value = text.replace('\r\n', '\n').strip()
+    value = re.sub(r'^【会话压缩摘要】\s*', '', value, flags=re.I)
+    value = _INTENT_SECTION.sub('', value)
+    value = re.sub(r'\n{3,}', '\n\n', value).strip()
+    # A heading and boilerplate alone has no durable conversational value.
+    if not value or not re.sub(r'^#{1,6}\s+\S.*$', '', value, flags=re.M).strip():
+        return ''
+    return value
 
 
 def clean(text):
@@ -200,7 +215,7 @@ class TiebaHistoryStore:
 
     def capture_event(self, text, is_bot, message_id, ts):
         text = clean(text)[:4000]
-        if not text or text == '[redacted]':
+        if not text or text in ('[redacted]', '[固定巡逻启动]'):
             return 0
         when = datetime.fromtimestamp(ts, UTC)
         fp = sha256(json_bytes([CHAT, is_bot, message_id])).hexdigest()
@@ -459,7 +474,7 @@ class TiebaMemoryService:
         summary = data.get('summary')
         if not isinstance(summary, str) or not summary.strip():
             raise ValueError('invalid_compaction_summary')
-        content = clean(summary[:16000])
+        content = strip_compaction_template(clean(summary[:16000]))
         with self.controls:
             if not self.settings['compactionSyncArchive'] or not content or content == '[redacted]':
                 return {'queued': False}
@@ -479,7 +494,7 @@ class TiebaMemoryService:
                     with self.controls:
                         if not self.settings['compactionSyncArchive']:
                             return
-                    content, key = clean(job['content']), (job['session_id'], job['id'])
+                    content, key = strip_compaction_template(clean(job['content'])), (job['session_id'], job['id'])
                     if not content or content == '[redacted]':
                         with self.history.db() as db:
                             db.execute("UPDATE tieba_compactions SET state='rejected',content='' WHERE session_id=? AND id=?", key)
@@ -557,7 +572,7 @@ class TiebaMemoryService:
             written = 0
             for item in extracted['items']:
                 content = item['content']
-                if clean(content) != content or '[redacted]' in content:
+                if content == '[固定巡逻启动]' or clean(content) != content or '[redacted]' in content:
                     continue
                 key = sha256(content.casefold().rstrip('.。').encode()).hexdigest()
                 with self.history.db() as db:

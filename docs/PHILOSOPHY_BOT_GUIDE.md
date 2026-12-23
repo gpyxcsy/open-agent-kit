@@ -1,5 +1,7 @@
 # 哲学机器人部署与语料运维
 
+> **2026-12-23 更新提示**：VM135 现已切换为 **4 容器 `oak-prod` + 统一网关 `gateway:8000`**（`oak-mcp-philosophy :8073` 由 `oak-prod-mcp-core-1` 承载，QQ 与贴吧统一经 `http://127.0.0.1:8000/mcp/philosophy` 访问，上下文压缩与记忆提炼统一收口到 `vibeai / gpt-6.2-sol` + `UNIFIED_EXTRACT_SYSTEM`）。贴吧已上线公平轮转、冷却前置跳过、nested `〈〉` 书名号与 DSH 压缩 v4。最新全景图见 [PRODUCTION_PIPELINE_AND_ARCHITECTURE.md](PRODUCTION_PIPELINE_AND_ARCHITECTURE.md)。
+
 正统马克思主义学者预设与蓝鲸女仆「大肥鱼·哲学版」共同围绕马克思、恩格斯、列宁的原著和辩证唯物主义、历史唯物主义展开。理论事实与原著观点以本地哲学知识库（`philosophy_chunks_v1`）为绝对核心；个人设定与讨论结论以 OAK 长期记忆（`oak_memory_*`、`/记住`、`/回忆`）承担，QQ 原生社交记忆关闭，业务状态由独立 OAK QQ 服务管理。严肃模式（`/严肃`）下按 `[E1]`、`[E2]` 逐条对应证据，区分原文、编者按、脚注与评论，只有工具返回 `decision=base_model_fallback` 且 `allow_base_model=true` 才允许补充 `【通用推理】`。
 
 ## 双 VM 拓扑与技术原理

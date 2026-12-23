@@ -1,5 +1,9 @@
 # Open Agent Kit (OAK) 使用手册
 
+> **2026-12-23 更新提示**：
+> - 最新生产架构与数据链路请参阅 [PRODUCTION_PIPELINE_AND_ARCHITECTURE.md](PRODUCTION_PIPELINE_AND_ARCHITECTURE.md)。
+> - `/channels` 现已升级为 **统一 DSH 会话压缩与归档设置**（支持 `thresholdRatio`、`retainRatio`、`maxTokens`、`summarizationProvider`、`summarizationModel` 与 8 份绑定 YAML 自动同步）；独立提炼模型卡片新增 **原生下拉拉取厂商 `/models` 列表**，并已统一收口 QQ / 贴吧 / 飞书至 `UNIFIED_EXTRACT_SYSTEM`；在容器部署下（`OAK_SYSTEM_CONTROL_ENABLED=0`），网页端服务重启按钮已设为禁用并提示改用宿主机命令重启。
+
 本手册面向 **系统管理员、日常使用者与渠道接入开发者**，详细说明 OAK 三大 Web 控制台、记忆半衰期与策略调优、Linux 式权限控制（Web + QQ 对话指令）、多端接入以及常见故障排查。
 
 ---

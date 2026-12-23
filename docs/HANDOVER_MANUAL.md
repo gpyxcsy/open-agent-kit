@@ -1,5 +1,7 @@
 # Open Agent Kit 工程交接手册
 
+> **2026-12-23 最新生产更新**：VM135 核心后端已从旧的 4 个 systemd 进程（`oak-mcp`、`oak-mcp-public`、`oak-mcp-philosophy`、`oak-admin`）无缝切换为 **4 容器分布式 Docker `oak-prod` + 统一 API 网关 `gateway:8000`**（见 [PRODUCTION_PIPELINE_AND_ARCHITECTURE.md](PRODUCTION_PIPELINE_AND_ARCHITECTURE.md) 与 [docker-compose.prod.yml](../deploy/vm2-dsh/docker-compose.prod.yml)）；`oak-qq` 与 `oak-tieba-mem` 现已统一经 `gateway:8000` 访问，管理员后台通过挂载 `/run:/host-run` 读取双通道 Unix socket。本文保留原双 VM 细节、故障域与回滚基线供参考。
+
 适用于接管 QQ 哲学机器人、双 VM 检索与记忆服务、管理控制台和生产发布的工程师。独立运行的 SQLite 体验环境见 [项目首页](../README.md#本地启动--quick-start)。门户部署细节见 [部署与技术架构指南](DEPLOYMENT_AND_TECH_GUIDE.md)，QQ 和 DSH 预设入口见 [哲学机器人部署与语料运维](PHILOSOPHY_BOT_GUIDE.md)。
 
 ## 第 1 章 系统定位与双 VM 拓扑

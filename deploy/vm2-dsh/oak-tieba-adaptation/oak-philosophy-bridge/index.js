@@ -29,10 +29,9 @@ function plainText(blocks) {
 export function memoryInput(text) {
   text = text.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/giu, '').trim();
   if (!text) return '';
-  if (text.startsWith('【贴吧24h固定巡逻专席】')) return '[固定巡逻启动]';
-  if (/^(?:\[|【)(?:贴吧专楼|贴吧互动跟进专席)\s*·/u.test(text) && /能力清单|请先调用\s*tieba_settings/u.test(text)) {
-    return text.split(/\r?\n/u, 1)[0].slice(0, 300);
-  }
+  // Every fixed patrol/session bootstrap is metadata, never a user observation.
+  if (/^【贴吧(?:单吧固定会话|24h固定巡逻专席|专楼|互动跟进专席)/u.test(text)
+      || /^\[(?:贴吧专楼|贴吧互动跟进专席)\s*·/u.test(text)) return '[固定巡逻启动]';
   return text.slice(0, 4000);
 }
 

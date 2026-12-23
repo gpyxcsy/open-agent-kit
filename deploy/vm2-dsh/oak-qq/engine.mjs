@@ -474,12 +474,20 @@ async function mcpCall(api, name, arguments_, identity, timeoutMs = 35_000, logS
   }
 }
 
+export function stripCompactionTemplate(input) {
+  if (typeof input !== 'string') return '';
+  let text = input.replace(/\r\n/gu, '\n').replace(/^【会话压缩摘要】\s*/u, '').trim();
+  text = text.replace(/^#{2,3}\s*Intent\s+and\s+Constraints\b[^\n]*(?:\n|$)[\s\S]*?(?=^#{2,3}\s+\S|(?![\s\S]))/imu, '').replace(/\n{3,}/gu, '\n\n').trim();
+  if (!text || !text.replace(/^#{1,6}\s+\S.*$/gmu, '').trim()) return '';
+  return text;
+}
+
 function summaryTextOf(event) {
   const blocks = event?.data?.summary;
-  if (Array.isArray(blocks)) {
-    return blocks.filter((b) => b?.type === 'text' && typeof b.text === 'string').map((b) => b.text).join('\n').trim();
-  }
-  return typeof blocks === 'string' ? blocks.trim() : '';
+  const raw = Array.isArray(blocks)
+    ? blocks.filter((b) => b?.type === 'text' && typeof b.text === 'string').map((b) => b.text).join('\n').trim()
+    : (typeof blocks === 'string' ? blocks.trim() : '');
+  return stripCompactionTemplate(raw);
 }
 
 function memoryIdentityForChat(api, chat) {
