@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
-import {runRound,readSessionMap,writeSessionMap,clearSessionMap} from '../lib/runner.mjs'
+import {runRound,readSessionMap,writeSessionMap,clearSessionMap,buildBarPatrolPrompt} from '../lib/runner.mjs'
 
 test('bar session map is durable and explicit reset clears it', () => {
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'tieba-bar-map-'));const old=process.env.DSH_HOME;process.env.DSH_HOME=root
@@ -13,6 +13,15 @@ test('bar session map is durable and explicit reset clears it', () => {
   assert.deepEqual(clearSessionMap().barSessions,{})
   assert.deepEqual(readSessionMap().barSessions,{})
  }finally{if(old===undefined)delete process.env.DSH_HOME;else process.env.DSH_HOME=old;fs.rmSync(root,{recursive:true,force:true})}
+})
+
+test('disabled follow-up settings produce main-floor fixed-session prompt and memory projection', async () => {
+ const { memoryInput } = await import('../../oak-philosophy-bridge/index.js')
+ const prompt=buildBarPatrolPrompt('哲学',{allowMentionReply:false,allowSubReply:false})
+ assert.match(prompt,/allowMentionReply=false/);assert.match(prompt,/allowSubReply=false/)
+ assert.match(prompt,/不要调用 tieba_mentions、tieba_replyme、tieba_reply_mention、tieba_reply_sub/)
+ assert.match(prompt,/继续.*主楼|主楼.*答复/)
+ assert.equal(memoryInput(prompt),'[固定巡逻启动]')
 })
 
 test('bar patrol and follow-ups reuse one session; errors do not fork sessions', {skip:process.platform==='win32'}, async()=>{

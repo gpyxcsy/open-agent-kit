@@ -51,6 +51,14 @@ test('all reply types vs separate follow-up per-floor budget', () => {
   send(g, exec('100', 'tieba_reply_sub', { pid: '555002', subId: '991', content: '另一层楼的第一条追问。' }));
   assert.equal(JSON.parse(fs.readFileSync(g.stateFile)).daily, 10);
 });
+test('disabled mention and sub-reply guards direct the model back to main-floor patrol', () => {
+  const g = setup({ allowMentionReply: false, allowSubReply: false });
+  for (const [name, args, expected] of [
+    ['tieba_reply_mention', { postId: '88', content: '继续讨论这个论点。', confirm: true }, /被 @ 时回复.*功能当前关闭.*继续.*主楼/],
+    ['tieba_reply_sub', { tid: '123', kw: '哲学', pid: '777', subId: '900', content: '继续讨论这个论点。', confirm: true }, /楼中楼.*功能当前关闭.*继续.*主楼/],
+  ]) assert.match(g.preflight({ name, arguments: args }), expected);
+});
+
 test('mention reply resolves real tid and kw from tools/result and shares per-floor budget without consuming daily', () => {
   const g = setup();
   g.recordSuccess({ name: 'tieba_mentions' }, { isError: false, value: { ok: true, mentions: [{ pid: '88', quotePid: '777001', tid: '123', fname: '哲学' }] } });

@@ -190,7 +190,7 @@ export function apply(ctx, config = {}) {
         const from = Date.now()
         const barKw = options.barKw || options.threadKw || ''
         const before = typeof roundDenies !== 'undefined' ? Number(roundDenies[barKw]?.count || 0) : 0
-        const item = await runRound({ ...options, modelPatch: mapping.patchFile })
+        const item = await runRound({ ...options, cfg, modelPatch: mapping.patchFile })
         result = { ...item, barResults: [withCounts(barKw, item, from, Date.now(), before)] }
       } else {
         // Keep a separate durable context per bar, serially under this round's existing quota.
@@ -1385,7 +1385,7 @@ export function apply(ctx, config = {}) {
     execute: async (args) => {
       if (args.confirm !== true) return json({ ok: false, error: '没确认：公开回复要传 confirm: true' })
       const cfg = cfgOf()
-      if (!cfg.allowMentionReply) return json({ ok: false, error: '被 @ 回复是关着的：去设置 C1 打开「被 @ 时回复」' })
+      if (!cfg.allowMentionReply) return json({ ok: false, error: '“被 @ 时回复”功能当前关闭（allowMentionReply=false）。不要重试，也不要因此结束本轮。请跳过 @ 跟进，继续从本吧主楼列表筛选符合条件的帖子并按需用 tieba_reply 回复主楼。' })
       if (!tieba.hasCookie()) return json({ ok: false, error: '还没贴 BDUSS' })
       const text = String(args.content || '').trim()
       if (text.length < 4) return json({ ok: false, error: '正文至少 4 字' })
@@ -1535,7 +1535,7 @@ export function apply(ctx, config = {}) {
     execute: async (args) => {
       if (args.confirm !== true) return json({ ok: false, error: '没确认：要发公开楼中楼得传 confirm: true' })
       const cfg = cfgOf()
-      if (!cfg.allowSubReply) return json({ ok: false, error: '楼中楼回复是关着的：去设置里打开「回复自己楼中楼」' })
+      if (!cfg.allowSubReply) return json({ ok: false, error: '“回复自己楼中楼”功能当前关闭（allowSubReply=false）。不要重试，也不要因此结束本轮。请跳过楼中楼跟进，继续从本吧主楼列表筛选符合条件的帖子并按需用 tieba_reply 回复主楼。' })
       if (!tieba.hasCookie()) return json({ ok: false, error: '还没贴 BDUSS' })
       const text = String(args.content || '').trim()
       if (text.length < 4) return json({ ok: false, error: '正文至少 4 字' })

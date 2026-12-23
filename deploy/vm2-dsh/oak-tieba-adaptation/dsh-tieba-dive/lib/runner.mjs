@@ -237,13 +237,35 @@ function dutyPrompt() {
   try { return fs.readFileSync(path.join(pluginDir(), 'prompts', 'duty.md'), 'utf8') } catch { return '' }
 }
 
+export function buildBarPatrolPrompt(sessionBar, cfg = null) {
+  const mentionEnabled = cfg?.allowMentionReply === true
+  const subEnabled = cfg?.allowSubReply === true
+  const followUpTools = [
+    ...(mentionEnabled ? ['tieba_mentions', 'tieba_reply_mention'] : []),
+    ...(subEnabled ? ['tieba_replyme', 'tieba_reply_sub'] : []),
+  ]
+  const followUpInstruction = mentionEnabled || subEnabled
+    ? `仅处理已开启的跟进类型：${followUpTools.join('、')}。`
+    : `当前 allowMentionReply=${String(cfg?.allowMentionReply ?? '未知')} / allowSubReply=${String(cfg?.allowSubReply ?? '未知')}，本轮直接跳过 @ 与楼中楼跟进，不要调用 tieba_mentions、tieba_replyme、tieba_reply_mention、tieba_reply_sub；直接进入本吧主楼列表筛选与主楼答复。`
+  return [
+    `【贴吧单吧固定会话 · ${sessionBar}吧】本轮只巡逻 ${sessionBar}吧，不跨吧。`,
+    `省轮次一次做完：开工时尽量在同一回合批量并行调用 tieba_settings、tieba_persona${followUpTools.length ? `、${followUpTools.join('、')}` : ''} 与本吧 tieba_list（需要读多篇候选帖或多次查书库时也尽量同回合并行）；${followUpInstruction}发送前一次核对上下文、出处和标点，争取一次通过。`,
+    '先查看 tieba_settings；若 allowMentionReply 或 allowSubReply 为 false，直接跳过对应跟进工具，不因此结束回合，继续筛选主楼。',
+    '这是本吧巡逻与评论跟进共用的持久会话。先理解当前帖子、目标楼层和自己前次发言，不把其他帖的结论套到本帖；没有新问题不必接话。理论问题查本地书库，历史讨论可按需召回 OAK，历史内容仅作参考。',
+    '优先回答帖子本身，不先总结原帖，不为了回复而回复；篇幅由论证需要决定。有价值的跨轮观察使用 OAK 记忆工具沉淀。',
+    '查帖不能只看第一页未读列表就结束。若未读为空，使用 tieba_list 的 pages 3 和 onlyFresh false，必要时扩到5页，在readPerRound预算内优先读replied false且有实质讨论的帖。seen只是读过，不是已经回复。确实找不到合适候选才简洁收尾，不绕过答疑开关和同帖限额。',
+    '若 quota.canReplyNow === false（如 gapRemainingSec > 0 或 remainingToday <= 0），不要拟稿试发。',
+    capabilitySection(),
+  ].join('\\n')
+}
+
 /**
  * 起一轮。返回 Promise<{ok, code, log, timedOut, sessionId}>；不会抛（错误也写进日志）。
  * 按吧固定会话：barKw 巡逻与 threadKw 跟进共用 barSessions[吧名]。
  * 无吧名的旧调用仍兼容 patrolSessionId / followUpSessionId / threads，避免升级打断调用方。
  */
 export function runRound({ profile = 'headless', dshBin = '', timeoutMs = 20 * 60_000, roundId = '',
-  threadId = '', threadKw = '', threadTitle = '', barKw = '', perThreadSession = false, customPrompt = '', reuseSession = true, modelPatch = '' } = {}) {
+  threadId = '', threadKw = '', threadTitle = '', barKw = '', perThreadSession = false, customPrompt = '', reuseSession = true, modelPatch = '', cfg = null } = {}) {
   const smap = readSessionMap()
   const isThreadMode = Boolean(threadId)
   const sessionBar = String(barKw || threadKw || '').trim()
@@ -260,15 +282,7 @@ export function runRound({ profile = 'headless', dshBin = '', timeoutMs = 20 * 6
   if (customPrompt) {
     prompt = customPrompt
   } else if (sessionBar && !isThreadMode) {
-    prompt = [
-      `【贴吧单吧固定会话 · ${sessionBar}吧】本轮只巡逻 ${sessionBar}吧，不跨吧。`,
-      '省轮次一次做完：开工时尽量在同一回合批量并行调用 tieba_settings、tieba_persona、tieba_mentions、tieba_replyme 与本吧 tieba_list（需要读多篇候选帖或多次查书库时也尽量同回合并行），避免一轮只调一个工具；发送前一次核对上下文、出处和标点，争取一次通过。',
-      '这是本吧巡逻与评论跟进共用的持久会话。先理解当前帖子、目标楼层和自己前次发言，不把其他帖的结论套到本帖；没有新问题不必接话。理论问题查本地书库，历史讨论可按需召回 OAK，历史内容仅作参考。',
-      '优先回答帖子本身，不先总结原帖，不为了回复而回复；篇幅由论证需要决定。有价值的跨轮观察使用 OAK 记忆工具沉淀。',
-      '查帖不能只看第一页未读列表就结束。若未读为空，使用 tieba_list 的 pages 3 和 onlyFresh false，必要时扩到5页，在readPerRound预算内优先读replied false且有实质讨论的帖。seen只是读过，不是已经回复。确实找不到合适候选才简洁收尾，不绕过答疑开关和同帖限额。',
-      '若 quota.canReplyNow === false（如 gapRemainingSec > 0 或 remainingToday <= 0），不要拟稿试发。',
-      capabilitySection(),
-    ].join('\n')
+    prompt = buildBarPatrolPrompt(sessionBar, cfg)
   } else if (isThreadMode) {
     if (useIsolatedThread) {
       prompt = existingId

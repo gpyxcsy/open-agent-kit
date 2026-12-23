@@ -215,6 +215,10 @@ export function createGuard({ home = process.env.DSH_HOME, now = () => Date.now(
       const input = exec.arguments || {};
       const cfg = JSON.parse(fs.readFileSync(path.join(dir, 'config.json'), 'utf8'));
       const { dailyLimit, threadLimit, followUpLimit, strictPunctuation } = resolveLimits(cfg);
+      if (exec.name === 'tieba_reply_mention' && cfg.allowMentionReply === false)
+        return '“被 @ 时回复”功能当前关闭（allowMentionReply=false）。不要重试，也不要因此结束本轮。请跳过 @ 跟进，继续从本吧主楼列表筛选符合条件的帖子并按需用 tieba_reply 回复主楼。';
+      if (exec.name === 'tieba_reply_sub' && cfg.allowSubReply === false)
+        return '“回复自己楼中楼”功能当前关闭（allowSubReply=false）。不要重试，也不要因此结束本轮。请跳过楼中楼跟进，继续从本吧主楼列表筛选符合条件的帖子并按需用 tieba_reply 回复主楼。';
       const bars = Array.isArray(cfg.bars) ? cfg.bars.map(String).map(s => s.trim()).filter(Boolean) : [];
       if (!bars.length) return '目标吧白名单 bars 为空，全部回复被拒绝。';
       if (THREADS.has(exec.name)) {
