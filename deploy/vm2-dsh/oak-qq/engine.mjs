@@ -420,7 +420,8 @@ const minutesLeft = (expiresAt) => Math.max(0, Math.ceil((expiresAt - Date.now()
 function mcpConfig(settings) {
   const url = new URL(settings.mcpUrl?.trim() || process.env.OAK_PHILOSOPHY_MCP_URL || LOCAL_MCP);
   const loopback = ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname);
-  if (url.username || url.password || url.search || url.hash || url.pathname !== '/mcp'
+  const validPath = url.pathname === '/mcp' || url.pathname === '/mcp/philosophy' || url.pathname === '/mcp/private';
+  if (url.username || url.password || url.search || url.hash || !validPath
       || (url.protocol !== 'https:' && !(loopback && url.protocol === 'http:'))) throw new Error('invalid MCP endpoint');
   return { url, token: settings.mcpToken?.trim() || process.env.OAK_PHILOSOPHY_MCP_TOKEN || '' };
 }

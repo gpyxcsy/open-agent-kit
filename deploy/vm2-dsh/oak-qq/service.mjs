@@ -86,7 +86,7 @@ export function aclClient({ baseUrl, token } = {}) {
   };
 }
 
-export function extractClient({ baseUrl, token } = {}) {
+export function extractClient({ baseUrl, token, path = '/api/internal/extract-memories' } = {}) {
   if (!baseUrl || !token) return undefined;
   const parsed = URL.parse(baseUrl);
   if (!parsed || parsed.username || parsed.password || parsed.pathname !== '/' || parsed.search || parsed.hash
@@ -94,8 +94,9 @@ export function extractClient({ baseUrl, token } = {}) {
     throw new Error('Invalid OAK extract admin URL');
   }
   const base = parsed.origin;
+  const cleanPath = path.startsWith('/') ? path : `/${path}`;
   return async (payload) => {
-    const response = await fetch(`${base}/api/internal/extract-memories`, {
+    const response = await fetch(`${base}${cleanPath}`, {
       method: 'POST',
       redirect: 'error',
       signal: AbortSignal.timeout(75_000),
@@ -120,6 +121,7 @@ export async function startOakQQ({ socketPath, adminSocketPath, adminGid = proce
   extractMemories = extractClient({
     baseUrl: (process.env.OAK_EXTRACT_ADMIN_URL || process.env.OAK_ACL_ADMIN_URL)?.trim(),
     token: (process.env.OAK_EXTRACT_ADMIN_TOKEN || process.env.OAK_ACL_ADMIN_TOKEN)?.trim(),
+    path: process.env.OAK_EXTRACT_ADMIN_PATH?.trim() || '/api/internal/extract-memories',
   }),
   modelMode = ask ? 'independent' : 'bridge-fallback', modelId = '',
   modelConfig = {}, envApiKey = '', history, log = console }) {

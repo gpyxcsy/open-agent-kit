@@ -78,6 +78,10 @@ class ProxyTests(unittest.TestCase):
         for value in (None, [], {}, {'jsonrpc': '2.0', 'id': [], 'method': 'ping'}, rpc('ping', [])):
             with self.assertRaises(ValueError):
                 self.proxy.forward(value)
+        self.assertEqual(mem.TiebaMCPProxy('synthetic', url='http://127.0.0.1:8000/mcp/philosophy').url,
+                         'http://127.0.0.1:8000/mcp/philosophy')
+        with self.assertRaises(ValueError):
+            mem.TiebaMCPProxy('synthetic', url='http://192.168.1.1:8000/mcp/philosophy')
         with self.assertRaises(ValueError):
             mem.TiebaMCPProxy('')
 

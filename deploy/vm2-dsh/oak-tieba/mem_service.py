@@ -89,10 +89,13 @@ class NoRedirect(HTTPRedirectHandler):
 
 
 class TiebaMCPProxy:
-    def __init__(self, token, *, transport=None):
+    def __init__(self, token, *, url=None, transport=None):
         if not token and transport is None:
             raise ValueError('missing_philosophy_token')
         self.token = token
+        self.url = (url or os.environ.get('OAK_PHILOSOPHY_MCP_URL') or 'http://127.0.0.1:8073/mcp').strip()
+        if not re.match(r'^http://127\.0\.0\.1(?::\d+)?/(?:mcp|mcp/philosophy|mcp/private)$', self.url):
+            raise ValueError('invalid_philosophy_mcp_url')
         self.transport = transport
         self.opener = build_opener(HTTPProxyHandler({}), NoRedirect())
 
@@ -138,7 +141,7 @@ class TiebaMCPProxy:
             return None
         if self.transport is not None:
             return self.transport(payload, headers)
-        req = Request('http://127.0.0.1:8073/mcp', json_bytes(payload), headers, method='POST')
+        req = Request(self.url, json_bytes(payload), headers, method='POST')
         with self.opener.open(req, timeout=90) as response:
             body = response.read(MAX_FRAME + 1)
         if len(body) > MAX_FRAME:
