@@ -221,6 +221,7 @@ open-agent-kit/
 ├── pipelines/             # Parent-Child 专库清洗 + 企业文档/源码/表格生命周期入库管道
 ├── dsh-bundle/            # DSH 插件包 (oak-im-memory, oak-no-web, 企业运维/架构/公开问答预设补丁)
 ├── deploy/
+│   ├── compose/           # 【最新推荐】统一 Profile 化全量 Docker Compose（默认 core 5 容器，可选 vector/qq/tieba/portal）
 │   ├── single-node/       # 4 容器分布式 Docker 一键便携编排 (gateway / admin-panel / mcp-core / memory-engine) + ARCHITECTURE.md
 │   ├── vm1-data/          # VM-1 数据节点 (Milvus / etcd / MinIO / BGE Embeddings & Reranker / Mem0)
 │   ├── vm2-dsh/           # VM-2 应用节点 (docker-compose.prod.yml 生产 4 容器编排、oak-qq、贴吧适配、Caddy/Authelia)

@@ -1,0 +1,21 @@
+FROM node:24-slim
+
+WORKDIR /app
+
+# The QQ sidecar is intentionally self-contained and uses only Node built-ins.
+COPY deploy/vm2-dsh/oak-qq /app/deploy/vm2-dsh/oak-qq
+COPY deploy/vm2-dsh/aurabot-modules/oak-philosophy/rpc.mjs /app/deploy/vm2-dsh/aurabot-modules/oak-philosophy/rpc.mjs
+COPY deploy/compose/qq_container.mjs /app/qq_container.mjs
+
+RUN groupadd --gid 995 oak-qq \
+    && useradd --uid 995 --gid 995 --create-home --no-log-init oak-qq \
+    && mkdir -p /var/lib/open-agent-kit/oak-qq /run/oak-qq \
+    && chown -R 995:995 /app /var/lib/open-agent-kit/oak-qq /run/oak-qq
+
+USER 995:995
+
+ENV NODE_ENV=production \
+    OAK_QQ_DATA_DIR=/var/lib/open-agent-kit/oak-qq \
+    OAK_QQ_SOCKET=/run/oak-qq/qq.sock
+
+CMD ["node", "/app/qq_container.mjs"]

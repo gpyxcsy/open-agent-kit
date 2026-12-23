@@ -1,0 +1,368 @@
+name: open-agent-kit-unified
+
+x-oak-py: &oak-py
+  build:
+    context: ../..
+    dockerfile: deploy/compose/Dockerfile.oak-py
+    args:
+      PIP_INDEX_URL: ${PIP_INDEX_URL:-https://pypi.org/simple}
+  restart: unless-stopped
+  networks: [oak-net]
+
+services:
+  gateway:
+    <<: *oak-py
+    command: [uvicorn, 'oak_gateway.app:create_app', --factory, --host, 0.0.0.0, --port, '8000', --no-access-log]
+    environment:
+      GATEWAY_API_TOKEN: ${GATEWAY_API_TOKEN:?set GATEWAY_API_TOKEN}
+      ADMIN_TOKEN: ${ADMIN_TOKEN:?set ADMIN_TOKEN}
+      MCP_HTTP_TOKEN: ${MCP_HTTP_TOKEN:?set MCP_HTTP_TOKEN}
+      OAK_IM_MEM_TOKEN: ${OAK_IM_MEM_TOKEN:?set OAK_IM_MEM_TOKEN}
+      MCP_PHILOSOPHY_TOKEN: ${MCP_PHILOSOPHY_TOKEN:-${MCP_HTTP_TOKEN:-}}
+      OAK_MCP_PHILOSOPHY_URL: ${OAK_MCP_PHILOSOPHY_URL:-http://mcp-core:8073}
+      OAK_ADMIN_URL: ${OAK_ADMIN_URL:-http://admin-panel:8080}
+      OAK_MCP_PRIVATE_URL: ${OAK_MCP_PRIVATE_URL:-http://mcp-core:8071}
+      OAK_MCP_PUBLIC_URL: ${OAK_MCP_PUBLIC_URL:-http://mcp-core:8072}
+      OAK_MEMORY_ENGINE_URL: ${OAK_MEMORY_ENGINE_URL:-http://memory-engine:8074}
+    ports: ["${OAK_BIND_IP:-127.0.0.1}:${GATEWAY_PORT:-8000}:8000"]
+    mem_limit: 256m
+    depends_on:
+      admin-panel: {condition: service_healthy}
+      mcp-core: {condition: service_healthy}
+      memory-engine: {condition: service_healthy}
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  admin-panel:
+    <<: *oak-py
+    command: [uvicorn, 'admin_panel.app:create_app', --factory, --host, 0.0.0.0, --port, '8080', --no-access-log]
+    environment:
+      ADMIN_TOKEN: ${ADMIN_TOKEN:?set ADMIN_TOKEN}
+      OAK_INTERNAL_EXTRACT_ALLOW_PRIVATE: "1"
+      OAK_INTERNAL_ALLOW_PRIVATE: "1"
+      OAK_SYSTEM_CONTROL_ENABLED: "0"
+      OAK_QQ_ADMIN_SOCKET: /run/oak-qq/admin.sock
+      OAK_TIEBA_ADMIN_SOCKET: /run/oak-tieba-mem/admin.sock
+      OAK_DATA_DIR: /data
+      OAK_EXTRACT_API_KEY: ${OAK_EXTRACT_API_KEY:-}
+      OAK_EXTRACT_MODEL_URL: ${OAK_CHANNEL_MODEL_URL:-https://vibeai.tech/v1}
+      OAK_EXTRACT_MODEL_ID: ${OAK_CHANNEL_MODEL_ID:-gpt-6.2-sol}
+      OAK_EXTRACT_KEY_FILE: ${OAK_EXTRACT_KEY_FILE:-}
+      MILVUS_URI: ${MILVUS_URI:-}
+      MILVUS_TOKEN: ${MILVUS_TOKEN:-}
+      BGE_EMBEDDINGS_URL: ${BGE_EMBEDDINGS_URL:-}
+      BGE_RERANK_URL: ${BGE_RERANK_URL:-}
+      BGE_TOKEN: ${BGE_TOKEN:-}
+      MEM0_URL: ${MEM0_URL:-}
+      MEM0_TOKEN: ${MEM0_TOKEN:-}
+    # For existing host sidecars, optionally bind /run:/host-run and override socket paths.
+    group_add: ["995"]
+    volumes:
+      - oak_data:/data
+      - oak_qq_run:/run/oak-qq
+      - tieba_mem_run:/run/oak-tieba-mem
+    expose: [8080]
+    mem_limit: 384m
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request, os; req=urllib.request.Request('http://127.0.0.1:8080/healthz', headers={'Authorization':'Bearer '+os.environ['ADMIN_TOKEN']}); urllib.request.urlopen(req, timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  mcp-core:
+    <<: *oak-py
+    command: [python, /app/run_mcp_core.py]
+    environment:
+      MCP_HTTP_TOKEN: ${MCP_HTTP_TOKEN:?set MCP_HTTP_TOKEN}
+      MCP_PHILOSOPHY_TOKEN: ${MCP_PHILOSOPHY_TOKEN:-${MCP_HTTP_TOKEN:-}}
+      MCP_TRUST_HTTP_IDENTITY: "1"
+      MCP_PRIVATE_PORT: "8071"
+      MCP_PUBLIC_PORT: "8072"
+      MCP_PHILOSOPHY_PORT: "8073"
+      MCP_PHILOSOPHY_COLLECTION: ${MCP_PHILOSOPHY_COLLECTION:-philosophy_chunks_v1}
+      OAK_DOCS_COLLECTION: ${OAK_DOCS_COLLECTION:-philosophy_chunks_v1}
+      OAK_DATA_DIR: /data
+      MILVUS_URI: ${MILVUS_URI:-}
+      MILVUS_TOKEN: ${MILVUS_TOKEN:-}
+      BGE_EMBEDDINGS_URL: ${BGE_EMBEDDINGS_URL:-}
+      BGE_RERANK_URL: ${BGE_RERANK_URL:-}
+      BGE_TOKEN: ${BGE_TOKEN:-}
+      MEM0_URL: ${MEM0_URL:-}
+      MEM0_TOKEN: ${MEM0_TOKEN:-}
+    volumes: [oak_data:/data]
+    expose: [8071, 8072, 8073]
+    mem_limit: 512m
+    healthcheck:
+      test: [CMD, python, -c, "import socket; [socket.create_connection(('127.0.0.1', p), 2).close() for p in (8071, 8072, 8073)]"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  memory-engine:
+    <<: *oak-py
+    command: [python, /app/deploy/enterprise-feishu/im_memory_service.py]
+    environment:
+      OAK_IM_MEM_HOST: 0.0.0.0
+      OAK_IM_MEM_PORT: "8074"
+      OAK_IM_MEM_TOKEN: ${OAK_IM_MEM_TOKEN:?set OAK_IM_MEM_TOKEN}
+      OAK_DATA_DIR: /data
+      OAK_IM_GROUP_HISTORY_DB: /data/group-history.sqlite
+      OAK_CHANNEL_ADMIN_SOCKET: /data/channel-admin.sock
+      OAK_CHANNEL_MODEL_URL: ${OAK_CHANNEL_MODEL_URL:-}
+      OAK_CHANNEL_MODEL_ID: ${OAK_CHANNEL_MODEL_ID:-}
+      OAK_CHANNEL_MODEL_KEY_ENV: ${OAK_CHANNEL_MODEL_KEY_ENV:-}
+      OAK_EXTRACT_URL: ${OAK_EXTRACT_URL:-}
+      OAK_EXTRACT_TOKEN: ${OAK_EXTRACT_TOKEN:-}
+      MILVUS_URI: ${MILVUS_URI:-}
+      MILVUS_TOKEN: ${MILVUS_TOKEN:-}
+      BGE_EMBEDDINGS_URL: ${BGE_EMBEDDINGS_URL:-}
+      BGE_TOKEN: ${BGE_TOKEN:-}
+      MEM0_URL: ${MEM0_URL:-}
+      MEM0_TOKEN: ${MEM0_TOKEN:-}
+    volumes: [oak_data:/data]
+    expose: [8074]
+    mem_limit: 384m
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8074/healthz', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  maintenance:
+    <<: *oak-py
+    command: [python, /app/deploy/compose/maintenance_loop.py]
+    environment:
+      OAK_DATA_DIR: /data
+      OAK_MAINTENANCE_INTERVAL_SEC: ${OAK_MAINTENANCE_INTERVAL_SEC:-86400}
+      MILVUS_URI: ${MILVUS_URI:-}
+      MILVUS_TOKEN: ${MILVUS_TOKEN:-}
+      BGE_EMBEDDINGS_URL: ${BGE_EMBEDDINGS_URL:-}
+      BGE_TOKEN: ${BGE_TOKEN:-}
+      MEM0_URL: ${MEM0_URL:-}
+      MEM0_TOKEN: ${MEM0_TOKEN:-}
+    volumes: [oak_data:/data]
+    mem_limit: 450m
+    healthcheck:
+      test: [CMD, python, -c, "import pathlib,time; p=pathlib.Path('/tmp/maintenance.heartbeat'); assert p.exists() and time.time()-p.stat().st_mtime < 120"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  etcd:
+    profiles: [vector]
+    image: quay.io/coreos/etcd:v3.5.18
+    command: [etcd, --advertise-client-urls=http://etcd:2379, --listen-client-urls=http://0.0.0.0:2379, --data-dir=/etcd, --auto-compaction-mode=revision, --auto-compaction-retention=1000, --quota-backend-bytes=268435456]
+    volumes: [etcd_data:/etcd]
+    mem_limit: 220m
+    restart: unless-stopped
+    networks: [oak-net]
+    healthcheck:
+      test: [CMD, etcdctl, endpoint, health]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  minio:
+    profiles: [vector]
+    image: minio/minio:RELEASE.2024-12-18T13-15-44Z
+    command: [server, /data]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-}
+    volumes: [minio_data:/data]
+    mem_limit: 360m
+    restart: unless-stopped
+    networks: [oak-net]
+    healthcheck:
+      test: [CMD, curl, -fsS, http://localhost:9000/minio/health/live]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  milvus-standalone:
+    profiles: [vector]
+    image: milvusdb/milvus:v2.5.15
+    command: [milvus, run, standalone]
+    environment:
+      ETCD_ENDPOINTS: etcd:2379
+      MINIO_ADDRESS: minio:9000
+      MINIO_ACCESS_KEY_ID: ${MINIO_ROOT_USER:-}
+      MINIO_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:-}
+      COMMON_SECURITY_AUTHORIZATIONENABLED: "true"
+      GOMAXPROCS: "2"
+    volumes: [milvus_data:/var/lib/milvus]
+    ports: ["${DATA_BIND_IP:-127.0.0.1}:19530:19530"]
+    mem_limit: 1350m
+    restart: unless-stopped
+    networks: [oak-net]
+    depends_on:
+      etcd: {condition: service_healthy}
+      minio: {condition: service_healthy}
+    healthcheck:
+      test: [CMD, curl, -fsS, http://localhost:9091/healthz]
+      interval: 20s
+      timeout: 8s
+      retries: 8
+      start_period: 60s
+
+  bge-server:
+    profiles: [vector]
+    build: {context: ../.., dockerfile: deploy/vm1-data/Dockerfile, target: bge}
+    environment:
+      BGE_TOKEN: ${BGE_TOKEN:-}
+      BGE_ENABLE_RERANK: ${BGE_ENABLE_RERANK:-0}
+    volumes: [bge_model:/model]
+    ports: ["${DATA_BIND_IP:-127.0.0.1}:8081:8080"]
+    mem_limit: 2900m
+    restart: unless-stopped
+    networks: [oak-net]
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://localhost:8080/healthz')"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+
+  mem0-api:
+    profiles: [vector]
+    build: {context: ../.., dockerfile: deploy/vm1-data/Dockerfile, target: mem0}
+    environment:
+      OAK_DATA_DIR: /data
+      MILVUS_URI: http://milvus-standalone:19530
+      MILVUS_TOKEN: ${MILVUS_TOKEN:-}
+      BGE_EMBEDDINGS_URL: http://bge-server:8080/v1/embeddings
+      BGE_TOKEN: ${BGE_TOKEN:-}
+      MEM0_TOKEN: ${MEM0_TOKEN:-}
+      OAK_ALLOW_INTERNAL_IPS: ${OAK_ALLOW_INTERNAL_IPS:-0}
+    volumes: [mem0_data:/data]
+    ports: ["${DATA_BIND_IP:-127.0.0.1}:8082:8080"]
+    mem_limit: 320m
+    restart: unless-stopped
+    networks: [oak-net]
+    depends_on:
+      milvus-standalone: {condition: service_healthy}
+      bge-server: {condition: service_healthy}
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://localhost:8080/healthz')"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+
+  oak-qq:
+    profiles: [qq]
+    build:
+      context: ../..
+      dockerfile: deploy/compose/Dockerfile.oak-qq
+    restart: unless-stopped
+    networks: [oak-net]
+    environment:
+      OAK_QQ_DATA_DIR: /var/lib/open-agent-kit/oak-qq
+      OAK_QQ_SOCKET: /run/oak-qq/qq.sock
+      OAK_QQ_ADMIN_GID: "995"
+      GATEWAY_API_TOKEN: ${GATEWAY_API_TOKEN:-}
+      GATEWAY_URL: ${GATEWAY_URL:-http://gateway:8000}
+      OAK_QQ_OWNER: ${OAK_QQ_OWNER:-}
+      OAK_QQ_PERSONA: ${OAK_QQ_PERSONA:-OAK QQ memory sidecar}
+      OAK_PHILOSOPHY_MCP_URL: http://127.0.0.1:8000/mcp/philosophy
+      OAK_PHILOSOPHY_MCP_TOKEN: ${GATEWAY_API_TOKEN:-}
+      OAK_ACL_ADMIN_URL: http://127.0.0.1:8000
+      OAK_ACL_ADMIN_TOKEN: ${OAK_ACL_ADMIN_TOKEN:-${ADMIN_TOKEN:-}}
+      OAK_EXTRACT_ADMIN_URL: http://127.0.0.1:8000
+      OAK_EXTRACT_ADMIN_TOKEN: ${GATEWAY_API_TOKEN:-}
+      OAK_EXTRACT_ADMIN_PATH: /v1/memory/extract
+      OAK_QQ_MODEL_URL: ${OAK_QQ_MODEL_URL:-}
+      OAK_QQ_MODEL_ID: ${OAK_QQ_MODEL_ID:-}
+      OAK_QQ_MODEL_KEY_ENV: ${OAK_QQ_MODEL_KEY_ENV:-OAK_EXTRACT_API_KEY}
+      OAK_EXTRACT_API_KEY: ${OAK_EXTRACT_API_KEY:-}
+    volumes:
+      - oak_qq_data:/var/lib/open-agent-kit/oak-qq
+      - oak_qq_run:/run/oak-qq
+    mem_limit: 400m
+    depends_on:
+      gateway: {condition: service_healthy}
+    healthcheck:
+      test: [CMD, node, -e, "const fs=require('node:fs'); process.exit(fs.existsSync(process.env.OAK_QQ_SOCKET) ? 0 : 1)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  oak-tieba-mem:
+    profiles: [tieba]
+    <<: *oak-py
+    command: [python, /app/deploy/compose/tieba_entrypoint.py]
+    environment:
+      OAK_PHILOSOPHY_MCP_URL: http://127.0.0.1:18073/mcp
+      OAK_PHILOSOPHY_MCP_TOKEN: ${GATEWAY_API_TOKEN:-}
+      GATEWAY_URL: ${GATEWAY_URL:-http://gateway:8000}
+      GATEWAY_API_TOKEN: ${GATEWAY_API_TOKEN:-}
+      OAK_TIEBA_MEMORY_DIR: /var/lib/open-agent-kit/oak-tieba-mem
+      OAK_TIEBA_MODEL_URL: ${OAK_TIEBA_MODEL_URL:-https://vibeai.tech/v1}
+      OAK_TIEBA_MODEL_ID: ${OAK_TIEBA_MODEL_ID:-gpt-6.2-sol}
+      OAK_TIEBA_PERSONA_FILE: ${OAK_TIEBA_PERSONA_FILE:-/var/lib/oak-tieba-shared/persona.md}
+    volumes:
+      - tieba_mem_data:/var/lib/open-agent-kit/oak-tieba-mem
+      - tieba_mem_run:/run/oak-tieba-mem
+    ports: ["${TIEBA_BIND_IP:-127.0.0.1}:8075:8075"]
+    mem_limit: 450m
+    depends_on:
+      gateway: {condition: service_healthy}
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; req=urllib.request.Request('http://127.0.0.1:8075/mcp', data=b'{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}', headers={'Content-Type':'application/json','Host':'127.0.0.1:8075'}, method='POST'); urllib.request.urlopen(req, timeout=3).read()"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  caddy:
+    profiles: [portal]
+    image: caddy:2-alpine
+    command: [caddy, run, --config, /etc/caddy/Caddyfile, --watch]
+    restart: unless-stopped
+    networks: [oak-net]
+    ports: ["${PORTAL_HTTP_BIND:-0.0.0.0}:80:80", "${PORTAL_HTTPS_BIND:-0.0.0.0}:443:443"]
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+    mem_limit: 128m
+    healthcheck:
+      test: [CMD, wget, -q, --spider, http://127.0.0.1:2019/config/]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  authelia:
+    profiles: [portal]
+    image: authelia/authelia:4
+    restart: unless-stopped
+    networks: [oak-net]
+    expose: [9091]
+    volumes:
+      - ${AUTHELIA_CONFIG_DIR:-./authelia}:/config
+      - authelia_data:/data
+    mem_limit: 256m
+    healthcheck:
+      test: [CMD, authelia, healthcheck]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+networks:
+  oak-net:
+    driver: bridge
+
+volumes:
+  oak_data: {}
+  oak_qq_data: {}
+  oak_qq_run: {}
+  tieba_mem_data: {}
+  tieba_mem_run: {}
+  etcd_data: {}
+  minio_data: {}
+  milvus_data: {}
+  bge_model: {}
+  mem0_data: {}
+  caddy_data: {}
+  caddy_config: {}
+  authelia_data: {}

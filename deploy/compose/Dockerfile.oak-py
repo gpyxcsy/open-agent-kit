@@ -1,0 +1,36 @@
+FROM python:3.12-slim
+
+ARG PIP_INDEX_URL=https://pypi.org/simple
+WORKDIR /app
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PYTHONPATH=/app \
+    OAK_DATA_DIR=/data
+
+RUN pip install --no-cache-dir --index-url "${PIP_INDEX_URL}" \
+    'fastapi>=0.115,<1' \
+    'pydantic>=2,<3' \
+    'uvicorn>=0.34,<1' \
+    'httpx>=0.28,<1' \
+    'PyYAML>=6,<7' \
+    'jsonschema>=4.17.3,<5' \
+    'zstandard>=0.23,<1' \
+    'pypdf>=5,<8' \
+    'tokenizers>=0.20,<1' \
+    'python-multipart>=0.0.9,<1' \
+    'pymilvus>=2.5,<2.6' \
+    && mkdir -p /data /var/lib/open-agent-kit/oak-tieba-mem /run/oak-tieba-mem \
+    && useradd --uid 65532 --create-home --shell /usr/sbin/nologin oak \
+    && chown -R 65532:65532 /app /data /var/lib/open-agent-kit /run/oak-tieba-mem
+
+COPY oak_gateway ./oak_gateway
+COPY mcp_hub ./mcp_hub
+COPY admin_panel ./admin_panel
+COPY pipelines ./pipelines
+COPY deploy/enterprise-feishu ./deploy/enterprise-feishu
+COPY deploy/single-node/run_mcp_core.py ./run_mcp_core.py
+COPY deploy/vm2-dsh/oak-tieba ./deploy/vm2-dsh/oak-tieba
+COPY deploy/compose/tieba_entrypoint.py ./deploy/compose/tieba_entrypoint.py
+COPY deploy/compose/maintenance_loop.py ./deploy/compose/maintenance_loop.py
+
+USER 65532:65532
