@@ -285,7 +285,7 @@ function testDir(t) {
   return dir;
 }
 
-function host(dir, settings = {}, ask) {
+function host(dir, settings = {}, ask, acl) {
   const commands = new Map(), hooks = new Map(), sessions = new Map();
   const timers = new Map();
   const logs = [];
@@ -300,7 +300,7 @@ function host(dir, settings = {}, ask) {
     on: (name, fn) => { hooks.set(name, fn); return () => hooks.delete(name); },
     onDispose: (fn) => { dispose = fn; },
     every: (ms, fn, label) => { timers.set(label, { ms, fn }); return () => timers.delete(label); },
-    ask,
+    ask, acl,
     log: { info: (...parts) => logs.push(parts.join(' ')), warn: (...parts) => logs.push(parts.join(' ')) },
     isOwner: (qq) => String(qq) === owner,
     use: (name) => name === 'memory' ? { add: async (entry) => { aurabotMemoryAdds.push(entry); } } : null,
@@ -364,7 +364,7 @@ async function prompt(bot, chat, extra = {}) {
   return enriched[2].text;
 }
 
-test('only the owner can change persisted mode and directives, scoped by chat', async (t) => {
+test('owner commands persist mode and directives by chat and deny ungranted visitors', async (t) => {
   const dir = testDir(t);
   const bot = host(dir);
   assert.match(bot.run('模式', group()), /casual/);
@@ -385,6 +385,81 @@ test('only the owner can change persisted mode and directives, scoped by chat', 
   assert.match(reopened.run('日常', group()), /日常/);
   assert.match(reopened.run('停', group()), /已清空/);
   assert.match(host(dir).run('模式', group()), /casual.*没有/);
+});
+
+test('mode commands reject default visitors and accept explicit permanent ACL grants', async (t) => {
+  let row = { role: 'other', listed: false, effective_bits: 'r--' };
+  const subjects = [];
+  const bot = host(testDir(t), {}, undefined, { resolve: async (subject) => { subjects.push(subject); return row; } });
+  for (const name of ['严肃', '日常', '模式', 'serious', '女仆', 'mode']) {
+    assert.equal(await bot.run(name, group(VISITOR)), '此命令仅主人或已获 /授权 的成员可用。');
+  }
+  for (const [index, grant] of [
+    { role: 'other', listed: true, can_write: true, effective_bits: 'rw-' },
+    { role: 'group', listed: true, effective_bits: 'r--' },
+    { role: 'owner', listed: true, effective_bits: 'r--' },
+    { role: 'other', listed: true, can_exec: true, effective_bits: 'r-x' },
+  ].entries()) {
+    row = grant;
+    const chat = group(VISITOR, String(21000 + index));
+    assert.match(await bot.run('模式', chat), /casual/);
+    assert.equal(await bot.run('学者', chat), '已切换严肃模式。');
+    assert.match(await bot.run('mode', chat), /serious/);
+    assert.equal(await bot.run('casual', group(VISITOR, String(22000 + index))), '切回日常模式啦。');
+    for (const name of ['反驳', '停', '授权', '撤权', '查权', '记住', '回忆', '提炼']) {
+      assert.equal(await bot.run(name, chat, 'test'), '此命令仅主人可用。');
+    }
+  }
+  for (const denied of [
+    { role: 'group', listed: true, effective_bits: '---' },
+    { role: 'other', listed: true, effective_bits: 'r--' },
+    { role: 'group', listed: false, effective_bits: 'rwx' },
+    { elevated: true, elevated_bits: '---', elevated_until: new Date(Date.now() + 60_000).toISOString() },
+    { elevated: true, elevated_bits: 'rw-', elevated_until: new Date(Date.now() - 1).toISOString() },
+  ]) {
+    row = denied;
+    assert.match(await bot.run('严肃', group(VISITOR)), /仅主人或已获/);
+  }
+  const count = subjects.length;
+  assert.match(await bot.run('模式', group('invalid')), /仅主人或已获/);
+  assert.equal(subjects.length, count);
+  assert.ok(subjects.every((subject) => subject === `qq:${VISITOR}`));
+});
+
+test('temporary mode grants share a per-chat cooldown while owner and status bypass it', async (t) => {
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  const bot = host(testDir(t));
+  assert.match(await bot.run('授权', group(), `${VISITOR} rw- 15`), /已临时授权/);
+  assert.match(await bot.run('授权', group(), `${TARGET} r-x 15`), /已临时授权/);
+  assert.match(await bot.run('模式', group(VISITOR)), /casual/);
+  assert.equal(await bot.run('严肃', group(VISITOR)), '已切换严肃模式。');
+  assert.match(await bot.run('模式', group(VISITOR)), /serious/);
+  assert.equal(await bot.run('日常', group(TARGET)), '切换模式太快了，请稍后再试。');
+  assert.equal(bot.run('日常', group()), '切回日常模式啦。');
+  assert.equal(bot.run('严肃', group()), '已切换严肃模式。');
+  assert.equal(await bot.run('女仆', group(VISITOR, '20002')), '切回日常模式啦。');
+  now += 30_000;
+  assert.equal(await bot.run('日常', group(VISITOR)), '切回日常模式啦。');
+  assert.match(await bot.run('模式', { ...group(VISITOR), chatId: 'group:wrong' }), /无法确认当前聊天/);
+  assert.match(await bot.run('撤权', group(), VISITOR), /已收回/);
+  assert.match(await bot.run('模式', group(VISITOR)), /仅主人或已获/);
+});
+
+test('shared temporary ACL mode authorization fails closed on errors and timeout', async (t) => {
+  let resolve = () => ({ elevated: true, elevated_bits: 'r--', elevated_until: new Date(Date.now() + 60_000).toISOString() });
+  const bot = host(testDir(t), {}, undefined, { resolve: () => resolve() });
+  assert.equal(await bot.run('严肃', group(VISITOR)), '已切换严肃模式。');
+  resolve = () => { throw new Error('synthetic ACL failure'); };
+  assert.match(await bot.run('模式', group(VISITOR)), /仅主人或已获/);
+  resolve = async () => { throw new Error('synthetic async ACL failure'); };
+  assert.match(await bot.run('模式', group(VISITOR)), /仅主人或已获/);
+  resolve = () => new Promise(() => {});
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const timed = bot.run('模式', group(VISITOR));
+  t.mock.timers.tick(3000);
+  assert.match(await timed, /仅主人或已获/);
+  assert.equal(bot.run('日常', group()), '切回日常模式啦。');
 });
 
 test('real mentions, same-group quotes and untargeted theory wake only the intended chat', async (t) => {
