@@ -173,7 +173,11 @@ export function rewriteRetentionHits(original, candidate, serious = false) {
   if (JSON.stringify(sourceRows(original)) !== JSON.stringify(sourceRows(candidate))) hits.push('来源字段或转引归属被增删改写');
   const references = text => (text.match(/\[E[1-9]\d*\]/gu) ?? []).sort();
   if (JSON.stringify(references(original)) !== JSON.stringify(references(candidate))) hits.push('正文引用编号被增删');
-  if (JSON.stringify(original.match(/\d+/gu) ?? []) !== JSON.stringify(candidate.match(/\d+/gu) ?? [])) hits.push('原稿数字被增删或改序');
+  // Fold only full-width digits and decimal points. Keep order, multiplicity and
+  // decimal boundaries so formatting changes cannot hide changed values.
+  const numbers = text => text.replace(/[０-９]/gu, digit => String(digit.charCodeAt(0) - 0xFF10))
+    .replace(/(?<=\d)．(?=\d)/gu, '.').match(/\d+(?:\.\d+)?/gu) ?? [];
+  if (JSON.stringify(numbers(original)) !== JSON.stringify(numbers(candidate))) hits.push('原稿数字被增删或改序');
   const titles = value => (value.match(/《[^《》\r\n]+》/gu) ?? []).map(canonicalWords);
   if (JSON.stringify(titles(original)) !== JSON.stringify(titles(candidate))) hits.push('原稿书名被增删改写');
   // Compare semantic clauses against the exact same punctuation normalization,
@@ -202,28 +206,31 @@ export async function rewriteReply({ text, serious, ask, active = () => true, on
     : value.replace(EXTERNAL_LINK, '〔外部链接已省略〕').replace(/【通用推理】\s*[:：]?\s*/gu, '');
   const gate = value => [...(value.length > 32000 ? ['回复正文超过 32000 字符上限'] : []),
     ...defensiveStyleHits(value).map(hit => `防御性空转话术 ${JSON.stringify(hit)}`), ...(serious ? formatReasons(value) : [])];
+  const started = Date.now();
   const original = clean(text);
   let candidate = original;
+  let diagnostics = { stage: 'fast', fastSanitized: false, origLen: original.length, candLen: original.length };
   let reasons = gate(candidate);
   if (!reasons.length && active()) return { status: 'passed', text: candidate, attempts: 0, reasons: [] };
   if (serious) {
     candidate = sanitizeSeriousPunctuation(original);
+    diagnostics = { ...diagnostics, fastSanitized: candidate !== original, candLen: candidate.length };
     reasons = [...gate(candidate), ...rewriteRetentionHits(original, candidate, true)];
     if (!reasons.length && active()) return { status: 'rewritten', text: candidate, attempts: 0, reasons: [], fastSanitized: true };
   }
-  const started = Date.now();
   let attempts = 0;
   const crossParagraph = reason => /正文编号与末尾来源不对应|书名号不匹配/u.test(reason);
   // Citation pairing is a whole-document invariant, not a paragraph invariant.
   // It is checked before localization and again on every assembled result.
   const paragraphGate = value => gate(value).filter(reason => !reason.includes('正文编号与末尾来源不对应'));
   const editOnce = async (base, current, failures, local = false) => {
+    diagnostics = { ...diagnostics, stage: local ? 'local' : 'full', origLen: base.length, candLen: current.length };
     // Reserve one full-call budget for the fallback after a local failure.
     const remaining = policy.totalMs - (Date.now() - started) - (local ? policy.perCallMs : 0);
     const timeoutMs = Math.min(policy.perCallMs, remaining);
     if (timeoutMs <= 0 || !active()) return { text: current, reasons: [...failures, '改写总时限已耗尽或模块已停用'] };
     attempts++;
-    onStatus({ status: 'rewriting', attempts, reasons: [...failures] });
+    onStatus({ status: 'rewriting', attempts, reasons: [...failures], ...diagnostics, elapsedMs: Date.now() - started });
     const controller = new AbortController();
     let timer;
     const check = value => [...(local ? paragraphGate(value) : gate(value)), ...rewriteRetentionHits(base, value, serious)];
@@ -244,6 +251,7 @@ export async function rewriteReply({ text, serious, ask, active = () => true, on
       }
       const next = clean(answer.trim());
       const value = serious ? sanitizeSeriousPunctuation(next) : next;
+      diagnostics.candLen = value.length;
       return { text: value, reasons: check(value) };
     } catch (error) {
       return { text: current, reasons: [...check(current),
@@ -284,7 +292,8 @@ export async function rewriteReply({ text, serious, ask, active = () => true, on
     }
   }
   if (!active()) reasons.push('模块已停用');
-  return { status: 'blocked', attempts, reasons, message: '回复校验未通过，改写重试已耗尽或不可用。未发送原稿，请在内部状态中查看原因后重试。' };
+  return { status: 'blocked', attempts, reasons, ...diagnostics, elapsedMs: Date.now() - started,
+    message: '回复校验未通过，改写重试已耗尽或不可用。未发送原稿，请在内部状态中查看原因后重试。' };
 }
 const DIRECT_STYLE = '直接讲事实、因果、依据和适用条件，少绕圈，别在判断后接自我撤销的免责尾巴或总结套话（例如但这并不代表、这并不意味着、不能一概而论、需要强调的是、综上所述）。必要条件直接说清，证据不足就直说，经核实确实有错就改那一处，不编造确定性，也不为反驳瞎编对方错误。';
 const COMMON = [
@@ -1176,7 +1185,7 @@ export default {
       replyGate.delete(chatId);
       replyGate.set(chatId, { ...status, updatedAt: Date.now() });
       if (replyGate.size > 100) replyGate.delete(replyGate.keys().next().value);
-      if (status.status === 'blocked') api.log?.warn(`[oak-style] reply_blocked chat=${chatId} attempts=${status.attempts} reasons=${JSON.stringify(status.reasons)}，未发送原稿，重试耗尽或不可用`);
+      if (status.status === 'blocked') api.log?.warn(`[oak-style] reply_blocked chat=${chatId} attempts=${status.attempts} reasons=${JSON.stringify(status.reasons)} stage=${status.stage ?? 'input'} fastSanitized=${status.fastSanitized === true} origLen=${status.origLen ?? 0} candLen=${status.candLen ?? 0} elapsedMs=${status.elapsedMs ?? 0}，未发送原稿，重试耗尽或不可用`);
     };
     const extractor = new OakContextExtractor(api, () => active);
     const aclSubject = (qq) => `qq:${qq}`;
@@ -1640,8 +1649,10 @@ export default {
         return;
       }
       const limit = halfHourLimit();
-      if (limit > 0 && entry.times.length >= limit) {
-        return { reply: false, mode: 'none', reason: `oak-half-hour-limit-${entry.times.length}` };
+      const must = decision?.mode === 'must';
+      const replyLimit = must ? Math.max(limit * 3, 15) : limit;
+      if (limit > 0 && entry.times.length >= replyLimit) {
+        return { reply: false, mode: 'none', reason: `oak-half-hour-${must ? 'must-limit' : 'limit'}-${entry.times.length}` };
       }
       entry.ownerTurn = false;
       if (qq && get(key).directives.some((item) => item.targetQQ ? item.targetQQ === qq : THEORY.test(msg.text ?? ''))) {

@@ -265,6 +265,51 @@ test('rewrite guards source attribution controls meaning safety and concrete con
   assert.equal((await rewriteReply({ text: casual, serious: false, ask: async () => fixed })).text, fixed);
 });
 
+test('retention normalizes full-width numbers while preserving numeric order values and safety', async () => {
+  const original = '如果条件成立，金额为１２．５元，年份为２０２６年，证据成立[E1]。\n\nE1 —— 作者，《书名》，第４３３－４３４页。';
+  const formatted = '如果条件成立，金额为12.5元，年份为2026年，证据成立[E1]。\n\nE1 —— 作者，《书名》，第433-434页。';
+  assert.deepEqual(rewriteRetentionHits(original, formatted, true), []);
+  assert.deepEqual(rewriteRetentionHits(formatted, formatted.replace('433-434', '433－434'), true), []);
+  for (const candidate of [formatted.replace('12.5', '125'), formatted.replace('2026', '2027'),
+    formatted.replace('433-434', '433-435'), formatted.replace('433-434', '434-433'),
+    formatted.replace('12.5元，年份为2026', '2026元，年份为12.5'), formatted.replace('[E1]', '[E2]')]) {
+    assert.ok(rewriteRetentionHits(original, candidate, true).includes('原稿数字被增删或改序'), candidate);
+  }
+  assert.ok(rewriteRetentionHits(original, formatted.replace('如果条件成立，', ''), true)
+    .includes('安全拒绝，不确定性，否定事实或适用条件未原样保留'));
+  assert.ok(rewriteRetentionHits('不能提供密码。', '可以提供密码。', true)
+    .includes('安全拒绝，不确定性，否定事实或适用条件未原样保留'));
+  assert.ok(rewriteRetentionHits(formatted, formatted.replace('作者', '他人'), true)
+    .includes('来源字段或转引归属被增删改写'));
+  let calls = 0;
+  const result = await rewriteReply({ text: original.replace('\n\n', '\n'), serious: true,
+    ask: async () => { calls++; return formatted.replace('\n\n', '\n'); } });
+  assert.equal(calls, 1);
+  assert.equal(result.status, 'rewritten');
+  assert.equal(result.text, formatted.replace('\n\n', '\n'));
+});
+
+test('blocked rewrite diagnostics expose only stages lengths flags and elapsed time', async t => {
+  const original = '私密测试内容。\n\n但这并不代表所有结论都错。\n\n其他事实。';
+  const statuses = [];
+  const result = await rewriteReply({ text: original, serious: true,
+    onStatus: status => statuses.push(status), ask: async () => '{}' });
+  assert.deepEqual(statuses.map(status => status.stage), ['local', 'full', 'full']);
+  assert.equal(result.status, 'blocked');
+  assert.equal(result.stage, 'full');
+  assert.equal(result.attempts, 3);
+  assert.equal(result.origLen, original.length);
+  assert.equal(result.candLen, original.length);
+  assert.equal(result.fastSanitized, false);
+  assert.ok(result.elapsedMs >= 0);
+  assert.doesNotMatch(JSON.stringify([result, statuses]), /私密测试内容|其他事实/);
+  const bot = host(testDir(t), {}, async () => '{}');
+  bot.run('严肃', group());
+  assert.equal(await bot.hooks.get('reply')(original, { chatId: group().chatId }), null);
+  assert.match(bot.logs.join(' '), /reply_blocked.*attempts=3.*reasons=.*stage=full fastSanitized=false origLen=\d+ candLen=\d+ elapsedMs=\d+/);
+  assert.doesNotMatch(bot.logs.join(' '), /私密测试内容|其他事实/);
+});
+
 test('casual speech bubbles and legitimate controls are unchanged', async t => {
   const bot=host(testDir(t));
   assert.equal(await bot.hooks.get('reply')('<at:123>好呀！|||你继续～',{chatId:group().chatId}),undefined);
@@ -938,7 +983,7 @@ test('group half-hour 5-reply cap blocks excess guest triggers and resets when o
   t.after(() => { Date.now = realNow; });
 
   const bot = host(testDir(t));
-  const decide = (msg) => bot.hooks.get('group/decide')({ reply: true, mode: 'must', reason: 'test' }, { msg });
+  const decide = (msg, mode = 'interject') => bot.hooks.get('group/decide')({ reply: true, mode, reason: 'test' }, { msg });
 
   // 5 outgoing replies in group:20001 within 30 minutes
   for (let i = 0; i < 5; i++) {
@@ -952,6 +997,15 @@ test('group half-hour 5-reply cap blocks excess guest triggers and resets when o
   await bot.run('反驳', { ...group(), atTargets: [{ qq: VISITOR, name: '路人' }] }, '@路人 论点');
   const blocked = decide({ ...group(VISITOR), text: '唯心论' });
   assert.deepEqual(blocked, { reply: false, mode: 'none', reason: 'oak-half-hour-limit-5' });
+  assert.deepEqual(decide(group(TARGET), 'engaged'), blocked);
+
+  // Explicit mentions and quoted replies share the relaxed total-output ceiling.
+  for (let count = 5; count < 15; count++) {
+    assert.equal(decide(group(TARGET), 'must'), undefined);
+    bot.emitActivity({ kind: 'out', chatId: group().chatId, reply: `must-${count}` });
+  }
+  assert.deepEqual(decide(group(TARGET), 'must'),
+    { reply: false, mode: 'none', reason: 'oak-half-hour-must-limit-15' });
 
   // Unrelated group 20002 is unaffected
   assert.equal(decide(group(VISITOR, '20002')), undefined);
@@ -972,6 +1026,39 @@ test('group half-hour 5-reply cap blocks excess guest triggers and resets when o
   assert.equal(decide(group(VISITOR)).reply, false);
   clock += 30 * 60_000 + 1;
   assert.equal(decide(group(VISITOR)).reply, true);
+});
+
+test('must cap follows configured limits and zero disables both group caps', t => {
+  for (const limit of [0, 2, 6]) {
+    const bot = host(testDir(t), { halfHourReplyLimit: limit });
+    const decide = mode => bot.hooks.get('group/decide')({ reply: true, mode }, { msg: group(VISITOR) });
+    const ceiling = limit === 0 ? 40 : Math.max(limit * 3, 15);
+    for (let count = 0; count < ceiling; count++) {
+      assert.equal(decide('must'), undefined);
+      bot.emitActivity({ kind: 'out', chatId: group().chatId, reply: '已回复' });
+    }
+    if (limit === 0) {
+      assert.equal(decide('must'), undefined);
+      assert.equal(decide('interject'), undefined);
+      assert.equal(decide('engaged'), undefined);
+    } else {
+      assert.deepEqual(decide('must'), { reply: false, mode: 'none', reason: `oak-half-hour-must-limit-${ceiling}` });
+      assert.deepEqual(decide('engaged'), { reply: false, mode: 'none', reason: `oak-half-hour-limit-${ceiling}` });
+    }
+  }
+});
+
+test('must trigger clears a pending digest before delivery', t => {
+  let now = Date.UTC(2026, 11, 24);
+  t.mock.method(Date, 'now', () => now);
+  const bot = host(testDir(t), { groupDigestMode: true });
+  const decide = mode => bot.hooks.get('group/decide')({ reply: true, mode }, { msg: group(VISITOR) });
+  assert.equal(decide('interject'), undefined);
+  assert.equal(decide('must'), undefined);
+  now += 60_000;
+  bot.emitActivity({ kind: 'out', chatId: group().chatId, reply: '明确叫到后的回复' });
+  now += 29 * 60_000;
+  assert.equal(decide('interject'), undefined, 'must delivery must not refresh the earlier digest reservation');
 });
 
 test('group digest reserves one ordinary reply per interval and refreshes it on delivery', async (t) => {
