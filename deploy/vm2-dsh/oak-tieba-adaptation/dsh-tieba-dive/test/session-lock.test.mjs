@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { publicRunError, readLastRun, writeLastRun } from '../lib/run-result.mjs'
-import { runRound, writeSessionMap, readSessionMap, isRunning } from '../lib/runner.mjs'
+import { runRound, writeSessionMap, readSessionMap, isRunning, deleteEphemeralSession } from '../lib/runner.mjs'
 
 const src = fs.readFileSync(new URL('../index.js', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
 // Execute the real closure with injected local fakes: no model, network, public replies or DSH service.
@@ -13,7 +13,7 @@ const end = src.indexOf('\n\n  /** 开一轮', start)
 assert.ok(start >= 0 && end > start)
 const makeRound = new Function('deps', `
   const { cfgOf, freshState, prepareModelMapping, runRound, publicRunError,
-    modelMappingPublicError, writeLastRun, log, noteError } = deps
+    modelMappingPublicError, writeLastRun, log, noteError, deleteEphemeralSession, readSessionMap } = deps
   const ctx = {}
   let lastError = null
   ${src.slice(start, end)}
@@ -37,6 +37,7 @@ function temporaryHome(operation) {
 function harness(secondResult) {
   const called = [], calls = [], logs = [], errors = []
   let cleaned = 0
+  const removed = []
   const run = makeRound({
     cfgOf: () => ({ bars, headlessProfile: 'fixture' }), freshState: () => ({}),
     prepareModelMapping: async () => ({ patchFile: 'fixture', selection: { provider: 'fixture', model: 'fixture' },
@@ -49,9 +50,11 @@ function harness(secondResult) {
       return called.length === 2 ? secondResult : { ok: true, code: 0, sessionId: `session-${called.length}` }
     },
     publicRunError, modelMappingPublicError: () => 'mapping fixture', writeLastRun,
+    deleteEphemeralSession: sessionId => { removed.push(sessionId); return { deleted: true } },
+    readSessionMap,
     log: message => logs.push(message), noteError: (_where, message) => errors.push(message),
   })
-  return { run, called, calls, logs, errors, cleaned: () => cleaned }
+  return { run, called, calls, logs, errors, cleaned: () => cleaned, removed }
 }
 
 test('public lock and busy errors describe preserved fixed sessions without forking', () => {
@@ -77,7 +80,8 @@ test('second-bar SESSION_LOCKED retries once in an independent session and prese
   assert.equal(h.calls[2].ignoreCooldown, true)
   assert.equal(h.calls[2].roundId, 'fixture')
   assert.equal(result.barResults[1].fallbackSession, true)
-  assert.equal(result.barResults[1].note, '原固定会话正被 Web 页签占用，本轮已自动改用独立临时会话执行（原会话映射未变）')
+  assert.equal(result.barResults[1].note, '原固定会话正被 Web 页签占用，本轮已用独立临时会话执行并在结束后自动清理（原会话映射未变）')
+  assert.deepEqual(h.removed, ['temporary-3'])
   assert.equal(fs.readFileSync(mapPath, 'utf8'), before)
   assert.equal(h.logs.length, 2)
   assert.match(h.logs[0], /SESSION_LOCKED.*重试一次.*原会话映射未变/)

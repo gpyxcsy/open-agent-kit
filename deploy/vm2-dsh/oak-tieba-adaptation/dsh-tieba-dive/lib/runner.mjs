@@ -25,6 +25,51 @@ import { publicRunError } from './run-result.mjs'
 const lockFile = () => path.join(homeDir(), 'round.lock')
 const sessionsMapFile = () => path.join(homeDir(), 'sessions.json')
 
+export function deleteEphemeralSession(sessionId, { sessionsRoot } = {}) {
+  const failed = reason => ({ deleted: false, reason })
+  if (typeof sessionId !== 'string' || !/^session-[a-f0-9-]{8,64}$/.test(sessionId)) {
+    return failed('invalid-session-id')
+  }
+
+  let mapping
+  try { mapping = JSON.parse(fs.readFileSync(sessionsMapFile(), 'utf8')) }
+  catch { return failed('session-map-unavailable') }
+  const protectedIds = [
+    mapping?.patrolSessionId,
+    mapping?.followUpSessionId,
+    ...Object.values(mapping?.threads || {}),
+    ...Object.values(mapping?.barSessions || {}),
+  ]
+  if (protectedIds.includes(sessionId)) return failed('session-is-mapped')
+
+  const dshHome = process.env.DSH_HOME || path.join(os.homedir(), '.dsh')
+  let root
+  try { root = fs.realpathSync(path.resolve(sessionsRoot || path.join(dshHome, 'sessions'))) }
+  catch { return failed('sessions-root-unavailable') }
+
+  const matches = []
+  const find = dir => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue
+      const candidate = path.resolve(dir, entry.name)
+      let resolved
+      try { resolved = fs.realpathSync(candidate) } catch { continue }
+      const relative = path.relative(root, resolved)
+      if (!relative || relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) continue
+      if (entry.name === sessionId) matches.push(resolved)
+      else find(resolved)
+    }
+  }
+  try { find(root) }
+  catch { return failed('sessions-scan-failed') }
+  if (!matches.length) return failed('session-not-found')
+
+  try {
+    for (const dir of matches) fs.rmSync(dir, { recursive: true, force: true })
+    return { deleted: true }
+  } catch { return failed('session-delete-failed') }
+}
+
 function sessionExists(sessionId) {
   if (!sessionId || typeof sessionId !== 'string') return false
   const dshHome = process.env.DSH_HOME || path.join(os.homedir(), '.dsh')
@@ -257,7 +302,7 @@ export function buildBarPatrolPrompt(sessionBar, cfg = null) {
     '优先挑选近期发布的新帖回复，跳过超过 maxThreadAgeDays 天仅被顶上来的老帖（坟帖）。',
     '若 quota.canReplyNow === false（如 gapRemainingSec > 0 或 remainingToday <= 0），不要拟稿试发。',
     capabilitySection(),
-  ].join('\\n')
+  ].join('\n')
 }
 
 /**

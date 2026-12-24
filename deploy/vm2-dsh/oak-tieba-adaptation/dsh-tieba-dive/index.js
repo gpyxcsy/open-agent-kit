@@ -21,7 +21,7 @@ import { readSchedule, writeSchedule } from './lib/schedule.mjs'
 import { appendDiary, readDiary, diaryStats, diaryFile } from './lib/diary.mjs'
 import { writeReport, readReport, listReports, reportsDir } from './lib/reports.mjs'
 import { toneCheck } from './lib/tone.mjs'
-import { runRound, readLog, logFile, stopRound, isRunning, startHeartbeat, heartbeatFresh, heartbeatAt, readSessionMap, clearSessionMap } from './lib/runner.mjs'
+import { runRound, readLog, logFile, stopRound, isRunning, startHeartbeat, heartbeatFresh, heartbeatAt, readSessionMap, clearSessionMap, deleteEphemeralSession } from './lib/runner.mjs'
 import { roundAlive } from './lib/round-state.mjs'
 import { prepareModelMapping, modelMappingPublicError } from './lib/model-mapping.mjs'
 import { readLastRun, writeLastRun, publicRunError } from './lib/run-result.mjs'
@@ -189,13 +189,25 @@ export function apply(ctx, config = {}) {
       log(`${barKw}吧固定会话被占用（SESSION_LOCKED），立即改用独立临时会话重试一次，原会话映射未变`)
       const fallback = await runRound({ ...roundOptions, barKw, cfg, modelPatch: mapping.patchFile,
         ignoreCooldown, sessionId: '', forceNewSession: true })
+      const currentMap = readSessionMap()
+      const mappedIds = new Set([
+        currentMap.patrolSessionId,
+        currentMap.followUpSessionId,
+        ...Object.values(currentMap.threads || {}),
+        ...Object.values(currentMap.barSessions || {}),
+      ])
+      const fallbackSessionId = String(fallback.sessionId || '')
+      if (fallback.errorCode !== 'ROUND_BUSY' && fallbackSessionId && !mappedIds.has(fallbackSessionId)) {
+        try { deleteEphemeralSession(fallbackSessionId) } catch { /* cleanup must not affect the round result */ }
+      }
       if (fallback.ok) {
-        const note = '原固定会话正被 Web 页签占用，本轮已自动改用独立临时会话执行（原会话映射未变）'
-        log(`${barKw}吧固定会话被占用，已用独立临时会话完成本轮，原会话映射未变`)
+        const note = '原固定会话正被 Web 页签占用，本轮已用独立临时会话执行并在结束后自动清理（原会话映射未变）'
+        log(`${barKw}吧固定会话被占用，已用独立临时会话完成本轮并自动清理，原会话映射未变`)
         return { ...fallback, fallbackSession: true, note }
       }
       log(`${barKw}吧固定会话被占用，独立临时会话回退也未完成`)
-      return fallback
+      return { ...fallback, fallbackSession: true,
+        note: '原固定会话正被 Web 页签占用，已用独立临时会话尝试执行并在结束后自动清理（原会话映射未变）' }
     }
     const startedAt = options.startedAt || active?.startedAt || Date.now()
     let mapping

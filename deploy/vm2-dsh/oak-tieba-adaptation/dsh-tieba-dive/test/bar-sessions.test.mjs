@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
-import { runRound, readSessionMap, writeSessionMap, clearSessionMap, buildBarPatrolPrompt } from '../lib/runner.mjs'
+import { runRound, readSessionMap, writeSessionMap, clearSessionMap, buildBarPatrolPrompt, deleteEphemeralSession } from '../lib/runner.mjs'
 
 test('bar session map is durable and explicit reset clears it', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tieba-bar-map-'))
@@ -21,10 +21,43 @@ test('bar session map is durable and explicit reset clears it', () => {
   }
 })
 
+test('ephemeral session cleanup removes only unmapped safe session directories', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tieba-session-clean-'))
+  const old = process.env.DSH_HOME
+  process.env.DSH_HOME = root
+  const sessionsRoot = path.join(root, 'sessions')
+  const temporary = 'session-aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+  const bar = 'session-bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
+  try {
+    fs.mkdirSync(path.join(sessionsRoot, 'workspace', temporary), { recursive: true })
+    fs.mkdirSync(path.join(sessionsRoot, 'workspace', bar), { recursive: true })
+    writeSessionMap({ patrolSessionId: 'session-cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+      followUpSessionId: 'session-dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+      threads: { post: 'session-eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee' }, barSessions: { 哲学: bar } })
+
+    assert.deepEqual(deleteEphemeralSession(temporary), { deleted: true })
+    assert.equal(fs.existsSync(path.join(sessionsRoot, 'workspace', temporary)), false)
+    for (const mappedId of [bar, 'session-cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+      'session-dddddddd-dddd-4ddd-8ddd-dddddddddddd', 'session-eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee']) {
+      assert.deepEqual(deleteEphemeralSession(mappedId), { deleted: false, reason: 'session-is-mapped' })
+    }
+    for (const sessionId of ['../session-aaaaaaaa', 'session-../../etc', 'session-ABCDEF12', '', null]) {
+      assert.deepEqual(deleteEphemeralSession(sessionId), { deleted: false, reason: 'invalid-session-id' })
+    }
+    assert.equal(fs.existsSync(path.join(sessionsRoot, 'workspace', bar)), true)
+  } finally {
+    if (old === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = old
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
 test('disabled follow-up settings produce main-floor fixed-session prompt and memory projection', async () => {
   const { memoryInput } = await import('../../oak-philosophy-bridge/index.js')
   const prompt = buildBarPatrolPrompt('哲学', { allowMentionReply: false, allowSubReply: false })
   assert.match(prompt, /allowMentionReply=false/)
+  assert.match(prompt, /\n/)
+  assert.doesNotMatch(prompt, /\\n/)
   assert.match(prompt, /allowSubReply=false/)
   assert.match(prompt, /不要调用 tieba_mentions、tieba_replyme、tieba_reply_mention、tieba_reply_sub/)
   assert.match(prompt, /继续.*主楼|主楼.*答复/)
