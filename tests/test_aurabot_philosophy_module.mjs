@@ -40,8 +40,13 @@ test('reply gate sends exact reasons back until rewrite passes and returns final
   assert.match(bad.logs.join(' '), /重试耗尽/);
 });
 
-test('serious output permits paired citations titles tildes but rejects forbidden punctuation', () => {
+test('serious output permits paired citations titles tildes but rejects forbidden punctuation', async () => {
   assert.deepEqual(seriousFormatHits('劳动关系需要具体分析[E1]。~～\n\nE1 —— 马克思，《资本论》，第一卷，1867年，第12页。'), []);
+  const nested = '马克思讨论《马克思〈黑格尔法哲学批判〉导言》[E1]。\n\nE1 —— 马克思〈关于费尔巴哈的提纲〉，第54页。';
+  assert.deepEqual(seriousFormatHits(nested), []);
+  assert.deepEqual(await rewriteReply({ text: nested, serious: true, ask: async () => assert.fail('valid nested titles must pass without rewrite') }),
+    { status: 'passed', text: nested, attempts: 0, reasons: [] });
+  for (const invalid of ['正文〈测试〉。', '正文〈测试。', '正文《测试〈嵌套〉。', '正文《测试〉。']) assert.ok(seriousFormatHits(invalid).length, invalid);
   for (const mark of ['：', ':', '；', ';', '"', "'", '“', '”', '‘', '’', '（', '）', '[', ']', '—', '！', '?', '|||', '😀', '\t']) {
     assert.ok(seriousFormatHits('具体内容' + mark).length, mark);
   }

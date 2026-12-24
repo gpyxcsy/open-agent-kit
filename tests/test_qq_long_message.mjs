@@ -39,6 +39,18 @@ for (const length of [2500, 4500, 8000]) test(`${length}-character serious prose
   assert.ok(items.slice(1).every(item => !('replyTo' in item)));
 });
 
+test('1300-character theory splits into three lossless parts and short daily bubbles stay intact', () => {
+  const citation = 'E1 —— 马克思，《资本论》，第54页。';
+  const text = '理论分析，'.repeat(255) + citation;
+  const parts = splitLongText(text);
+  assert.equal(parts.length, 3);
+  assert.ok(parts.every(part => part.length <= 500));
+  assert.equal(parts.join(''), text);
+  assert.equal(parts.filter(part => part.includes(citation)).length, 1);
+  const daily = '日常消息'.repeat(10);
+  assert.deepEqual(splitLongText(daily), [daily]);
+});
+
 test('continuous prose and emoji hard-cuts preserve safe codepoints and reference atoms', () => {
   for (const text of [prose(8000), '𠮷😀'.repeat(2500), '文'.repeat(1198) + '[E1]' + '字'.repeat(1300), '文'.repeat(1198) + '<at:123><reply:456>' + '字'.repeat(1300)]) {
     const parts = splitLongText(text);
@@ -50,10 +62,11 @@ test('continuous prose and emoji hard-cuts preserve safe codepoints and referenc
 
 test('natural boundary precedence and oversized atomic citations have explicit bounds', () => {
   for (const sep of ['\n\n', '\n', '。', '，', '、']) {
-    const text = '甲'.repeat(800) + sep + '乙'.repeat(800);
-    assert.equal(splitLongText(text)[0], '甲'.repeat(800) + sep);
+    const text = '甲'.repeat(300) + sep + '乙'.repeat(300);
+    assert.equal(splitLongText(text)[0], '甲'.repeat(300) + sep);
   }
-  assert.throws(() => splitLongText('正文\nE1 —— ' + '出'.repeat(1300)), /Citation/);
+  assert.doesNotThrow(() => splitLongText('正文\nE1 —— ' + '出'.repeat(700)));
+  assert.throws(() => splitLongText('正文\nE1 —— ' + '出'.repeat(1300)), /host/);
   assert.throws(() => splitLongText('正文', 0), /limit/);
 });
 

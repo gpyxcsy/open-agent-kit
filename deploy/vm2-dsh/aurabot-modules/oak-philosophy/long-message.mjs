@@ -1,15 +1,16 @@
 // VM135 reply.js caps the *sum* of text segments at 1500 UTF-16 units.
 // Leave 300 units for host-added whitespace/metadata; this is not a QQ byte limit.
-export const QQ_TEXT_CHARS = 1200;
+export const QQ_TEXT_CHARS = 500;
+const HOST_MAX = 1200;
 
 // Keep protocol atoms and complete citation rows intact. An oversized atom is
 // rejected rather than silently corrupted or sent into the host's truncator.
 export function splitLongText(text, max = QQ_TEXT_CHARS) {
-  if (!Number.isInteger(max) || max < 2) throw new RangeError('Invalid text limit');
+  if (!Number.isInteger(max) || max < 2 || max > HOST_MAX) throw new RangeError('Invalid text limit');
   if (text.length <= max) return [text];
   const atoms = [...text.matchAll(/<(?:at|reply):[0-9]+>|\[E[1-9]\d*\]|^E[1-9]\d* +—— +[^\r\n]+/gmu)]
     .map(match => ({ start: match.index, end: match.index + match[0].length }));
-  if (atoms.some(atom => atom.end - atom.start > max)) throw new RangeError('Citation or control exceeds text limit');
+  if (atoms.some(atom => atom.end - atom.start > HOST_MAX)) throw new RangeError('Citation or control exceeds host limit');
   const parts = [];
   let start = 0;
   while (start < text.length) {
@@ -17,7 +18,7 @@ export function splitLongText(text, max = QQ_TEXT_CHARS) {
     if (end < text.length) {
       if (/[\uD800-\uDBFF]/u.test(text[end - 1]) && /[\uDC00-\uDFFF]/u.test(text[end])) end--;
       const atom = atoms.find(atom => atom.start < end && atom.end > end);
-      if (atom) end = atom.start;
+      if (atom) end = atom.start === start ? atom.end : atom.start;
       const window = text.slice(start, end);
       // Prefer natural boundaries, without emitting tiny fragments just because
       // the first paragraph is a salutation. Never trim: join('') is lossless.

@@ -114,7 +114,28 @@ export function seriousFormatHits(text) {
     .replace(/(?<=[\p{L}\p{N}])[-－–](?=[\p{L}\p{N}])/gu, '')
     .replace(/（(?:[^（）\r\n]|\([^()\r\n]*\))*《[^《》\r\n]+》(?:[^（）\r\n]|\([^()\r\n]*\))*）/gu, (note) => note.replace(/[()]/gu, ''))
     .replace(/^E([1-9]\d*) +—— +([^\r\n]+)$/gm, (_line, id, src) => `E${id} —— ${src.replace(/[-－–()]/gu, '')}`);
-  const hits = [...new Set(proseForChars.match(/[^\p{L}\p{M}\p{N} ，。、·~～《》\[\]—（）\r\n]/gu) || [])];
+  const hits = [...new Set(proseForChars.match(/[^\p{L}\p{M}\p{N} ，。、·~～《》〈〉\[\]—（）\r\n]/gu) || [])];
+  for (const line of prose.split('\n')) {
+    let titleDepth = 0;
+    let nestedTitleDepth = 0;
+    const sourceTail = /^E[1-9]\d* +—— /u.test(line);
+    for (const char of line) {
+      if (char === '《') {
+        if (titleDepth || nestedTitleDepth) hits.push('书名号不匹配');
+        titleDepth++;
+      } else if (char === '》') {
+        if (!titleDepth || nestedTitleDepth) hits.push('书名号不匹配');
+        else titleDepth--;
+      } else if (char === '〈') {
+        if ((!sourceTail && titleDepth !== 1) || nestedTitleDepth) hits.push('单书名号仅允许在《》内成对嵌套');
+        nestedTitleDepth++;
+      } else if (char === '〉') {
+        if ((!sourceTail && titleDepth !== 1) || nestedTitleDepth !== 1) hits.push('单书名号仅允许在《》内成对嵌套');
+        else nestedTitleDepth--;
+      }
+    }
+    if (titleDepth || nestedTitleDepth) hits.push('书名号不匹配');
+  }
   const tails = [...prose.matchAll(/^E([1-9]\d*) +—— +([^\r\n]+)$/gm)];
   const body = prose.replace(/^E[1-9]\d* +—— +[^\r\n]+$/gm, '');
   const withoutSourceNotes = prose.replace(SOURCE_NOTE, '').replace(/^E[1-9]\d* +—— +[^\r\n]+$/gm, '');
@@ -123,15 +144,9 @@ export function seriousFormatHits(text) {
   const tailIds = tails.map(m => m[1]);
   if (/[\[\]—]/u.test(body.replace(/\[E[1-9]\d*\]/g, '')) || tails.some(m => /[\[\]—]/u.test(m[2]))) hits.push('引用编号或出处分隔符格式错误');
   if (new Set(tailIds).size !== tailIds.length || inline.some(id => !tailIds.includes(id)) || tailIds.some(id => !inline.includes(id))) hits.push('正文编号与末尾来源不对应');
-  let titleDepth = 0;
-  for (const char of prose) {
-    if (char === '《') { if (titleDepth) hits.push('书名号不匹配'); titleDepth++; }
-    if (char === '》') { if (!titleDepth) hits.push('书名号不匹配'); else titleDepth--; }
-  }
-  if (titleDepth) hits.push('书名号不匹配');
   return hits;
 }
-const SERIOUS_EDIT = '本轮为严肃模式，保留原稿有效推理、例子和具体事实，主要用中文逗号、句号和自然换行，允许顿号、译名间隔号、波浪号（~ 和 ～）、《》书名号及出处尾行页码连字符。正文引用用 [E1] 和 [E2]，末尾 E1 —— 出处，编号一一对应；禁用冒号、分号、各类引号、Markdown 和气泡分隔符，括号仅用于真实来源注释。不编造新字段，转引直接写进出处，不加转述或免责尾巴，原样保留 QQ 控制标记。';
+const SERIOUS_EDIT = '本轮为严肃模式，保留原稿有效推理、例子和具体事实，主要用中文逗号、句号和自然换行，允许顿号、译名间隔号、波浪号（~ 和 ～）、《》书名号及其内部成对嵌套的〈〉，以及出处尾行页码连字符。正文引用用 [E1] 和 [E2]，末尾 E1 —— 出处，编号一一对应；禁用冒号、分号、各类引号、Markdown 和气泡分隔符，括号仅用于真实来源注释。不编造新字段，转引直接写进出处，不加转述或免责尾巴，原样保留 QQ 控制标记。';
 const canonicalWords = text => text.normalize('NFKC').replace(/[^\p{L}\p{M}\p{N}]/gu, '');
 export const REPLY_REWRITE = Object.freeze({ attempts: 2, perCallMs: 60_000, totalMs: 150_000, rpcMs: 165_000 });
 const REWRITE_SYSTEM = [
