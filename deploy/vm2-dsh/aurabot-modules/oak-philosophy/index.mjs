@@ -149,7 +149,7 @@ export default {
       });
       for (const command of spec.commands) {
         api.command({ ...command, async run(argument, msg) {
-          if (!api.isOwner(msg?.userId)) return '此命令仅主人可用。';
+          if (command.selfAuthorized !== true && !api.isOwner(msg?.userId)) return '此命令仅主人可用。';
           try {
             return await request('command', { name: command.name, argument, message: messageOf(msg) }, 240_000);
           } catch { return TOOL_UNAVAILABLE.message; }

@@ -343,7 +343,7 @@ export async function startOakQQ({ socketPath, adminSocketPath, adminGid = proce
         case 'command': {
           const command = commands.get(data.name);
           if (!command) throw new Error('Unknown QQ command');
-          if (!api.isOwner(data.message?.userId)) throw new Error('Owner command required');
+          if (!api.isOwner(data.message?.userId) && command.selfAuthorized !== true) throw new Error('Owner command required');
           if (data.name === '史库' && data.message?.kind !== 'private') return '请在主人私聊中查询跨聊天历史。';
           return command.run(data.argument, data.message);
         }

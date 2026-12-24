@@ -1339,7 +1339,7 @@ export default {
     };
     const modeSwitchTimes = new Map();
     const command = (name, aliases, desc, run, sensitive = false, allowAuthorized = false) => api.command({
-      name, aliases, desc, delegatable: false, sensitive,
+      name, aliases, desc, delegatable: false, sensitive, selfAuthorized: allowAuthorized === true,
       run(arg, msg) {
         const denied = allowAuthorized ? '此命令仅主人或已获 /授权 的成员可用。' : '此命令仅主人可用。';
         if (!active) return denied;

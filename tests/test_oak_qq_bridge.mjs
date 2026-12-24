@@ -180,6 +180,7 @@ test('QQ adapter preserves behavior over a separate OAK process boundary without
   const adminSocketPath = process.platform === 'win32' ? `\\\\.\\pipe\\oak-admin-test-${process.pid}` : join(root, 'admin.sock');
   const previous = process.env.OAK_QQ_SOCKET;
   process.env.OAK_QQ_SOCKET = socketPath;
+  const modeAclRows = new Map();
   const calls = [];
   const mcp = createServer(async (req, res) => {
     let text = ''; for await (const part of req) text += part;
@@ -192,6 +193,7 @@ test('QQ adapter preserves behavior over a separate OAK process boundary without
   });
   mcp.listen(0, '127.0.0.1'); await once(mcp, 'listening');
   const service = await startOakQQ({ socketPath, adminSocketPath, dataDir, owner, persona: '独立 OAK 人设',
+    acl: { resolve: async (subjectId) => modeAclRows.get(subjectId) ?? { effective_bits: '---' } },
     settings: { aiExtractEnabled: true, mcpUrl: `http://127.0.0.1:${mcp.address().port}/mcp`, mcpToken: 'synthetic-test-token' },
     log: { info() {}, warn() {} } });
   await once(service.server, 'listening');
@@ -205,9 +207,26 @@ test('QQ adapter preserves behavior over a separate OAK process boundary without
     rmSync(root, { force: true, recursive: true });
   });
   await adapter.setup(host.api);
+  const registeredCommands = [...new Map([...host.commands.values()].map((command) => [command.name, command])).values()];
+  const selfAuthorizedCommands = registeredCommands.filter((command) => command.selfAuthorized === true).map(({ name }) => name);
+  assert.deepEqual(selfAuthorizedCommands, ['日常', '严肃', '模式']);
+  assert.equal(registeredCommands.length, 12);
+  for (const command of registeredCommands.filter(({ name }) => !['日常', '严肃', '模式'].includes(name))) {
+    assert.notEqual(command.selfAuthorized, true, `${command.name} must remain owner-only`);
+  }
   assert.match(host.hooks.get('persona')('upstream'), /独立 OAK 人设/);
   assert.doesNotMatch(host.hooks.get('persona')('upstream'), /upstream/);
   assert.match(await host.commands.get('严肃').run('', group), /严肃/);
+  const modeVisitor = { ...group, userId: '3976028' };
+  host.current.owner = false;
+  assert.match(await host.commands.get('严肃').run('', modeVisitor), /仅主人或已获/u);
+  modeAclRows.set('qq:3976028', { elevated: true, elevated_bits: 'rw-', elevated_until: new Date(Date.now() + 600_000).toISOString(), effective_bits: 'rw-' });
+  assert.match(await host.commands.get('严肃').run('', modeVisitor), /严肃/);
+  assert.match(await host.commands.get('日常').run('', modeVisitor), /切换模式太快/u);
+  assert.match(await host.commands.get('模式').run('', modeVisitor), /serious|casual/u);
+  assert.equal((await host.commands.get('反驳').run('不应放行', modeVisitor)), '此命令仅主人可用。');
+  assert.equal(await host.commands.get('授权').run('10002 rw- 30', modeVisitor), '此命令仅主人可用。');
+  host.current.owner = true;
   const rewriteCalls = [];
   const extractionAsk = host.api.ask;
   host.api.ask = async options => {
