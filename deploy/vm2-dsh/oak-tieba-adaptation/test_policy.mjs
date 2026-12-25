@@ -171,6 +171,13 @@ test('Tieba prompt contracts require independent parallel reads and one-pass che
     assert.match(text, /\[E1\].*\[E2\]/);
     assert.match(text, /冒号、分号/);
   }
+  for (const text of [persona, policy, duty]) {
+    assert.match(text, /第一句直接上具体事实、历史材料、机制或核心分歧/);
+    for (const style of ['复述问题', '共情再点评', '报幕搭框架', '替对方定性贴标签再讲理']) assert.ok(text.includes(style), style);
+    assert.match(text, /别写[，][\s\S]*直接写[，]/);
+    assert.match(text, /tieba_forum/);
+    assert.match(text, /不编造|不得编造|不编书名/);
+  }
   assert.match(duty, /同一回合.*并行调用/);
   for (const tool of ['tieba_settings', 'tieba_persona', 'tieba_mentions', 'tieba_replyme', 'tieba_list']) assert.ok(duty.includes(tool));
   assert.doesNotMatch(duty, /必须依次调用 `tieba_mentions` 和 `tieba_replyme`/);
@@ -298,6 +305,77 @@ test('defensive phrases and customer-service tone rejected before reserving send
   assert.match(setup().preflight(exec('34', 'tieba_reply', {
     content: '在阶级社会里，统治者把史料筛选一遍，把民众反抗抹掉，把特权美化，还把历史说成天意依据一。\n\n依据一，作者，马克思列宁主义基本问题'
   })), /“把”字句过多/);
+});
+const openingSource = '\n\n具体依据见原文[E1]。\n\nE1 —— 马克思《资本论》，第一卷。';
+const rejectedAuditOpenings = [
+  ['框架概述与第二段报幕', '这几个问题放进马克思主义政治经济学和劳动过程的基本规定里来看，边界会清楚很多，关键不能将生理信息活动、学习活动、生产劳动和生活消费混成一团。\n\n先回答第一个问题，阅读回复算不算生活消费，小鱼算不算在生产消费资料。'],
+  ['复述担忧与其实正对应', '你担心的上下级分工演变成固定特权甚至新的阶级压迫，其实正对应无产阶级政权和革命组织史上反复面对过的核心问题。'],
+  ['补楼报幕与理论视角', '先说清楚2楼没展开的细节，从《资本论》的视角来看，如果AGI真能自我迭代并全面接入物质生产。'],
+  ['共情后报幕剖析', '长时间作息压缩、单一分数评价和高压管理确实让人喘不过气，文章里的切身痛感很真实。真要按马克思主义的方法剖析衡水模式，有几处概念和因果关系需要拆开看清，不然容易停留在道德声讨和历史类比上。'],
+];
+for (const [label, opening] of rejectedAuditOpenings) {
+  test(`audit opening rejected with STYLE_REJECTED — ${label}`, () => {
+    const g = setup();
+    const reason = g.preflight(exec('1', 'tieba_reply', { content: opening + openingSource }));
+    assert.equal(classifyDenialCode(reason), 'STYLE_REJECTED');
+    assert.match(reason, /删掉第一段的概述、共情或报幕铺垫，第一句直接上具体事实、历史材料、机制或核心分歧/);
+    assert.equal(fs.existsSync(g.stateFile), false);
+  });
+}
+const directOpenings = [
+  '观念和理论本身不能直接取代物质条件的变化。',
+  '衡水模式赖以存在的条件是升学资源和体面岗位稀缺。',
+  '马克思和恩格斯在总结巴黎公社经验时，提出了消除常备特权群体的原则。',
+  '西尼耳当年替英国棉纺织厂主辩护时，硬把十一点半小时工作日拆成前十小时补偿成本。',
+  '先看一组数据，一九五六年工业产量继续增长。',
+];
+for (const opening of directOpenings) {
+  test(`direct opening allowed with paired source — ${opening}`, () => {
+    assert.equal(setup().preflight(exec('1', 'tieba_reply', { content: opening + openingSource })), undefined);
+  });
+}
+test('opening gates cover adverbs framework announcements empathy pivots and labels', () => {
+  const variants = [
+    ...['正', '正好', '恰恰', '确实', '早', '往往'].flatMap(adverb =>
+      ['对应', '就是', '是', '说明', '反映', '戳中'].map(verb => `这种担忧其实${adverb}${verb}一个老问题。`)),
+    '放进政治经济学里来看，边界会清楚很多。',
+    '这个问题放进劳动过程的规定中看，边界会清楚很多。',
+    ...['回答第一个问题', '说说这几个问题', '说清楚2楼没展开的细节', '理清几个概念', '拆开这里的概念', '看这边的问题'].map(text => `先${text}，然后展开。`),
+    '从《资本论》的视角来看，劳动有具体的历史条件。',
+    '按马克思主义的方法剖析衡水模式，有几处概念需要拆开。',
+    '从劳动过程的角度来看，需要拆开这些概念。',
+    ...['有几处概念需要拆开', '有几个问题需要分清', '有几处因果需要理清', '有几个层意思需要单独看', '有几处概念和因果关系需要拆开看清'].map(text => text + '。'),
+    '关键不能将学习活动和生产劳动混成一团。',
+    '关键在于不能把生活消费和生产消费混为一谈。',
+    ...['担心', '问', '说', '提到', '列', '总结', '纠结'].map(verb => `你${verb}的这些问题，正好对应一个旧争论。`),
+    '高压管理确实让人喘不过气，但真要分析还得看条件。',
+    '听着确实很难受，真要按历史条件分析还得看材料。',
+    '读下来确实很压抑，感受很真实。',
+    '文章里的切身痛感很真实。',
+    '把分工理解成特权，本身就已经错了。',
+  ];
+  for (const opening of variants) {
+    const reason = setup().preflight(exec('1', 'tieba_reply', { content: opening + openingSource }));
+    assert.equal(classifyDenialCode(reason), 'STYLE_REJECTED', opening);
+    assert.match(reason, /第一段/, opening);
+  }
+});
+test('opening-only patterns preserve concrete reasoning later and substantive first look', () => {
+  for (const content of [
+    '先看一组数据，一九五六年的统计记录了工业增长。数据提出的问题需要核对口径。',
+    '工厂法规定了工作日的时长。高压劳动确实让人喘不过气，工人随后组织罢工。',
+    '工厂法形成于工人的长期斗争。\n\n有几个问题需要分清，工时统计和法定上限采用不同口径。',
+    '观念受现实生活条件制约。\n\n你担心的技术分工，其实正对应这里讨论的历史问题。',
+    '劳动时间需要区分实际工时和法定工时。\n\n从《资本论》的视角来看，可以继续核对具体史料。',
+  ]) assert.equal(setup().preflight(exec('1', 'tieba_reply', { content: content + openingSource })), undefined, content);
+});
+test('opening gate also protects sub-replies and authenticated mentions', () => {
+  for (const [, content] of rejectedAuditOpenings) {
+    const g = setup();
+    g.recordSuccess({ name: 'tieba_mentions' }, { value: { ok: true, mentions: [{ pid: '88', tid: '123', fname: '哲学' }] } });
+    assert.equal(classifyDenialCode(g.preflight(exec('123', 'tieba_reply_sub', { pid: '991', content }))), 'STYLE_REJECTED');
+    assert.equal(classifyDenialCode(g.preflight({ name: 'tieba_reply_mention', arguments: { postId: '88', content, confirm: true } })), 'STYLE_REJECTED');
+  }
 });
 test('persona hot reloads on every assembly while fixed tool policy remains', () => {
   const g = setup(); const file = path.join(g.home, 'persona.md');
