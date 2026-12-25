@@ -119,6 +119,19 @@ test('supports exact inherited process env credentials and rejects unavailable e
  const f=await fixture(t);f.state.source='env';const previous=process.env.MODEL_KEY
  try {process.env.MODEL_KEY=f.state.key;const {m}=await overlay(f);await m.cleanup();process.env.MODEL_KEY='different';await assert.rejects(prepareModelMapping(f.opts),{code:'MODEL_MAPPING_CREDENTIAL_SOURCE'})}finally{if(previous===undefined)delete process.env.MODEL_KEY;else process.env.MODEL_KEY=previous}
 })
+test('preserves compaction-basic summarizationProvider route when projecting primary provider', async t => {
+  const f = await fixture(t)
+  f.target.push({
+    id: 'compaction-basic',
+    name: '@deepseek-ai/dsh-compaction-basic',
+    config: { thresholdRatio: 0.25, summarizationProvider: 'route-b', summarizationModel: 'other' },
+  })
+  const { m, rows } = await overlay(f, { provider: 'route-a', model: 'one' })
+  assert.deepEqual(Object.keys(rows[0].config.providers).sort(), ['route-a', 'route-b'])
+  assert.deepEqual(rows[0].config.providers['route-b'].models, [{ id: 'other' }])
+  assert.ok(!JSON.stringify(rows).includes(f.state.key))
+  await m.cleanup()
+})
 test('rejects unknown schema fields and dynamic credential config safely',async t=>{
  const f=await fixture(t);f.state.routes['route-a'].futureSecret='value';await assert.rejects(prepareModelMapping(f.opts),{code:'MODEL_MAPPING_SCHEMA'});delete f.state.routes['route-a'].futureSecret
  f.state.routes['route-a'].headers={'X-Whatever':{__jsExpr:'process.env.SECRET'}};await assert.rejects(prepareModelMapping(f.opts),{code:'MODEL_MAPPING_CONFIG'})

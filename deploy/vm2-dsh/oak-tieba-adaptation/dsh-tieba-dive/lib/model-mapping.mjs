@@ -125,11 +125,39 @@ export async function prepareModelMapping({ ctx, profile = 'headless', provider,
   const targetModel = one(target, MODEL, 'MODEL_MAPPING_HEADLESS_MODEL')
   if (targetPi.disabled || targetModel.disabled) fail('MODEL_MAPPING_HEADLESS_PROVIDER', '模型映射失败：目标 profile 的模型插件被禁用或动态控制。')
   if (targetCred.row.id !== 'credentials') fail('MODEL_MAPPING_HEADLESS_CREDENTIAL', '模型映射失败：目标凭据插件不是预期的 credentials entry。')
+  const mappedProviders = { [provider]: route }
+  // Preserve auxiliary summarization route (e.g., compaction-basic.summarizationProvider)
+  // because Cordis patch replaces `llm-pi-ai.config` wholesale instead of deep-merging.
+  const compactionRow = target.find(item => !item.disabled && item.row.id === 'compaction-basic')?.row
+  const auxProvider = compactionRow?.config?.summarizationProvider
+  if (nonempty(auxProvider) && auxProvider !== provider && Object.hasOwn(routes, auxProvider)) {
+    let auxRoute
+    try {
+      plain(routes[auxProvider])
+      auxRoute = structuredClone(routes[auxProvider])
+      const auxModel = compactionRow?.config?.summarizationModel
+      if (nonempty(auxModel) && Array.isArray(auxRoute.models)) {
+        const auxChosen = auxRoute.models.find(m => m.id === auxModel)
+        if (auxChosen) auxRoute.models = [auxChosen]
+      }
+      delete auxRoute.modelOverrides
+      const auxRef = auxRoute.apiKeyEnv
+      if (nonempty(auxRef) && /^[A-Za-z_][A-Za-z0-9_]*$/.test(auxRef)) {
+        const auxHit = await credentials?.resolve(auxRef)
+        if (auxHit && nonempty(auxHit.value) && auxHit.value === auxHit.value.trim()) {
+          assertNoSecrets(auxRoute, auxHit.value)
+          mappedProviders[auxProvider] = auxRoute
+        }
+      }
+    } catch {
+      // Do not block the primary round if the optional auxiliary provider cannot be projected.
+    }
+  }
   // Materialize the adapter default so resumed sessions do not retain an older explicit effort.
   const effectiveEffort = reasoningEffort || info.reasoning?.defaultEffort
   const selection = { provider, model, ...(effectiveEffort ? { reasoningEffort: effectiveEffort } : {}) }
   const patches = [
-    { id: targetPi.row.id, name: PI, config: { providers: { [provider]: route } } },
+    { id: targetPi.row.id, name: PI, config: { providers: mappedProviders } },
     { id: targetCred.row.id, name: LOCAL, disabled: false, config: { path: sourcePath, watch: false, ...(targetCred.row.config?.debounceMs === undefined ? {} : { debounceMs: targetCred.row.config.debounceMs }) } },
     { id: targetModel.row.id, name: MODEL, config: selection },
   ]
