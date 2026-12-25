@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { prepareModelMapping, modelMappingPublicError, validateModelProfile } from '../lib/model-mapping.mjs'
+import { prepareModelMapping, modelMappingPublicError, validateModelProfile, resolveCompactionOverride } from '../lib/model-mapping.mjs'
 
 const PI = '@deepseek-ai/dsh-llm-pi-ai'
 const LOCAL = '@deepseek-ai/dsh-credentials-local'
@@ -132,6 +132,14 @@ test('preserves compaction-basic summarizationProvider route when projecting pri
   assert.ok(!JSON.stringify(rows).includes(f.state.key))
   await m.cleanup()
 })
+test('keeps a safe threshold when auxiliary window is smaller', () => {
+  assert.deepEqual(resolveCompactionOverride({ thresholdRatio: 0.25, retainRatio: 0.08 }, 256000, 128000), { thresholdRatio: 0.25, retainRatio: 0.08 })
+  const capped = resolveCompactionOverride({ thresholdRatio: 0.25, retainRatio: 0.08 }, 1048576, 128000)
+  assert.equal(capped.thresholdRatio, 0.07)
+  assert.ok(capped.retainRatio >= 0.02 && capped.retainRatio < capped.thresholdRatio)
+  assert.deepEqual(resolveCompactionOverride({ thresholdRatio: 0.25, retainRatio: 0.08 }, 256000, NaN), undefined)
+})
+
 test('rejects unknown schema fields and dynamic credential config safely',async t=>{
  const f=await fixture(t);f.state.routes['route-a'].futureSecret='value';await assert.rejects(prepareModelMapping(f.opts),{code:'MODEL_MAPPING_SCHEMA'});delete f.state.routes['route-a'].futureSecret
  f.state.routes['route-a'].headers={'X-Whatever':{__jsExpr:'process.env.SECRET'}};await assert.rejects(prepareModelMapping(f.opts),{code:'MODEL_MAPPING_CONFIG'})

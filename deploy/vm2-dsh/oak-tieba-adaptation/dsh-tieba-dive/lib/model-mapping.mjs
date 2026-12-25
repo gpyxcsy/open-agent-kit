@@ -38,6 +38,21 @@ function one(rows, name, code) {
   return found[0]
 }
 function nonempty(value) { return typeof value === 'string' && value.length > 0 && !/[\u0000-\u001f]/.test(value) }
+
+// Keep the compaction trigger inside a smaller summarizer window when routes differ.
+// The 60% headroom leaves room for the summarizer's own prompt and response.
+export function resolveCompactionOverride(config, mainWindow, auxWindow) {
+  if (!config || !Number.isFinite(mainWindow) || !Number.isFinite(auxWindow) || auxWindow >= mainWindow) return undefined
+  const configuredThreshold = Number(config.thresholdRatio)
+  if (!Number.isFinite(configuredThreshold) || configuredThreshold <= 0) return undefined
+  const safeThreshold = Math.max(0.03, Math.min(configuredThreshold,
+    Math.floor((auxWindow * 0.6) / mainWindow * 100) / 100))
+  const configuredRetain = Number(config.retainRatio)
+  const retainRatio = Number.isFinite(configuredRetain)
+    ? Math.max(0.02, Math.min(configuredRetain, Number((safeThreshold * 0.35).toFixed(2)), Number((safeThreshold - 0.01).toFixed(2))))
+    : undefined
+  return { thresholdRatio: safeThreshold, ...(retainRatio !== undefined && retainRatio < safeThreshold ? { retainRatio } : {}) }
+}
 function assertNoSecrets(route, secret) {
   const walk = value => {
     if (typeof value === 'string' && secret && value.includes(secret)) fail('MODEL_MAPPING_SECRET_CONFIG', '模型映射失败：渠道配置包含明文凭据，请改用 credentialRef。')
@@ -126,33 +141,42 @@ export async function prepareModelMapping({ ctx, profile = 'headless', provider,
   if (targetPi.disabled || targetModel.disabled) fail('MODEL_MAPPING_HEADLESS_PROVIDER', '模型映射失败：目标 profile 的模型插件被禁用或动态控制。')
   if (targetCred.row.id !== 'credentials') fail('MODEL_MAPPING_HEADLESS_CREDENTIAL', '模型映射失败：目标凭据插件不是预期的 credentials entry。')
   const mappedProviders = { [provider]: route }
+  const auxWarnings = []
   // Preserve auxiliary summarization route (e.g., compaction-basic.summarizationProvider)
   // because Cordis patch replaces `llm-pi-ai.config` wholesale instead of deep-merging.
   const compactionRow = target.find(item => !item.disabled && item.row.id === 'compaction-basic')?.row
   const auxProvider = compactionRow?.config?.summarizationProvider
-  if (nonempty(auxProvider) && auxProvider !== provider && Object.hasOwn(routes, auxProvider)) {
-    let auxRoute
-    try {
-      plain(routes[auxProvider])
-      auxRoute = structuredClone(routes[auxProvider])
-      const auxModel = compactionRow?.config?.summarizationModel
-      if (nonempty(auxModel) && Array.isArray(auxRoute.models)) {
-        const auxChosen = auxRoute.models.find(m => m.id === auxModel)
-        if (auxChosen) auxRoute.models = [auxChosen]
-      }
-      delete auxRoute.modelOverrides
-      const auxRef = auxRoute.apiKeyEnv
-      if (nonempty(auxRef) && /^[A-Za-z_][A-Za-z0-9_]*$/.test(auxRef)) {
+  let auxModelInfo
+  if (nonempty(auxProvider) && auxProvider !== provider) {
+    if (!Object.hasOwn(routes, auxProvider)) auxWarnings.push(`辅助压缩渠道 ${auxProvider} 不在当前生效渠道中，已跳过投影`)
+    else {
+      try {
+        plain(routes[auxProvider])
+        const auxRoute = structuredClone(routes[auxProvider])
+        const auxModel = compactionRow?.config?.summarizationModel
+        if (nonempty(auxModel) && Array.isArray(auxRoute.models)) {
+          const auxChosen = auxRoute.models.find(m => m.id === auxModel)
+          if (!auxChosen) throw new Error('summarization model missing')
+          auxRoute.models = [auxChosen]
+          auxModelInfo = auxChosen
+        } else auxModelInfo = auxRoute.models?.[0]
+        delete auxRoute.modelOverrides
+        const auxRef = auxRoute.apiKeyEnv
+        if (!nonempty(auxRef) || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(auxRef)) throw new Error('apiKeyEnv missing or invalid')
         const auxHit = await credentials?.resolve(auxRef)
-        if (auxHit && nonempty(auxHit.value) && auxHit.value === auxHit.value.trim()) {
-          assertNoSecrets(auxRoute, auxHit.value)
-          mappedProviders[auxProvider] = auxRoute
-        }
+        if (!auxHit || !nonempty(auxHit.value) || auxHit.value !== auxHit.value.trim()) throw new Error('credential unavailable')
+        if (auxHit.source === 'env' && process.env[auxRef] !== auxHit.value) throw new Error('environment credential is not inherited')
+        assertNoSecrets(auxRoute, auxHit.value)
+        mappedProviders[auxProvider] = auxRoute
+      } catch (error) {
+        auxWarnings.push(`辅助压缩渠道 ${auxProvider} 投影失败（凭据或配置校验失败），主轮次继续`)
       }
-    } catch {
-      // Do not block the primary round if the optional auxiliary provider cannot be projected.
     }
   }
+  const mainWindow = Number(info.contextWindow ?? chosen?.contextWindow ?? route.models?.[0]?.contextWindow ?? route.defaultContextWindow)
+  const auxWindow = Number(auxModelInfo?.contextWindow ?? mappedProviders[auxProvider]?.models?.[0]?.contextWindow ?? mappedProviders[auxProvider]?.defaultContextWindow)
+  const compactionOverride = compactionRow && mappedProviders[auxProvider]
+    ? resolveCompactionOverride(compactionRow.config, mainWindow, auxWindow) : undefined
   // Materialize the adapter default so resumed sessions do not retain an older explicit effort.
   const effectiveEffort = reasoningEffort || info.reasoning?.defaultEffort
   const selection = { provider, model, ...(effectiveEffort ? { reasoningEffort: effectiveEffort } : {}) }
@@ -160,6 +184,7 @@ export async function prepareModelMapping({ ctx, profile = 'headless', provider,
     { id: targetPi.row.id, name: PI, config: { providers: mappedProviders } },
     { id: targetCred.row.id, name: LOCAL, disabled: false, config: { path: sourcePath, watch: false, ...(targetCred.row.config?.debounceMs === undefined ? {} : { debounceMs: targetCred.row.config.debounceMs }) } },
     { id: targetModel.row.id, name: MODEL, config: selection },
+    ...(compactionOverride ? [{ id: compactionRow.id, name: compactionRow.name, config: { ...compactionRow.config, ...compactionOverride } }] : []),
   ]
   plain(patches)
   const dir = runtimeDir ?? path.join(home, 'tieba-duty', 'runtime', 'model-mapping')
@@ -174,5 +199,5 @@ export async function prepareModelMapping({ ctx, profile = 'headless', provider,
     await fs.rename(temp, patchFile)
   } catch (e) { await fs.rm(roundDir, { recursive: true, force: true }); throw e }
   let cleaned = false
-  return { patchFile, selection, async cleanup() { if (!cleaned) { await fs.rm(roundDir, { recursive: true, force: true }); cleaned = true } } }
+  return { patchFile, selection, auxWarnings, async cleanup() { if (!cleaned) { await fs.rm(roundDir, { recursive: true, force: true }); cleaned = true } } }
 }
