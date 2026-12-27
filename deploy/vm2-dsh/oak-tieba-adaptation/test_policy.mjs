@@ -369,6 +369,48 @@ test('opening-only patterns preserve concrete reasoning later and substantive fi
     '劳动时间需要区分实际工时和法定工时。\n\n从《资本论》的视角来看，可以继续核对具体史料。',
   ]) assert.equal(setup().preflight(exec('1', 'tieba_reply', { content: content + openingSource })), undefined, content);
 });
+test('book-title openings are rejected unless mentioned in thread first post or title', () => {
+  const rejected = [
+    ['恩格斯在《路德维希·费尔巴哈和德国古典哲学的终结》里明确规定，划分唯物主义和唯心主义的标准在于思维与存在谁是第一性[E1]。', 'E1 —— 恩格斯《路德维希·费尔巴哈和德国古典哲学的终结》。'],
+    ['列宁在《伟大的创举》里界定阶级，核心看人们在社会生产体系中的地位[E1]。', 'E1 —— 列宁《伟大的创举》。'],
+    ['马克思在《资本论》第一卷第一章就严格区分了价值和价格[E1]。', 'E1 —— 马克思《资本论》第一卷第一章。'],
+    ['恩格斯在《家庭、私有制和国家的起源》里早将物质资料的生产和人自身的生产连在了一起[E1]。', 'E1 —— 恩格斯《家庭、私有制和国家的起源》。'],
+    ['《资本论》里早就区分了价值和价格[E1]。', 'E1 —— 马克思《资本论》第一卷。'],
+  ];
+  for (const [head, tail] of rejected) {
+    const g = setup();
+    const reason = g.preflight(exec('1', 'tieba_reply', { content: `${head}\n\n${tail}` }));
+    assert.equal(classifyDenialCode(reason), 'STYLE_REJECTED', head);
+    assert.match(reason, /不要在开头或正文前部先报书名/);
+  }
+  const direct = [
+    ['划分唯物主义和唯心主义的标准在于思维与存在谁是第一性[E1]。', 'E1 —— 恩格斯《路德维希·费尔巴哈和德国古典哲学的终结》。'],
+    ['界定阶级核心看人们在社会生产体系中的地位以及对生产资料的关系[E1]。', 'E1 —— 列宁《伟大的创举》。'],
+    ['价格是商品价值的货币表现，它和价值量之间允许存在量上的偏离[E1]。', 'E1 —— 马克思《资本论》第一卷第一章。'],
+    ['物质资料的生产和人自身的生产本来就受社会制度和历史阶段制约[E1]。', 'E1 —— 恩格斯《家庭、私有制和国家的起源》。'],
+  ];
+  for (const [head, tail] of direct) {
+    assert.equal(setup().preflight(exec('1', 'tieba_reply', { content: `${head}\n\n${tail}` })), undefined, head);
+  }
+  const gAllow = setup();
+  gAllow.recordSuccess(exec('777', 'tieba_thread', { tid: '777' }), { isError: false, content: [], value: { ok: true, tid: '777', kw: '哲学', title: '怎么看《资本论》第一卷', floors: [{ floor: 1, text: '讨论价值与价格' }] } });
+  assert.equal(gAllow.preflight(exec('777', 'tieba_reply', {
+    tid: '777',
+    content: '马克思在《资本论》第一卷第一章就严格区分了价值和价格[E1]。\n\nE1 —— 马克思《资本论》第一卷第一章。',
+  })), undefined);
+  const gOther = setup();
+  gOther.recordSuccess(exec('778', 'tieba_thread', { tid: '778' }), { isError: false, content: [], value: { ok: true, tid: '778', kw: '哲学', title: '读《反杜林论》笔记', floors: [{ floor: 1, text: '随便聊聊' }] } });
+  assert.equal(classifyDenialCode(gOther.preflight(exec('778', 'tieba_reply', {
+    tid: '778',
+    content: '马克思在《资本论》第一卷第一章就严格区分了价值和价格[E1]。\n\nE1 —— 马克思《资本论》第一卷第一章。',
+  }))), 'STYLE_REJECTED');
+  // Caller cannot bypass the gate by forging input.allowedTitles.
+  assert.equal(classifyDenialCode(gOther.preflight(exec('778', 'tieba_reply', {
+    tid: '778',
+    allowedTitles: ['资本论'],
+    content: '马克思在《资本论》第一卷第一章就严格区分了价值和价格[E1]。\n\nE1 —— 马克思《资本论》第一卷第一章。',
+  }))), 'STYLE_REJECTED');
+});
 test('opening gate also protects sub-replies and authenticated mentions', () => {
   for (const [, content] of rejectedAuditOpenings) {
     const g = setup();

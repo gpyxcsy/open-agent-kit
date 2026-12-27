@@ -30,7 +30,7 @@ export function classifyDenialCode(reason) {
   if (/每日主楼总回复|额度.*(?:用完|已满)|每日.*上限/.test(text)) return 'QUOTA_EXHAUSTED';
   if (/尚未授权|未授权|confirm|白名单|未开启|关着/.test(text)) return 'UNAUTHORIZED';
   if (/泄露|密钥|密码|令牌|凭据|内网|外链|系统、文件|门禁|状态.*(?:损坏|无效)|真实.*tid|无法确认/.test(text)) return 'SECURITY_BLOCKED';
-  if (/正文|纯文本|Markdown|HTML|超过.*字|防御性|客服|第一段|开头|八股|字句|出处|证据编号|分段|换行|公开回复禁止/.test(text)) return 'STYLE_REJECTED';
+  if (/正文|纯文本|Markdown|HTML|超过.*字|防御性|客服|第一段|开头|八股|字句|出处|证据编号|分段|换行|公开回复禁止|先报书名|书名号/.test(text)) return 'STYLE_REJECTED';
   return 'DENIED';
 }
 
@@ -74,7 +74,7 @@ function readGuardPolicy(policyFile) {
   return fileCfg;
 }
 
-function contentDenial(name, input, cfg, { strictPunctuation = true, isOwner = false } = {}) {
+function contentDenial(name, input, cfg, { strictPunctuation = true, isOwner = false, allowedTitles = [] } = {}) {
   if (typeof input.content !== 'string' || !input.content.trim()) return '回复正文必须是非空纯文本。';
   let body = input.content.trim();
   if (input.imageId) return '仅允许纯文本，禁止带图回复。';
@@ -101,6 +101,12 @@ function contentDenial(name, input, cfg, { strictPunctuation = true, isOwner = f
   // Check verdicts, recaps, empathy pivots and framework announcements only in the opening paragraph.
   const firstPara = bodyWithoutTail.trim().split(/\n\s*\n/)[0].trim();
   const firstSentence = firstPara.split(/[。！？]/)[0].trim();
+  const allowed = new Set((Array.isArray(allowedTitles) ? allowedTitles : []).map(String).map(s => s.trim()).filter(Boolean));
+  const bookOpening = /^(?:(?:马克思|恩格斯|列宁|斯大林|毛泽东|黑格尔|康德|卢卡奇|阿尔都塞|葛兰西)(?:和[^，。]{1,8})?(?:在|于)《([^》]+)》|《([^》]+)》(?:里|中|上)?(?:明确|严格|早已|早将|早就|曾经|就|早|指出|说过|解释|区分|界定|写|强调|说明|规定|揭示|告诉|论述|讲|批判|提出)|(?:在|于|据|按)《([^》]+)》(?:第一|第[一二三四五六七八九十\d]+[卷章节篇]|里|中|上)(?:里|中|上)?(?:明确|严格|早已|早将|早就|就|规定|界定|区分|解释|指出|说过|论述|写|讲|说明|提到|批判|提出|把|将))/u;
+  const bookMatch = firstSentence.match(bookOpening);
+  const bookTitle = bookMatch && (bookMatch[1] || bookMatch[2] || bookMatch[3]);
+  if ((name === 'tieba_reply' || FOLLOW_UPS.has(name)) && bookMatch && !allowed.has(bookTitle) && !bookTitle.includes('〈'))
+    return '不要在开头或正文前部先报书名（如“某某在《……》里明确规定/指出/区分”），除非主帖刻意提到了那本书。请删掉开头的作者和书名号，直接从具体道理、事实或标准讲起，把依据放到句末 [E1] 和末尾 E1 —— 出处行。';
   const openingConclusion = /^(?:批驳|戳破|抨击)[^。！？\n]{0,40}(?:方向很准|很扎实|切入点)|^你这(?:几条|三点|篇|种说法|观点)[^。！？\n]{0,35}(?:踩在|滑出|混为一谈|搞反|错|正好)|^把[^。！？\n]{0,55}(?:理解成|等同于|混为一谈|混成一团|看成|说成|当作|当成)[^。！？\n]{0,50}(?:本身|就已经|就是|是先把|是把|确实|滑进|拆成|站不住|偏了|错了|同样)|^你遇到的[^。！？\n]{0,40}(?:其实|正好)|^拿[^。！？\n]{0,40}(?:确实戳中|这其实)|^你(?:的理解|这个说法|这句|的直觉)[^。！？\n]{0,20}(?:是对的|准确|正确|没错|非常准|很准)|^(?:网络上|网上|现实中)?(?:常|经常)?有人把[^。！？\n]{0,50}当成铁律|^(?:帖子底下|帖子里|楼里|主帖里?)有人(?:聊起|提到|说|问)|^看到你(?:专门|去|把)[^。！？\n]{0,40}(?:查了|翻了|核对)/u.test(firstSentence)
     || /其实(?:正好|恰恰|确实|往往|正|早)?(?:对应|就是|是|说明|反映|戳中|非常|很)|往往是因为|说白了就是|本质上就是|本身就是|其实是|看反了|搞反了|踩偏了|说偏了|站不住脚|不成立|荒谬的|错了|很扎实|很准|非常准|说得对|有道理|切中|一针见血|给改写掉了|是先把|同样漏掉了|拆成互不相干|滑进了/u.test(firstSentence)
     || /(?:主帖|楼主|这(?:个|种)(?:画面|问题|感觉|现象|情况|说法)|这件事|这句|这里头|这里面)[^。！？\n]{0,35}(?:正好触及|恰恰说明|背后其实|其实夹着|正好说明|揭示了|反映出|指向了|矛盾|冲突|根源|已经悄悄|套进了|摆出的(?:整条|全部)?(?:思考)?线索)/u.test(firstPara)
@@ -167,6 +173,7 @@ export function createGuard({ home = process.env.DSH_HOME, now = () => Date.now(
   const admitted = new Map();
   const mentions = new Map();
   const ownerThreads = new Map();
+  const threadTitles = new Map();
   function resolveLimits(cfg) {
     const gp = readGuardPolicy(policyFile);
     const rawDaily = gp.dailyReplyLimit !== undefined ? Number(gp.dailyReplyLimit) : Number(cfg.replyPerDay ?? 10);
@@ -269,7 +276,7 @@ export function createGuard({ home = process.env.DSH_HOME, now = () => Date.now(
         floorKey = `${tid}:${rawPid}`;
       }
       if (input.confirm !== true) return '公开发送必须显式 confirm: true。';
-      const badContent = contentDenial(exec.name, input, cfg, { strictPunctuation, isOwner });
+      const badContent = contentDenial(exec.name, input, cfg, { strictPunctuation, isOwner, allowedTitles: threadTitles.get(tid) || [] });
       if (badContent) return badContent;
       const id = randomUUID();
       return transaction(state => {
@@ -297,6 +304,13 @@ export function createGuard({ home = process.env.DSH_HOME, now = () => Date.now(
     const value = resultValue(result);
     if (exec.name === 'tieba_thread' && value?.tid && value.hasOwnerFloor === true) {
       ownerThreads.set(String(value.tid), true);
+    }
+    if (exec.name === 'tieba_thread' && value?.tid) {
+      const floor1 = Array.isArray(value.floors) ? value.floors.find(f => Number(f?.floor) === 1 || !f?.floor)?.text : '';
+      const hot1 = Array.isArray(value.hotFloors) ? value.hotFloors.find(f => Number(f?.floor) === 1)?.text : '';
+      const text = [value.title, value.text, value.content, value.firstPost, floor1, hot1].filter(v => typeof v === 'string').join(' ');
+      const titles = [...text.matchAll(/《([^》]{1,80})》/gu)].map(m => m[1].trim()).filter(Boolean).slice(0, 20);
+      if (titles.length) threadTitles.set(String(value.tid), [...new Set(titles)]);
     }
     if (exec.name === 'tieba_mentions' && value?.ok === true && Array.isArray(value.mentions)) {
       for (const item of value.mentions) {
