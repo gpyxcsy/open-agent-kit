@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Live model sync",
+    "description": "Automatically migrates resumed sessions off removed or upstream-404 models onto the live default model from agentDefaultModel without overwriting valid user choices."
+  }
+}

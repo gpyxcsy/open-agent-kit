@@ -1,0 +1,4 @@
+- insert:
+    - id: dsh-live-model-sync
+      name: '@local/dsh-live-model-sync'
+      config: {}
