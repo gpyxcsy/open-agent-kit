@@ -184,12 +184,18 @@ export function parseList(text) {
   let m
   while ((m = re.exec(text))) {
     const id = m[1]
-    const title = decode(m[2]).replace(/\s+/g, ' ').trim()
+    const inner = m[2]
+    const openTag = m[0].slice(0, m[0].indexOf('>') + 1)
+    const before = text.slice(Math.max(0, m.index - 180), m.index)
+    const pinned = /ti_icon_zhiding|>\s*置顶\s*</.test(inner)
+      || /\bclass="[^"]*\b(?:tl_top|top)\b[^"]*"/.test(openTag)
+      || /<li[^>]*class="[^"]*\btl_top\b[^"]*"[^>]*>\s*$/.test(before)
+    const title = decode(inner).replace(/\s+/g, ' ').trim()
     if (!title || seen.has(id)) continue
     seen.add(id)
     const tail = text.slice(m.index + m[0].length, m.index + m[0].length + 400)
     const num = /ti_num[^>]*>\s*(\d+)/.exec(tail)?.[1] || ''
-    out.push({ id, title, reply: num })
+    out.push({ id, title, reply: num, ...(pinned ? { pinned: true } : {}) })
   }
   const name = /<title>([^<]+)/.exec(text)?.[1]?.replace(/吧_百度贴吧.*/, '') || ''
   return { kw: name, fid, threads: out }

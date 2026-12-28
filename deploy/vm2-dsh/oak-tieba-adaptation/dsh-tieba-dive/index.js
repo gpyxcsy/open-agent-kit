@@ -787,7 +787,7 @@ export function apply(ctx, config = {}) {
             for (const kw of cfg.bars) {
               try {
                 const list = await tieba.listBar(kw)
-                const fresh = list.threads.filter((t) => !(Number(st.seen[`t:${t.id}`] || 0) > cutoff))
+                const fresh = list.threads.filter((t) => !t.pinned && !(Number(st.seen[`t:${t.id}`] || 0) > cutoff))
                 const picked = fresh.slice(0, cfg.readPerRound)
                 const threads = []
                 for (const t of picked) {
@@ -1258,10 +1258,13 @@ export function apply(ctx, config = {}) {
         fid = fid || r.fid
         all.push(...r.threads)
       }
+      // 默认过滤置顶帖（书单、吧规、公告），避免浪费 readPerRound 读帖名额
+      const nonPinned = all.filter((t) => !t.pinned)
+      const pinnedSkipped = all.length - nonPinned.length
       // 标上「读过没」：读过的排后面，日报里别再推一遍
       const st = freshState()
       const cutoff = Date.now() - cfg.dedupeDays * 86400_000
-      const marked = all.map((t) => {
+      const marked = nonPinned.map((t) => {
         const seenAt = Number(st.seen[`t:${t.id}`] || 0)
         return { ...t, seen: seenAt > cutoff, replied: Boolean(st.replied?.[String(t.id)] || st.seen[`reply:${t.id}`]) }
       })
@@ -1281,8 +1284,8 @@ export function apply(ctx, config = {}) {
       const fresh = withHit.filter((t) => !t.seen)
       try { st.seen = pruneSeen(st.seen); writeState(st) } catch { /* 清不动就算了 */ }
       const threads = (args.onlyFresh === true ? fresh : withHit).slice(0, 120)
-      return json({ kw, fid, count: all.length, fresh: fresh.length, threads,
-        note: 'seen只表示读过，不代表回复过。未读为空时可用pages增加到3至5并onlyFresh false，优先阅读replied false的候选。不要重复已回复帖子，不强行为无实质内容的帖子发言。' })
+      return json({ kw, fid, count: nonPinned.length, pinnedSkipped, fresh: fresh.length, threads,
+        note: '已自动跳过置顶帖。seen只表示读过，不代表回复过。未读为空时可用pages增加到3至5并onlyFresh false，优先阅读replied false的候选。不要重复已回复帖子，不强行为无实质内容的帖子发言。' })
     },
   })
 
