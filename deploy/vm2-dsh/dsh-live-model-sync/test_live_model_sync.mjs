@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createLiveModelSync, isModelNotFoundFailure } from './index.js';
+import { createLiveModelSync, isModelNotFoundFailure, resolveEventAgent, apply } from './index.js';
 
 function makeAgent(initial) {
   let current = { ...initial };
@@ -107,4 +107,64 @@ test('ignores transient network timeouts and 429 rate limits', async () => {
   const r = await sync.onRequestError(agent, 'gpt', { code: 'TIMEOUT', message: 'Connect Timeout Error' });
   assert.equal(r.action, 'none');
   assert.equal(agent.calls.length, 0);
+});
+
+test('recognizes UNKNOWN_MODEL from pi-ai prepareCall before streaming', () => {
+  assert.equal(isModelNotFoundFailure({
+    code: 'UNKNOWN_MODEL',
+    message: 'pi-ai provider "gpt" has no configured model "gpt-6.2-sol"',
+  }), true);
+});
+
+test('apply unwraps DSH 0.2.2-rc.5 agent/created payload { agent, source }', async () => {
+  const handlers = new Map();
+  const agent = makeAgent({ provider: 'gpt', model: 'gpt-6.2-sol' });
+  agent.ctx = {
+    effect: (fn) => fn(),
+    on: (name, fn) => { handlers.set(`agent:${name}`, fn); return () => {}; },
+  };
+  assert.equal(resolveEventAgent({ agent, source: 'resume' }), agent);
+  assert.equal(resolveEventAgent(agent), agent);
+
+  const ctx = {
+    agents: { list: () => [] },
+    agentDefaultModel: { currentSelection: () => ({ provider: 'gpt', model: 'gpt-6.1-sol' }) },
+    llm: makeLlm({ gpt: ['gpt-6.1-sol'] }),
+    effect: (fn) => fn(),
+    on: (name, fn) => { handlers.set(name, fn); return () => {}; },
+  };
+  apply(ctx);
+  await handlers.get('agent/created')({ agent, source: 'resume' });
+  assert.deepEqual(agent.model.current(), { provider: 'gpt', model: 'gpt-6.1-sol' });
+  assert.equal(agent.calls.length, 1);
+  assert.ok(handlers.has('agent:agent/request-error'));
+  assert.ok(handlers.has('agent:agent/error'));
+  assert.ok(handlers.has('llm/models-updated'));
+});
+
+test('apply heals live agents proactively on llm/models-updated', async () => {
+  const handlers = new Map();
+  const agent = makeAgent({ provider: 'gpt', model: 'gpt-6.2-sol' });
+  agent.ctx = {
+    effect: (fn) => fn(),
+    on: () => () => {},
+  };
+  let catalog = { gpt: ['gpt-6.2-sol', 'gpt-6.1-sol'] };
+  const ctx = {
+    agents: { list: () => [agent] },
+    agentDefaultModel: { currentSelection: () => ({ provider: 'gpt', model: 'gpt-6.1-sol' }) },
+    llm: makeLlm(catalog),
+    effect: (fn) => fn(),
+    on: (name, fn) => { handlers.set(name, fn); return () => {}; },
+  };
+  apply(ctx);
+  // While catalog still lists gpt-6.2-sol, nothing changes.
+  await Promise.resolve();
+  assert.equal(agent.calls.length, 0);
+  // Admin removes gpt-6.2-sol and provider emits llm/models-updated.
+  catalog.gpt = ['gpt-6.1-sol'];
+  handlers.get('llm/models-updated')('gpt');
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(agent.model.current(), { provider: 'gpt', model: 'gpt-6.1-sol' });
+  assert.equal(agent.calls.length, 1);
 });

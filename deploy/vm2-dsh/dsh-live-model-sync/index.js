@@ -2,7 +2,7 @@
 // Migrates sessions off removed or upstream-404 models to ctx.agentDefaultModel.currentSelection().
 // Valid non-default choices made by the user are never overwritten.
 
-const MISSING_MODEL_RE = /model_not_found|is not supported by any configured account|unknown model|model .* does not exist|no such model/iu;
+const MISSING_MODEL_RE = /model_not_found|is not supported by any configured account|unknown model|has no configured model|model .* does not exist|no such model/iu;
 
 function routeKey(sel) {
   return sel && sel.provider && sel.model ? `${sel.provider}/${sel.model}` : '';
@@ -16,8 +16,8 @@ export function isModelNotFoundFailure(failure) {
   if (!failure || typeof failure !== 'object') return false;
   const code = String(failure.code || '');
   const message = String(failure.message || '');
-  if (code === 'NO_ADAPTER' || code === 'HTTP_404' || code === 'MODEL_NOT_FOUND') return true;
-  return /\b404\b/u.test(message) && MISSING_MODEL_RE.test(message) || MISSING_MODEL_RE.test(message);
+  if (code === 'NO_ADAPTER' || code === 'HTTP_404' || code === 'MODEL_NOT_FOUND' || code === 'UNKNOWN_MODEL') return true;
+  return MISSING_MODEL_RE.test(message);
 }
 
 export async function isModelAvailable(llm, selection, deadRoutes) {
@@ -116,16 +116,30 @@ export function createLiveModelSync({ getDefault, getLlm, log = () => {}, now = 
 
 export const inject = ['agents', 'agentDefaultModel', 'llm'];
 
+export function resolveEventAgent(arg) {
+  if (!arg || typeof arg !== 'object') return undefined;
+  return arg.agent && typeof arg.agent === 'object' ? arg.agent : arg;
+}
+
 export function apply(ctx) {
-  const logger = ctx.logger ? (msg) => ctx.logger.warn(msg) : (msg) => console.warn(msg);
+  const logger = (msg) => {
+    try { ctx.logger?.warn?.(msg); } catch {}
+    try { console.warn(msg); } catch {}
+  };
+  const info = (msg) => {
+    try { ctx.logger?.info?.(msg); } catch {}
+    try { console.info(msg); } catch {}
+  };
   const sync = createLiveModelSync({
     getDefault: () => ctx.agentDefaultModel?.currentSelection?.(),
     getLlm: () => ctx.llm,
     log: logger,
   });
 
+  const attached = new WeakSet();
   const attachAgent = (agent) => {
-    if (!agent?.ctx?.effect) return;
+    if (!agent?.ctx?.effect || attached.has(agent)) return;
+    attached.add(agent);
     agent.ctx.effect(() => {
       const offErr = agent.ctx.on('agent/request-error', async (payload, next) => {
         try {
@@ -135,17 +149,43 @@ export function apply(ctx) {
         }
         return next();
       });
-      return () => { offErr?.(); };
+      // Also catch UNKNOWN_MODEL thrown from llm.prepareCall before streaming starts.
+      const offAgentErr = agent.ctx.on('agent/error', (payload) => {
+        const err = payload?.error;
+        const failure = err && typeof err === 'object' ? { code: err.code, message: err.message } : undefined;
+        if (!isModelNotFoundFailure(failure)) return;
+        const current = agent.model?.current?.();
+        void sync.onRequestError(agent, current?.provider, failure).catch(() => {});
+      });
+      return () => {
+        offErr?.();
+        offAgentErr?.();
+      };
     }, 'dsh-live-model-sync agent listener');
   };
 
   ctx.effect(() => {
-    // Also heal any already-live agents immediately on plugin reload.
-    for (const agent of ctx.agents?.list?.() ?? []) {
-      attachAgent(agent);
-      void sync.healAgent(agent, 'plugin_load').catch(() => {});
-    }
-    const offCreated = ctx.on('agent/created', async (agent) => {
+    info('[dsh-live-model-sync] active (live model guard enabled)');
+    const healAll = (reason) => {
+      for (const agent of ctx.agents?.list?.() ?? []) {
+        attachAgent(agent);
+        void sync.healAgent(agent, reason).catch((err) => {
+          logger(`[dsh-live-model-sync] ${reason} check failed: ${err?.message || err}`);
+        });
+      }
+    };
+    // Heal already-live agents immediately on plugin load/reload.
+    healAll('plugin_load');
+    // Heal live agents proactively whenever a provider's advertised catalog changes.
+    const offModelsUpdated = ctx.on('llm/models-updated', () => {
+      healAll('models_updated');
+    });
+    // DSH 0.2.2-rc.5 dispatches agent/created with payload { agent, source, signal }.
+    // Because agents.announce() awaits this serially before the first turn, healing
+    // here prevents UNKNOWN_MODEL on the very first message of a resumed session.
+    const offCreated = ctx.on('agent/created', async (payload) => {
+      const agent = resolveEventAgent(payload);
+      if (!agent) return;
       attachAgent(agent);
       try {
         await sync.healAgent(agent, 'agent_created');
@@ -154,8 +194,9 @@ export function apply(ctx) {
       }
     });
     const offPre = ctx.on('agent/pre-step', async (payload, next) => {
-      const agent = payload?.agent;
+      const agent = resolveEventAgent(payload);
       if (agent) {
+        attachAgent(agent);
         try {
           await sync.healAgent(agent, 'pre_step');
         } catch (err) {
@@ -165,6 +206,7 @@ export function apply(ctx) {
       return next();
     });
     return () => {
+      offModelsUpdated?.();
       offCreated?.();
       offPre?.();
     };
