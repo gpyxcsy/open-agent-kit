@@ -30,6 +30,7 @@ function messageOf(msg) {
   const rawMentions = Array.isArray(msg.raw?.message) ? msg.raw.message.filter((part) =>
     part?.type === 'at' && String(part.data?.qq) !== String(msg.raw.self_id ?? '')).map((part) => part.data) : [];
   return { kind, chatId, groupId, userId, messageId, nickname, text, replyId,
+    selfId: msg.raw?.self_id,
     atTargets: [...mentions, ...rawMentions].map(({ qq, name }) => ({ qq, name })) };
 }
 
@@ -42,7 +43,13 @@ export default {
     const hub = api.core.hub;
     let socket, peer, manifest, retry;
     let disposed = false;
-    const turnOf = (sessionId) => ({ sessionId, chatId: hub.chatOfSession(sessionId),
+    let selfId = '';
+    const serializeMessage = (msg) => {
+      const message = messageOf(msg);
+      if (/^[1-9]\d{4,11}(?![\s\S])/u.test(String(message?.selfId ?? ''))) selfId = String(message.selfId);
+      return message;
+    };
+    const turnOf = (sessionId) => ({ sessionId, chatId: hub.chatOfSession(sessionId), selfId,
       ownerTurn: hub.turnSendersAllOwner(sessionId) === true, senders: hub.turnSenders?.(sessionId) });
     const request = async (method, data, timeout) => {
       if (!peer) throw new Error('OAK QQ unavailable');
@@ -108,7 +115,7 @@ export default {
     function register(spec) {
       api.on('persona', (text) => manifest?.persona ?? text);
       api.on('rules', (text) => manifest ? `${text ?? ''}${manifest.ruleAppendix}` : text);
-      api.on('message', (msg) => notify('message', { message: messageOf(msg) }));
+      api.on('message', (msg) => notify('message', { message: serializeMessage(msg) }));
       api.on('activity', (event) => {
         const { kind, chatId, userId, nickname, messageId, text, reply } = event ?? {};
         notify('activity', { event: { kind, chatId, userId, nickname, messageId, text, reply } });
@@ -127,7 +134,7 @@ export default {
             chat: messageOf(chat), sessionId, queryText, prevText, senderId, extraSenders,
             speakers: Array.isArray(speakers) ? speakers.map((speaker) => typeof speaker === 'object' && speaker !== null
               ? { userId: speaker.userId, qq: speaker.qq } : speaker) : undefined,
-            msg: messageOf(msg),
+            msg: serializeMessage(msg),
           } }, 5000);
           return result?.map((block, index) => block?.type === 'text' ? block : content[index]);
         } catch { return undefined; }
@@ -135,7 +142,7 @@ export default {
       api.on('group/decide', async (decision, { msg } = {}) => {
         try {
           const { reply, mode, reason } = decision ?? {};
-          const result = await request('group/decide', { decision: { reply, mode, reason }, message: messageOf(msg) }, 1500);
+          const result = await request('group/decide', { decision: { reply, mode, reason }, message: serializeMessage(msg) }, 1500);
           if (result) return { ...decision, ...result };
         } catch { return undefined; }
       });
@@ -151,7 +158,7 @@ export default {
         api.command({ ...command, async run(argument, msg) {
           if (command.selfAuthorized !== true && !api.isOwner(msg?.userId)) return '此命令仅主人可用。';
           try {
-            return await request('command', { name: command.name, argument, message: messageOf(msg) }, 240_000);
+            return await request('command', { name: command.name, argument, message: serializeMessage(msg) }, 240_000);
           } catch { return TOOL_UNAVAILABLE.message; }
         } });
       }

@@ -278,6 +278,10 @@ export async function startOakQQ({ socketPath, adminSocketPath, adminGid = proce
         const turn = scope.getStore()?.turn;
         return turn?.sessionId === id && Array.isArray(turn.senders) ? turn.senders : undefined;
       },
+      turnSelfId(id) {
+        const turn = scope.getStore()?.turn;
+        return turn?.sessionId === id ? turn.selfId : undefined;
+      },
       turnSendersAllOwner(id) {
         const turn = scope.getStore()?.turn;
         return turn?.sessionId === id && turn.ownerTurn === true;

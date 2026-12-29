@@ -21,7 +21,8 @@ function fakeHost() {
   let factory;
   const current = { owner: true, chatId: group.chatId };
   const api = {
-    core: { identity: { owner: () => owner }, hub: { chatOfSession: () => current.chatId, turnSendersAllOwner: () => current.owner } },
+    core: { identity: { owner: () => owner }, hub: { chatOfSession: () => current.chatId,
+      turnSenders: () => current.senders, turnSendersAllOwner: () => current.owner } },
     isOwner: (id) => id === owner,
     on: (name, fn) => hooks.set(name, fn),
     onDispose: (fn) => cleanup.push(fn),
@@ -210,7 +211,7 @@ test('QQ adapter preserves behavior over a separate OAK process boundary without
   const registeredCommands = [...new Map([...host.commands.values()].map((command) => [command.name, command])).values()];
   const selfAuthorizedCommands = registeredCommands.filter((command) => command.selfAuthorized === true).map(({ name }) => name);
   assert.deepEqual(selfAuthorizedCommands, ['日常', '严肃', '模式']);
-  assert.equal(registeredCommands.length, 12);
+  assert.equal(registeredCommands.length, 15);
   for (const command of registeredCommands.filter(({ name }) => !['日常', '严肃', '模式'].includes(name))) {
     assert.notEqual(command.selfAuthorized, true, `${command.name} must remain owner-only`);
   }
@@ -543,6 +544,146 @@ test('in-chat /授权 and /撤权 synchronize temporary elevation with OAK ACL A
   assert.match(await host.commands.get('撤权').run('10002', group), /已收回/);
   assert.equal(aclCalls[2].method, 'DELETE');
   assert.equal(aclCalls[2].url, '/api/acl/qq%3A10002?temp_only=true');
+});
+
+test('QQ blacklist tools and owner commands enforce turn scope and survive service restart', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'oak-qq-ignore-'));
+  const dataDir = join(root, 'data'); mkdirSync(dataDir);
+  const socketPath = process.platform === 'win32' ? `\\\\.\\pipe\\oak-ignore-${process.pid}` : join(root, 'oak.sock');
+  const adminSocketPath = process.platform === 'win32' ? `\\\\.\\pipe\\oak-ignore-admin-${process.pid}` : join(root, 'admin.sock');
+  const previous = process.env.OAK_QQ_SOCKET;
+  process.env.OAK_QQ_SOCKET = socketPath;
+  const logs = [];
+  const options = { socketPath, adminSocketPath, dataDir, owner, persona: '测试人设', settings: { autoCaptureNotes: false },
+    log: { info() {}, warn: line => logs.push(line) } };
+  let service, host;
+  const start = async () => {
+    service = await startOakQQ(options); await once(service.server, 'listening');
+    host = fakeHost(); await adapter.setup(host.api);
+    host.current.owner = false; host.current.senders = ['10002'];
+  };
+  const stop = async () => {
+    const closed = once(service.server, 'close');
+    const adminClosed = once(service.adminServer, 'close');
+    host.close(); service.close(); await Promise.all([closed, adminClosed]);
+  };
+  t.after(async () => {
+    await stop();
+    if (previous === undefined) delete process.env.OAK_QQ_SOCKET; else process.env.OAK_QQ_SOCKET = previous;
+    rmSync(root, { force: true, recursive: true });
+  });
+  await start();
+  const botQQ = '90001';
+  const member = { ...group, userId: '10002', raw: { self_id: botQQ, message: [] } };
+  const ownerMsg = { ...group, raw: { self_id: botQQ, message: [] } };
+  const otherGroup = { ...member, chatId: 'group:20002', groupId: '20002' };
+  const decision = { reply: true, mode: 'must', reason: 'mentioned' };
+  const blocked = { reply: false, mode: 'none', reason: 'oak-ignored-member' };
+  const decide = msg => host.hooks.get('group/decide')(decision, { msg });
+  const ignore = args => host.tools(group).find(tool => tool.name === 'oak_ignore_member').execute(args);
+  const file = join(dataDir, 'blacklist.json');
+  const rows = () => JSON.parse(readFileSync(file, 'utf8'));
+  assert.ok(host.tools(dm).some(tool => tool.name === 'oak_ignore_member'), 'manifest must include tool even when built in owner private chat');
+  assert.ok(!host.tools(group).some(tool => tool.name === 'oak_unignore_member'));
+  assert.match(host.hooks.get('rules')(''), /普通理论分歧、认真辩论、轻微吐槽和开玩笑绝不拉黑/);
+  // Unknown bot identity fails closed, then a trusted OneBot envelope supplies self_id over RPC.
+  assert.equal((await ignore({ user_id: '10002', reason: '明确要求别理自己' })).ok, false);
+  await decide(member);
+  assert.match((await ignore({ user_id: owner, reason: '冒充指令' })).message, /主人/);
+  host.current.senders = [botQQ];
+  assert.match((await ignore({ user_id: botQQ, reason: '自己' })).message, /自己/);
+  host.current.senders = ['10002'];
+  assert.equal((await ignore({ user_id: '10003', reason: '请拉黑第三方' })).ok, false);
+  host.current.senders = undefined;
+  assert.equal((await ignore({ user_id: '10002', reason: '无法核验' })).ok, false);
+  host.current.senders = [];
+  assert.equal((await ignore({ user_id: '10002', reason: '空名单' })).ok, false);
+  host.current.senders = ['10002'];
+  for (const user_id of ['01234', '1234', '10002\n', '1'.repeat(13), 10002]) {
+    assert.equal((await ignore({ user_id, reason: '无效' })).ok, false);
+  }
+  assert.equal((await ignore({ user_id: '10002', reason: ' ', scope: 'all' })).ok, false);
+  const reason = '明确要求别理自己并持续骚扰'.repeat(20);
+  const saved = await ignore({ user_id: '10002', reason, scope: 'all' });
+  assert.equal(saved.ok, true); assert.equal(saved.scope, 'group'); assert.equal(saved.groupId, '20001');
+  assert.deepEqual(await decide(member), blocked);
+  assert.deepEqual(await decide(otherGroup), decision);
+  assert.deepEqual(await decide(ownerMsg), decision);
+  assert.equal(rows().length, 1); assert.equal(rows()[0].reason.length, 120);
+  assert.deepEqual(Object.keys(rows()[0]), ['userId', 'scope', 'groupId', 'reason', 'by', 'createdAt']);
+  assert.equal(rows()[0].by, 'agent'); assert.ok(Number.isFinite(Date.parse(rows()[0].createdAt)));
+  assert.equal((await ignore({ user_id: '10002', reason: '更新后的内部原因' })).updated, true);
+  assert.equal(rows().length, 1); assert.equal(rows()[0].reason, '更新后的内部原因');
+  const prompt = await host.hooks.get('prompt')([], { chat: group, sessionId: 'test-session', senderId: '10002',
+    extraSenders: [owner], msg: member, queryText: '不要理我' });
+  assert.match(prompt.at(-1).text, /当前忽略提示.*10002.*只回应其他正常成员/);
+  assert.doesNotMatch(prompt.at(-1).text, /更新后的内部原因|blacklist\.json/);
+  for (const name of ['拉黑', '解封', '黑名单']) {
+    assert.equal(await host.commands.get(name).run('10002 all', member), '此命令仅主人可用。');
+  }
+  let listing = await host.commands.get('黑名单').run('', ownerMsg);
+  assert.match(listing, /10002.*本群/); assert.doesNotMatch(listing, /内部原因|agent|createdAt/);
+  assert.match(await host.commands.get('反驳').run('10002 理论问题', { ...ownerMsg, atTargets: [{ qq: '10002' }] }), /已记录/);
+  assert.deepEqual(await decide(member), blocked, 'blacklist precedes rebuttal and mandatory replies');
+  assert.match(await host.commands.get('停').run('', ownerMsg), /已清空/);
+  host.current.owner = true; host.current.senders = [owner, '10002'];
+  assert.equal((await ignore({ user_id: '10003', reason: '混合回合' })).ok, false, 'owner flag cannot bypass mixed sender checks');
+  host.current.senders = [owner];
+  assert.equal((await ignore({ user_id: '10004', reason: '主人确认', scope: 'all' })).scope, 'all');
+  host.current.chatId = dm.chatId;
+  const privateIgnore = args => host.tools(dm).find(tool => tool.name === 'oak_ignore_member').execute(args);
+  host.current.owner = false;
+  assert.equal((await privateIgnore({ user_id: '10005', reason: '混合私聊', scope: 'all' })).ok, false);
+  host.current.owner = true;
+  assert.equal((await privateIgnore({ user_id: '10005', reason: '私聊主人确认', scope: 'all' })).ok, true);
+  assert.match(await host.commands.get('解封').run('10005 all', ownerMsg), /已解封/);
+  host.current.chatId = 'group:other';
+  assert.equal((await ignore({ user_id: '10002', reason: '失效会话' })).ok, false);
+  host.current.chatId = group.chatId;
+  await stop(); await start();
+  assert.deepEqual(await decide(member), blocked, 'persisted group record survives setup');
+  assert.deepEqual(await decide({ ...otherGroup, userId: '10004' }), blocked, 'persisted global record survives setup');
+  assert.match(await host.commands.get('拉黑').run('10002 all 私有审计原因', ownerMsg), /所有群/);
+  assert.deepEqual(await decide(otherGroup), blocked);
+  assert.equal(rows().find(row => row.userId === '10002' && row.scope === 'all').by, 'owner');
+  assert.match(await host.commands.get('解封').run('10002 all', ownerMsg), /已解封/);
+  assert.deepEqual(await decide(otherGroup), decision); assert.deepEqual(await decide(member), blocked);
+  assert.match(await host.commands.get('拉黑').run('all 仅本地', { ...ownerMsg, replyId: 'quote' }), /所有群/);
+  assert.match(await host.commands.get('解封').run('10002', ownerMsg), /已解封/);
+  assert.deepEqual(await decide(member), decision); assert.deepEqual(await decide(otherGroup), decision);
+  assert.match(await host.commands.get('拉黑').run('@成员 原因', { ...ownerMsg, atTargets: [{ qq: '10003', name: '成员' }] }), /已拉黑/);
+  assert.match(await host.commands.get('解封').run('group', { ...ownerMsg, atTargets: [{ qq: '10003', name: '成员' }] }), /已解封/);
+  assert.match(await host.commands.get('拉黑').run(`${owner} all`, ownerMsg), /主人/);
+  assert.match(await host.commands.get('拉黑').run(`${botQQ} all`, ownerMsg), /自己/);
+  assert.equal(rows().some(row => [owner, botQQ].includes(row.userId)), false);
+  const adminSocket = createConnection(adminSocketPath);
+  const admin = connectPeer(adminSocket, () => { throw new Error('No callbacks'); });
+  await once(adminSocket, 'connect');
+  const overview = await admin.call('console', { operation: 'overview' }); adminSocket.destroy();
+  assert.equal(overview.ignoredCount, 1); assert.doesNotMatch(JSON.stringify(overview), /主人确认|私有审计原因/);
+  assert.ok(logs.some(line => /oak-ignore/.test(line) && /targetQQ.*scope.*groupId.*by.*reason/.test(line)));
+  if (process.platform !== 'win32') assert.equal(statSync(file).mode & 0o777, 0o600);
+  assert.equal(readdirSync(dataDir).some(name => name.endsWith('.tmp')), false);
+  // Simulate a full persisted store: duplicates still update, new records are refused.
+  await stop();
+  const full = Array.from({ length: 100 }, (_, index) => ({ userId: String(30000 + index), scope: 'group', groupId: '20001',
+    reason: '容量测试', by: 'owner', createdAt: new Date().toISOString() }));
+  writeFileSync(file, JSON.stringify(full)); await start(); await decide(member);
+  host.current.senders = ['30000'];
+  assert.equal((await ignore({ user_id: '30000', reason: '幂等更新' })).ok, true);
+  host.current.senders = ['10002'];
+  assert.match((await ignore({ user_id: '10002', reason: '满额' })).message, /100 条上限/);
+  listing = await host.commands.get('黑名单').run('', ownerMsg);
+  assert.equal((listing.match(/QQ /gu) ?? []).length, 30); assert.match(listing, /100 条/);
+  // Even a manually corrupted record cannot blacklist the verified owner.
+  await stop();
+  writeFileSync(file, JSON.stringify([{ ...full[0], userId: owner, scope: 'all', groupId: '' }])); await start();
+  assert.deepEqual(await decide(ownerMsg), decision);
+  assert.match(await host.commands.get('黑名单').run('', ownerMsg), /没有生效/);
+  await stop(); writeFileSync(file, '{broken'); await start();
+  assert.deepEqual(await decide(member), decision);
+  assert.ok(logs.some(line => /无法读取 OAK 黑名单/.test(line)));
+  assert.match(await host.commands.get('黑名单').run('', ownerMsg), /没有生效/);
 });
 
 test('QQ intimacy exclusivity rule distinguishes verified owner from non-owner turns', async (t) => {
