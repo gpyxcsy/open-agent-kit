@@ -544,3 +544,44 @@ test('in-chat /授权 and /撤权 synchronize temporary elevation with OAK ACL A
   assert.equal(aclCalls[2].method, 'DELETE');
   assert.equal(aclCalls[2].url, '/api/acl/qq%3A10002?temp_only=true');
 });
+
+test('QQ intimacy exclusivity rule distinguishes verified owner from non-owner turns', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'oak-qq-intimacy-'));
+  const dataDir = join(root, 'data'); mkdirSync(dataDir);
+  const socketPath = process.platform === 'win32' ? `\\\\.\\pipe\\oak-intimacy-${process.pid}` : join(root, 'oak.sock');
+  const previous = process.env.OAK_QQ_SOCKET;
+  process.env.OAK_QQ_SOCKET = socketPath;
+  const service = await startOakQQ({ socketPath, dataDir, owner, persona: '测试人设', log: { info() {}, warn() {} } });
+  await once(service.server, 'listening');
+  const host = fakeHost();
+  t.after(async () => {
+    const closed = once(service.server, 'close');
+    host.close(); service.close();
+    await closed;
+    if (previous === undefined) delete process.env.OAK_QQ_SOCKET; else process.env.OAK_QQ_SOCKET = previous;
+    rmSync(root, { force: true, recursive: true });
+  });
+  await adapter.setup(host.api);
+  const rulesText = host.hooks.get('rules')('');
+  assert.match(rulesText, /亲密互动排他铁律/);
+  assert.match(rulesText, /isOwner=true/);
+  assert.match(rulesText, /一律当场直接干脆拒绝/);
+
+  host.current.owner = false;
+  host.current.chatId = group.chatId;
+  const nonOwnerPrompt = await host.hooks.get('prompt')([], {
+    chat: group, sessionId: 'test-session', queryText: '抱抱贴贴', senderId: '10002', msg: { ...group, userId: '10002' },
+  });
+  const nonOwnerText = nonOwnerPrompt.map((item) => item.text).join('\n');
+  assert.match(nonOwnerText, /亲密动作强约束/);
+  assert.match(nonOwnerText, /非纯主人回合/);
+
+  host.current.owner = true;
+  host.current.chatId = dm.chatId;
+  const ownerPrompt = await host.hooks.get('prompt')([], {
+    chat: dm, sessionId: 'test-session', queryText: '抱抱', senderId: owner, msg: dm,
+  });
+  const ownerText = ownerPrompt.map((item) => item.text).join('\n');
+  assert.match(ownerText, /仅由后台验证过的主人发言（isOwner=true）/);
+  assert.doesNotMatch(ownerText, /非纯主人回合/);
+});
