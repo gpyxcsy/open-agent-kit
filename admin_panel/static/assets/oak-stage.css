@@ -38,6 +38,31 @@
   z-index: 1;
 }
 
+/* 3. 让主控制台 Hero 融入 VibeAI 全屏点阵背景 + 放大互动立绘 */
+.hero, .compact .hero {
+  background:
+    radial-gradient(36rem circle at 82% 48%, rgba(110, 231, 200, 0.22), transparent 62%),
+    linear-gradient(118deg, rgba(255, 255, 255, 0.90) 34%, rgba(235, 248, 243, 0.62) 100%) !important;
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+}
+
+.hero-stage {
+  min-height: 440px !important;
+  background: transparent !important;
+  overflow: visible !important;
+}
+
+.hero-stage::before,
+.hero-stage::after {
+  display: none !important;
+}
+
+.hero-stage .stage-cap,
+.login-stage .stage-cap {
+  display: none !important;
+}
+
 /* 2. 宿主舞台与旧像素 Canvas 隐藏（保留 DOM 节点不报错） */
 .oak-legacy-canvas {
   opacity: 0 !important;

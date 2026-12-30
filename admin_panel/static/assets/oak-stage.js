@@ -66,9 +66,9 @@
   function readMode() {
     try {
       var saved = window.localStorage.getItem(MODE_KEY);
-      return saved === 'pixel' ? 'pixel' : 'art';
+      return saved === 'art' ? 'art' : 'pixel';
     } catch (err) {
-      return 'art';
+      return 'pixel';
     }
   }
 
@@ -263,7 +263,7 @@
         };
         cells.push(cell);
         if (isEdge && (x + y) % 2 === 0) edges.push(cell);
-        if (x % 2 === 0 && y % 2 === 0) dots.push(cell);
+        dots.push(cell);
       }
     }
 
@@ -338,7 +338,7 @@
       w: 0,
       h: 0,
       dpr: 1,
-      spacing: 26,
+      spacing: 14,
       px: -9999,
       py: -9999,
       targetX: -9999,
@@ -393,15 +393,16 @@
         var baseY = offsetY + iy * step;
         for (ix = 0; ix < cols; ix++) {
           var baseX = offsetX + ix * step;
-          var wave = Math.sin(baseX * 0.011 + baseY * 0.0085 - t * 1.15) * 0.5 + 0.5;
-          var energy = wave * 0.24;
+          var wave = Math.sin(baseX * 0.009 + baseY * 0.007 - t * 1.15) * 0.5 + 0.5;
+          var wave2 = Math.cos(baseX * 0.006 - baseY * 0.008 + t * 0.72) * 0.5 + 0.5;
+          var energy = wave * 0.34 + wave2 * 0.14;
 
           var dxp = baseX - board.px;
           var dyp = baseY - board.py;
           var distSq = dxp * dxp + dyp * dyp;
-          if (distSq < 34000) {
-            var prox = 1 - Math.sqrt(distSq) / 184;
-            energy += prox * prox * 0.72;
+          if (distSq < 48400) {
+            var prox = 1 - Math.sqrt(distSq) / 220;
+            energy += prox * prox * 0.85;
           }
 
           var rIdx;
@@ -410,25 +411,26 @@
             var rdx = baseX - rp.x;
             var rdy = baseY - rp.y;
             var rdist = Math.sqrt(rdx * rdx + rdy * rdy);
-            var radius = rp.t * 320;
+            var radius = rp.t * 360;
             var band = Math.abs(rdist - radius);
-            if (band < 58) {
+            if (band < 68) {
               var fade = Math.max(0, 1 - rp.t / 1.9);
-              energy += (1 - band / 58) * fade * 0.92;
+              energy += (1 - band / 68) * fade * 0.96;
             }
           }
 
           energy = clamp(energy, 0, 1);
-          var dotW = 2.4 + energy * 1.5;
-          var dotH = 4.6 + energy * 8.6;
-          var shiftY = Math.sin(t * 1.1 + ix * 0.36 + iy * 0.22) * (1.2 + energy * 2.2);
+          // VibeAI-style vertical rounded mint bars across the full viewport
+          var dotW = 4.2 + energy * 1.4;
+          var dotH = 9.0 + energy * 6.5;
+          var shiftY = Math.sin(t * 1.2 + ix * 0.28 + iy * 0.18) * (1.2 + energy * 2.4);
 
           if (energy > 0.62) {
-            ctx.fillStyle = 'rgba(110, 231, 200, ' + (0.28 + energy * 0.42).toFixed(3) + ')';
-          } else if (energy > 0.34) {
-            ctx.fillStyle = 'rgba(35, 173, 152, ' + (0.14 + energy * 0.36).toFixed(3) + ')';
+            ctx.fillStyle = 'rgba(20, 184, 154, ' + (0.42 + energy * 0.34).toFixed(3) + ')';
+          } else if (energy > 0.36) {
+            ctx.fillStyle = 'rgba(72, 206, 178, ' + (0.28 + energy * 0.28).toFixed(3) + ')';
           } else {
-            ctx.fillStyle = 'rgba(11, 135, 120, ' + (0.065 + wave * 0.085).toFixed(3) + ')';
+            ctx.fillStyle = 'rgba(130, 218, 196, ' + (0.19 + wave * 0.16).toFixed(3) + ')';
           }
 
           roundRectPath(ctx, baseX - dotW * 0.5, baseY - dotH * 0.5 + shiftY, dotW, dotH, dotW * 0.5);
@@ -540,7 +542,14 @@
       legacy.setAttribute('aria-hidden', 'true');
     }
 
-    var canvas = el('canvas', 'oak-mascot-canvas');
+      // Hide old pixel badge caption cleanly when interactive stage is mounted
+      var oldCaps = host.querySelectorAll('.stage-cap');
+      for (var ci = 0; ci < oldCaps.length; ci++) oldCaps[ci].style.display = 'none';
+      // Hide old button wrapper pointer hit so mascot canvas receives hover/click cleanly
+      var oldArts = host.querySelectorAll('.stage-art');
+      for (var ai = 0; ai < oldArts.length; ai++) oldArts[ai].style.pointerEvents = 'none';
+
+      var canvas = el('canvas', 'oak-mascot-canvas');
     canvas.setAttribute('role', 'button');
     canvas.setAttribute('tabindex', '0');
     canvas.setAttribute('aria-label', '互动大肥鱼，点击对话');
@@ -643,7 +652,7 @@
     }
 
     function getDrawRect() {
-      var pad = Math.min(stage.w, stage.h) * 0.08;
+      var pad = Math.min(stage.w, stage.h) * 0.03;
       var availW = Math.max(40, stage.w - pad * 2);
       var availH = Math.max(40, stage.h - pad * 2);
       var aspect = state.assetW / state.assetH;
@@ -718,8 +727,10 @@
 
     function resize() {
       var rect = host.getBoundingClientRect();
+      if (rect.width < 20 || rect.height < 20) return;
       var w = Math.max(120, Math.round(rect.width));
       var h = Math.max(120, Math.round(rect.height));
+      if (w === stage.w && h === stage.h && stage.dpr === Math.min(window.devicePixelRatio || 1, 2)) return;
       var dpr = Math.min(window.devicePixelRatio || 1, 2);
       stage.w = w;
       stage.h = h;
@@ -759,6 +770,10 @@
     }
 
     function render(dt) {
+      var liveRect = host.getBoundingClientRect();
+      if (liveRect.width >= 20 && liveRect.height >= 20 && (Math.round(liveRect.width) !== stage.w || Math.round(liveRect.height) !== stage.h)) {
+        resize();
+      }
       ctx.clearRect(0, 0, stage.w, stage.h);
       if (!state.assetSource) return;
 
@@ -834,18 +849,24 @@
       }
 
       if (pixelAlpha > 0.01) {
-        var cellW = drawRect.w / (GRID_W * 0.5);
-        var cellH = drawRect.h / (GRID_H * 0.5);
-        var bw = Math.max(2, cellW * 0.84);
-        var bh = Math.max(2, cellH * 0.84);
-        var br = Math.min(bw, bh) * 0.28;
+        // Render crisp VibeAI-style full-resolution dot-matrix mosaic from the sampled 72×66 grid
+        var cellW = drawRect.w / GRID_W;
+        var cellH = drawRect.h / GRID_H;
+        var bw = Math.max(1.8, cellW * 0.86);
+        var bh = Math.max(2.0, cellH * 0.88);
+        var br = Math.min(bw, bh) * 0.32;
+        // Soft subtle underlay silhouette so the face/eyes read unmistakably clear
+        ctx.save();
+        ctx.globalAlpha = pixelAlpha * 0.32;
+        ctx.drawImage(state.assetSource, drawRect.x, drawRect.y, drawRect.w, drawRect.h);
+        ctx.restore();
         var di;
         for (di = 0; di < stage.dotParticles.length; di++) {
           var dp = stage.dotParticles[di];
-          var waveY = state.reduced ? 0 : Math.sin(stage.time * 2.8 + dp.nx * 7 + dp.ny * 5) * 1.15;
+          var waveY = state.reduced ? 0 : Math.sin(stage.time * 2.4 + dp.nx * 7 + dp.ny * 5) * 0.9;
           var px = drawRect.x + dp.nx * drawRect.w + dp.ox - bw * 0.5;
           var py = drawRect.y + dp.ny * drawRect.h + dp.oy + waveY - bh * 0.5;
-          ctx.globalAlpha = pixelAlpha * dp.a;
+          ctx.globalAlpha = pixelAlpha * Math.min(1, dp.a * 1.08);
           ctx.fillStyle = dp.color;
           roundRectPath(ctx, px, py, bw, bh, br);
           ctx.fill();
@@ -943,6 +964,12 @@
     });
 
     window.addEventListener('resize', resize, { passive: true });
+    if (typeof window.ResizeObserver === 'function') {
+      try {
+        var ro = new window.ResizeObserver(function () { resize(); });
+        ro.observe(host);
+      } catch (err) {}
+    }
 
     syncChip();
     resize();
