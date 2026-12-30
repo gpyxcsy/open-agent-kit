@@ -17,6 +17,7 @@ Security invariants:
 from contextlib import asynccontextmanager
 from hmac import compare_digest
 import os
+import re
 from tempfile import SpooledTemporaryFile
 from typing import Any, BinaryIO
 
@@ -374,6 +375,12 @@ def create_app(
             return await proxy_admin(request, _p, 'admin.ui')
 
         api.add_api_route(prefix, _page_proxy, methods=['GET', 'HEAD'], include_in_schema=False)
+
+    @api.api_route('/assets/{asset_name}', methods=['GET', 'HEAD'], include_in_schema=False)
+    async def admin_asset_proxy(request: Request, asset_name: str):
+        if not re.fullmatch(r'[A-Za-z0-9._-]{1,64}\.(?:png|jpg|jpeg|webp|svg|js|css)', asset_name):
+            return JSONResponse({'detail': 'Asset not found'}, status_code=404)
+        return await proxy_admin(request, f'/assets/{asset_name}', 'admin.asset')
 
     @api.api_route('/api/{path:path}', methods=_ADMIN_METHODS, include_in_schema=False)
     async def admin_api_proxy(request: Request, path: str):

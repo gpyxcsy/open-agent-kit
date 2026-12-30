@@ -383,12 +383,27 @@ def create_app(store=None, service=None, *, admin_token=None, gateway_token=None
         # This authentication shell has no data. Every API operation authenticates independently.
         return FileResponse(Path(__file__).with_name('static') / 'index.html', headers={'Cache-Control': 'no-store'})
 
-    studio_file = Path(__file__).with_name('static') / 'memory_studio.html'
+    static_dir = Path(__file__).with_name('static')
+    studio_file = static_dir / 'memory_studio.html'
     studio_paths = {'/memory-studio', '/memory-studio/'}
     studio_headers = {**_NO_STORE, 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': (
-        "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; "
-        "base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+        "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+        "connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
     )}
+
+    @api.get('/assets/{asset_name}', include_in_schema=False)
+    def static_asset(asset_name: str):
+        # Allowlist-style basename check: serves only public UI artwork/scripts under static/assets/.
+        if not re.fullmatch(r'[A-Za-z0-9._-]{1,64}\.(?:png|jpg|jpeg|webp|svg|js|css)', asset_name):
+            raise HTTPException(status_code=404, detail='Asset not found')
+        assets_root = (static_dir / 'assets').resolve()
+        candidate = (assets_root / asset_name).resolve()
+        if candidate.parent != assets_root or not candidate.is_file():
+            raise HTTPException(status_code=404, detail='Asset not found')
+        return FileResponse(candidate, headers={
+            'Cache-Control': 'public, max-age=86400',
+            'X-Content-Type-Options': 'nosniff',
+        })
 
     @api.middleware('http')
     async def memory_no_store(request, call_next):
