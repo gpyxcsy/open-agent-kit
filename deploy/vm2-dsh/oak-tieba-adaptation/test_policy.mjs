@@ -411,6 +411,29 @@ test('book-title openings are rejected unless mentioned in thread first post or 
     content: '马克思在《资本论》第一卷第一章就严格区分了价值和价格[E1]。\n\nE1 —— 马克思《资本论》第一卷第一章。',
   }))), 'STYLE_REJECTED');
 });
+test('summary ba/jiang and framing openings from 12-30 audit are rejected while direct facts pass', () => {
+  const rejected = [
+    '把劳动者生养后代所承受的窘迫全部归咎于个人不理智，实质上是旧马尔萨斯人口论的翻版。',
+    '把国际共运说成一定要同步进行，其实混淆了两个不同历史时期的条件。',
+    '将市场波动简单推给消费者情绪，本身掩盖了资本周转的矛盾。',
+    '把复杂劳动折算成简单劳动的时间比例，忽略了背后的培训成本差异。',
+    '讨论应试教育是不是单纯给机会的彩票，需要先把教育在现有生产关系里的实际位置拆开。',
+    '应试教育到底算不算一场给机会的彩票，得先看教育在现有生产关系里占什么位置。',
+    '从政治经济学上看，法制或法治从来不是悬在社会之上的超阶级机关。',
+    '所谓国际共运一定要同步进行，其实混淆了两个不同历史时期的条件。',
+  ];
+  for (const content of rejected) {
+    const reason = setup().preflight(exec('1', 'tieba_reply', { content: content + openingSource }));
+    assert.equal(classifyDenialCode(reason), 'STYLE_REJECTED', `${content} => ${reason}`);
+  }
+  for (const content of [
+    '法制和法治从来不是悬在社会之上的超阶级机关，也不存在脱离具体生产关系的纯中性治理机器。',
+    '十九世纪中叶主要资本主义国家还处在自由竞争阶段，欧洲大工业中心联系紧密。',
+    '劳动力作为一种需要不断再生产的商品，它的培养、技能训练和教育费用计入劳动力价值。',
+  ]) {
+    assert.equal(setup().preflight(exec('1', 'tieba_reply', { content: content + openingSource })), undefined, content);
+  }
+});
 test('opening gate also protects sub-replies and authenticated mentions', () => {
   for (const [, content] of rejectedAuditOpenings) {
     const g = setup();
