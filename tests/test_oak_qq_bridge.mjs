@@ -724,5 +724,17 @@ test('QQ intimacy exclusivity rule distinguishes verified owner from non-owner t
   });
   const ownerText = ownerPrompt.map((item) => item.text).join('\n');
   assert.match(ownerText, /仅由后台验证过的主人发言（isOwner=true）/);
+  assert.match(ownerText, /主人私聊专属伴侣模式/);
+  assert.match(ownerText, /独一无二的伴侣/);
   assert.doesNotMatch(ownerText, /非纯主人回合/);
+
+  host.current.owner = true;
+  host.current.chatId = group.chatId;
+  const ownerGroupPrompt = await host.hooks.get('prompt')([], {
+    chat: group, sessionId: 'test-session', queryText: '大家好', senderId: owner, msg: group,
+  });
+  const ownerGroupText = ownerGroupPrompt.map((item) => item.text).join('\n');
+  assert.match(ownerGroupText, /仅由后台验证过的主人发言（isOwner=true）/);
+  assert.match(ownerGroupText, /在群聊中保持现在可爱俏皮/);
+  assert.doesNotMatch(ownerGroupText, /主人私聊专属伴侣模式/);
 });
