@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Delete session",
+    "description": "Adds a Delete session action to the sidebar session context menu to permanently remove session logs, workspace accounting, projection cache, and rewind snapshots."
+  }
+}
