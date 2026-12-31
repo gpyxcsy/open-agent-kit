@@ -1,16 +1,18 @@
 import assert from 'node:assert/strict';
 import { planAssistantRewind } from './index.js';
 
-// Simulate a QQ/Aurabot session where user messages have source.kind === 'aurabot' (hidden in DSH UI)
+// Simulate a real DSH 0.2.2-rc.5 QQ/Aurabot session where:
+// - user messages have source.kind === 'aurabot' (hidden in DSH UI)
+// - assistant messages store message UUID at `data.message.id` (NOT `data.id`)
 const events = [
   { seq: 6, type: 'turn/start', data: { turn: 1 } },
   { seq: 10, type: 'user/message', data: { id: 'u1', source: { kind: 'aurabot' }, content: [{ type: 'text', text: '主人：你好' }] } },
   { seq: 11, type: 'user/message', data: { id: 't1', source: { kind: 'time-context' }, content: [] } },
-  { seq: 15, type: 'assistant/message', data: { id: 'a1', turn: 1 } },
+  { seq: 15, type: 'assistant/message', data: { turn: 1, step: 1, message: { id: 'a1', role: 'assistant', content: [] } } },
   { seq: 17, type: 'turn/end', data: { turn: 1 } },
   { seq: 20, type: 'turn/start', data: { turn: 2 } },
   { seq: 23, type: 'user/message', data: { id: 'u2', source: { kind: 'aurabot' }, content: [{ type: 'text', text: '主人：再说一遍' }] } },
-  { seq: 26, type: 'assistant/message', data: { id: 'a2', turn: 2 } },
+  { seq: 26, type: 'assistant/message', data: { turn: 2, step: 1, message: { id: 'a2', role: 'assistant', content: [] } } },
   { seq: 28, type: 'turn/end', data: { turn: 2 } },
 ];
 const surface = [10, 11, 15, 23, 26];

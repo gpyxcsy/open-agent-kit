@@ -37,8 +37,12 @@ export function planAssistantRewind(events, surface, messageId) {
     const ev = events[i];
     if (!ev || typeof ev.seq !== 'number') continue;
     bySeq.set(ev.seq, ev);
-    if (ev.type === 'assistant/message' && ev.data && ev.data.id === messageId) {
-      targetIdx = i;
+    if (ev.type === 'assistant/message' && ev.data) {
+      // DSH stores the message UUID at `data.message.id` (keep `data.id` fallback for tests/older shapes)
+      const evMsgId = ev.data.message?.id ?? ev.data.id;
+      if (evMsgId === messageId) {
+        targetIdx = i;
+      }
     }
   }
   if (targetIdx === -1) {
@@ -156,10 +160,11 @@ export function apply(ctx) {
             }
           }
           const events = session.snapshotEvents();
-          const surface = typeof session.surface === 'function' ? session.surface() : session.surface;
-          const surfaceSeqs = Array.isArray(surface)
-            ? surface
-            : (typeof session.snapshotSurface === 'function' ? session.snapshotSurface() : []);
+          // DSH 0.2.2-rc.5 exposes surface seqs at `session.surface.nodes` (not a function!).
+          const surfaceRaw = session.surface?.nodes;
+          const surfaceSeqs = Array.isArray(surfaceRaw)
+            ? surfaceRaw
+            : (Array.isArray(session.surface) ? session.surface : []);
           const plan = planAssistantRewind(events, surfaceSeqs, messageId);
           if (!plan.ok) {
             return json(plan, plan.status || 400);
