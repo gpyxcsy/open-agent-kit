@@ -139,7 +139,7 @@ body::before {content:'';position:fixed;inset:0;z-index:-1;pointer-events:none;b
 :is(.hero-stage,.login-stage) .tide-surface::before {width:91%;background:radial-gradient(ellipse 75% 48% at 35% 108%,#b7dfff 55%,transparent 56%),radial-gradient(ellipse 94% 58% at 78% 114%,#cfe4ff 68%,transparent 69%),radial-gradient(ellipse at 48% 30%,#fbfdff,#d8e9ff 53%,#adcaff);box-shadow:inset 0 0 0 1px #ffffffbe,0 0 0 10px #ffffff66,0 0 0 11px #afccff80,0 30px 70px -25px #527fd444;}
 :is(.hero-stage,.login-stage) .tide-surface::after {width:102%;border:1px dashed #658dda59;background:radial-gradient(circle at 12% 28%,#fff 0 1.4%,#8db8fb 1.5% 1.7%,transparent 1.9%),radial-gradient(circle at 85% 20%,white 0 1.9%,#82b3ff 2% 2.2%,transparent 2.4%),radial-gradient(circle at 88% 71%,#fff 1%,transparent 1.2%),radial-gradient(circle at 19% 79%,#fff 1.5%,transparent 1.7%);animation:tideFloat 10s ease-in-out infinite alternate;}
 @keyframes tideFloat {from{rotate:-9deg}to{rotate:12deg}}
-.tide-caption {position:absolute;inset:8% auto auto 0;background:#fff;color:#334773;padding:8px 14px;border-radius:16px 16px 4px 16px;box-shadow:0 7px 25px #3458a222;border:1px solid #d1e1fd;font-size:13px;pointer-events:none;z-index:3;}
+.tide-caption {position:absolute;inset:-6px auto auto 0;max-width:min(220px,82%);background:#fff;color:#334773;padding:7px 13px;border-radius:16px 16px 4px 16px;box-shadow:0 7px 25px #3458a222;border:1px solid #d1e1fd;font-size:12.5px;line-height:1.4;pointer-events:none;z-index:3;}
 .tide-caption:empty {display:none;}
 .tide-controls,.tide-actions {display:flex;justify-content:center;align-items:center;gap:3px;flex-wrap:wrap;}
 .tide-controls {margin:auto;gap:10px;z-index:2;padding:5px 0;}
