@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Assistant message rewind",
+    "description": "Adds a Rewind button to every assistant message action bar so conversations injected by external channels (such as QQ/Aurabot) can be rewound even without visible user messages."
+  }
+}

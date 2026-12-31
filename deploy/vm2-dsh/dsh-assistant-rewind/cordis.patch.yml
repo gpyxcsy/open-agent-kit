@@ -1,0 +1,3 @@
+- insert:
+    - id: dsh-assistant-rewind
+      name: '@local/dsh-assistant-rewind'

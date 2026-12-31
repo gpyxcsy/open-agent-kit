@@ -724,8 +724,8 @@ test('QQ intimacy exclusivity rule distinguishes verified owner from non-owner t
   });
   const ownerText = ownerPrompt.map((item) => item.text).join('\n');
   assert.match(ownerText, /仅由后台验证过的主人发言（isOwner=true）/);
-  assert.match(ownerText, /主人私聊专属伴侣模式/);
-  assert.match(ownerText, /独一无二的伴侣/);
+  assert.match(ownerText, /主人私聊专属伴侣与绝对优先模式/);
+  assert.match(ownerText, /只属于主人的专属女仆与伴侣/);
   assert.doesNotMatch(ownerText, /非纯主人回合/);
 
   host.current.owner = true;
