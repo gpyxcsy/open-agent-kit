@@ -19,7 +19,7 @@
   'use strict';
 
   const { PI, sin, cos, min, max, abs, hypot } = Math;
-  const MODE_KEY = 'oak-stage-mode-v9';
+  const MODE_KEY = 'oak-stage-mode-v10';
   const SPAM_WINDOW = 1650;
   const SPAM_COUNT = 4;
 
@@ -42,9 +42,9 @@
   const CHAR_SPECS = {
     full: {
       id: 'full',
-      bodySrc: '/assets/dafeiyu-full-body-v8.png?v=9',
-      partsSrc: '/assets/dafeiyu-full-parts-v8.png?v=9',
-      faceSrc: '/assets/dafeiyu-full-face-v6.png?v=9',
+      bodySrc: '/assets/dafeiyu-full-body-v10.png?v=10',
+      partsSrc: '/assets/dafeiyu-full-parts-v10.png?v=10',
+      faceSrc: '/assets/dafeiyu-full-face-v6.png?v=10',
       w: 593,
       h: 1063,
       faceX: 218,
@@ -56,9 +56,8 @@
         { cx: 94.5, cy: 26.0, rx: 15.1, ry: 12.7, maxX: 6.6, maxY: 4.5, glintX: -3.2, glintY: -3.4, glintR: 2.7, tilt: -11.0 }
       ],
       parts: {
-        tail:  { sx: 4,   sy: 4, sw: 162, sh: 308, dx: 430, dy: 477, px: 458, py: 692 },
-        hand:  { sx: 170, sy: 4, sw: 129, sh: 106, dx: 418, dy: 222, px: 440, py: 302 },
-        ahoge: { sx: 303, sy: 4, sw: 81,  sh: 67,  dx: 185, dy: 6,   px: 248, py: 44  }
+        hand:  { sx: 4,   sy: 4, sw: 129, sh: 106, dx: 418, dy: 222, px: 440, py: 302 },
+        ahoge: { sx: 137, sy: 4, sw: 81,  sh: 67,  dx: 185, dy: 6,   px: 248, py: 44  }
       },
       rig: {
         neckY: 0.215,
@@ -69,7 +68,10 @@
         hairY1: 0.58,
         skirtY0: 0.40,
         skirtY1: 0.88,
-        tailMesh: false,
+        tailMesh: true,
+        tailX0: 0.77,
+        tailY0: 0.44,
+        tailY1: 0.74,
         anchorY: 0.968
       },
       eyeNormY: 0.135
@@ -814,14 +816,17 @@ void main(){ gl_FragColor = texture2D(uTex, vUv); }`;
             dy -= abs(p.skirt) * 0.016 * skirtV * (0.4 + hairEdge * 0.6);
           }
 
-          // Chibi seamless whale-tail wag in mesh (full maid uses separate sprite layer!)
+          // Seamless continuous whale-tail wag in mesh (ZERO cut, ZERO gap, ZERO seam!)
           if (rz.tailMesh) {
-            const tailV = smoothstep(rz.tailY0, rz.tailY0 + 0.06, v) * (1 - smoothstep(rz.tailY1 - 0.04, rz.tailY1 + 0.04, v));
-            const tailU = smoothstep(rz.tailX0 - 0.03, rz.tailX0 + 0.09, u);
-            if (tailV * tailU > 0.005) {
-              const tw = tailV * tailU;
-              dy += p.tail * 0.066 * tw;
-              dx += p.tail * 0.030 * tw;
+            const tailU = smoothstep(rz.tailX0 - 0.03, rz.tailX0 + 0.13, u);
+            const tailV = smoothstep(rz.tailY0 - 0.04, rz.tailY0 + 0.08, v) * (1 - smoothstep(rz.tailY1 - 0.05, rz.tailY1 + 0.04, v));
+            if (tailV * tailU > 0.004) {
+              // Extra upward-curling whip towards the upper tail fluke (v near tailY0) while skirt root stays anchored!
+              const tipBoost = 1 + 0.85 * (1 - smoothstep(rz.tailY0, rz.tailY1, v));
+              const tw = tailV * tailU * tipBoost;
+              const phase = sin(t * 2.8 - (rz.tailY1 - v) * 6.0) * 0.006;
+              dy += (p.tail * 0.040 + phase) * tw;
+              dx += (p.tail * 0.022 + phase * 0.6) * tw;
             }
           }
 
