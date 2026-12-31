@@ -19,7 +19,7 @@
   'use strict';
 
   const { PI, sin, cos, min, max, abs, hypot } = Math;
-  const MODE_KEY = 'oak-stage-mode-v10';
+  const MODE_KEY = 'oak-stage-mode-v11';
   const SPAM_WINDOW = 1650;
   const SPAM_COUNT = 4;
 
@@ -42,9 +42,9 @@
   const CHAR_SPECS = {
     full: {
       id: 'full',
-      bodySrc: '/assets/dafeiyu-full-body-v10.png?v=10',
-      partsSrc: '/assets/dafeiyu-full-parts-v10.png?v=10',
-      faceSrc: '/assets/dafeiyu-full-face-v6.png?v=10',
+      bodySrc: '/assets/dafeiyu-full-body-v11.png?v=11',
+      partsSrc: '/assets/dafeiyu-full-parts-v11.png?v=11',
+      faceSrc: '/assets/dafeiyu-full-face-v6.png?v=11',
       w: 593,
       h: 1063,
       faceX: 218,
@@ -56,8 +56,7 @@
         { cx: 94.5, cy: 26.0, rx: 15.1, ry: 12.7, maxX: 6.6, maxY: 4.5, glintX: -3.2, glintY: -3.4, glintR: 2.7, tilt: -11.0 }
       ],
       parts: {
-        hand:  { sx: 4,   sy: 4, sw: 129, sh: 106, dx: 418, dy: 222, px: 440, py: 302 },
-        ahoge: { sx: 137, sy: 4, sw: 81,  sh: 67,  dx: 185, dy: 6,   px: 248, py: 44  }
+        ahoge: { sx: 4, sy: 4, sw: 81, sh: 67, dx: 185, dy: 6, px: 248, py: 44 }
       },
       rig: {
         neckY: 0.215,
@@ -66,21 +65,21 @@
         earRU: 0.69, earRV: 0.130, earRSu: 0.095, earRSv: 0.045,
         hairY0: 0.13,
         hairY1: 0.58,
-        skirtY0: 0.40,
+        skirtY0: 0.44,
         skirtY1: 0.88,
+        handPivot: { px: 0.728, py: 0.285 },
+        tailPivot: { px: 0.768, py: 0.665, dirX: 0.08, dirY: -0.14 },
         tailMesh: true,
-        tailX0: 0.77,
-        tailY0: 0.44,
-        tailY1: 0.74,
+        chibiTail: false,
         anchorY: 0.968
       },
       eyeNormY: 0.135
     },
     chibi: {
       id: 'chibi',
-      bodySrc: '/assets/dafeiyu-chibi-body-v8.png?v=9',
-      partsSrc: '/assets/dafeiyu-chibi-parts-v8.png?v=9',
-      faceSrc: '/assets/dafeiyu-chibi-face-v6.png?v=9',
+      bodySrc: '/assets/dafeiyu-chibi-body-v8.png?v=11',
+      partsSrc: '/assets/dafeiyu-chibi-parts-v8.png?v=11',
+      faceSrc: '/assets/dafeiyu-chibi-face-v6.png?v=11',
       w: 633,
       h: 658,
       faceX: 144,
@@ -104,6 +103,7 @@
         skirtY0: 0.70,
         skirtY1: 0.94,
         tailMesh: true,
+        chibiTail: true,
         tailX0: 0.67,
         tailY0: 0.64,
         tailY1: 0.95,
@@ -258,30 +258,78 @@
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, w, h);
 
-      // Soft drifting underwater caustic light ribbons
+    // Soft drifting underwater caustic light ribbons + dual aurora sweep
       const drift = still ? 0 : t;
-      const g1x = w * (0.78 + sin(drift * 0.22) * 0.06);
-      const g1y = h * (0.24 + cos(drift * 0.18) * 0.05);
-      const grad1 = ctx.createRadialGradient(g1x, g1y, 12, g1x, g1y, max(w, h) * 0.42);
-      grad1.addColorStop(0, 'rgba(130, 184, 255, 0.20)');
-      grad1.addColorStop(0.55, 'rgba(176, 214, 255, 0.08)');
+      const g1x = w * (0.78 + sin(drift * 0.22) * 0.08);
+      const g1y = h * (0.24 + cos(drift * 0.18) * 0.06);
+      const grad1 = ctx.createRadialGradient(g1x, g1y, 12, g1x, g1y, max(w, h) * 0.44);
+      grad1.addColorStop(0, 'rgba(116, 174, 255, 0.24)');
+      grad1.addColorStop(0.55, 'rgba(176, 214, 255, 0.09)');
       grad1.addColorStop(1, 'rgba(240, 246, 255, 0)');
       ctx.fillStyle = grad1;
       ctx.fillRect(0, 0, w, h);
 
+      const g2x = w * (0.20 + cos(drift * 0.17) * 0.07);
+      const g2y = h * (0.72 + sin(drift * 0.21) * 0.05);
+      const grad2 = ctx.createRadialGradient(g2x, g2y, 10, g2x, g2y, max(w, h) * 0.36);
+      grad2.addColorStop(0, 'rgba(140, 200, 255, 0.16)');
+      grad2.addColorStop(1, 'rgba(240, 246, 255, 0)');
+      ctx.fillStyle = grad2;
+      ctx.fillRect(0, 0, w, h);
+
+      // Gentle layered translucent ocean ribbon waves along the bottom edge
+      for (let layer = 0; layer < 2; layer++) {
+        ctx.beginPath();
+        const baseY = h * (layer === 0 ? 0.90 : 0.935);
+        ctx.moveTo(0, h);
+        for (let x = 0; x <= w; x += 28) {
+          const y = baseY
+            + sin(x * 0.0065 + drift * (0.68 + layer * 0.25) + layer * 1.9) * (layer === 0 ? 18 : 13)
+            + cos(x * 0.013 - drift * 0.52) * 6;
+          ctx.lineTo(x, y);
+        }
+        ctx.lineTo(w, h);
+        ctx.closePath();
+        ctx.fillStyle = layer === 0 ? 'rgba(92, 146, 240, 0.055)' : 'rgba(62, 112, 224, 0.045)';
+        ctx.fill();
+      }
+
       // Subtle flowing top harmonic dot-matrix wave bars
-      const cols = Math.min(48, Math.max(18, Math.floor(w / 28)));
+      const cols = Math.min(54, Math.max(20, Math.floor(w / 26)));
       const gap = w / cols;
       for (let i = 0; i < cols; i++) {
         const bx = (i + 0.5) * gap;
-        const pDist = pointer.inside ? abs(bx - pointer.x) / 180 : 9;
-        const pBoost = pDist < 1 ? (1 - pDist) * 0.45 : 0;
-        const wave = 0.5 + 0.5 * sin(i * 0.34 - drift * 1.15 + sin(i * 0.13 + drift * 0.55) * 1.4);
-        const bh = 6 + wave * 18 + pBoost * 22;
-        ctx.fillStyle = `rgba(72, 122, 224, ${(0.05 + wave * 0.09 + pBoost * 0.16).toFixed(3)})`;
+        const pDist = pointer.inside ? abs(bx - pointer.x) / 190 : 9;
+        const pBoost = pDist < 1 ? (1 - pDist) * 0.52 : 0;
+        const wave = 0.5 + 0.5 * sin(i * 0.34 - drift * 1.25 + sin(i * 0.13 + drift * 0.55) * 1.4);
+        const bh = 6 + wave * 20 + pBoost * 24;
+        ctx.fillStyle = `rgba(68, 118, 224, ${(0.06 + wave * 0.10 + pBoost * 0.18).toFixed(3)})`;
         ctx.beginPath();
-        ctx.roundRect(bx - 1.75, 4, 3.5, bh, 2);
+        ctx.roundRect(bx - 1.8, 4, 3.6, bh, 2);
         ctx.fill();
+      }
+
+      // Subtle geometric constellation lines connecting nearby star motes
+      if (!still) {
+        ctx.lineWidth = 0.8;
+        for (let i = 0; i < motes.length; i++) {
+          const a = motes[i];
+          const ax = (a.x + sin(drift * a.swaySpd + a.phase) * a.swayAmp) * w + a.ox;
+          const ay = a.y * h + a.oy;
+          for (let j = i + 1; j < motes.length; j++) {
+            const b = motes[j];
+            const bx = (b.x + sin(drift * b.swaySpd + b.phase) * b.swayAmp) * w + b.ox;
+            const by = b.y * h + b.oy;
+            const d = hypot(ax - bx, ay - by);
+            if (d < 135) {
+              ctx.strokeStyle = `rgba(82, 128, 232, ${((1 - d / 135) * 0.085).toFixed(3)})`;
+              ctx.beginPath();
+              ctx.moveTo(ax, ay);
+              ctx.lineTo(bx, by);
+              ctx.stroke();
+            }
+          }
+        }
       }
 
       // Drifting bubbles & tiny starlight motes with subtle pointer repulsion
@@ -679,32 +727,33 @@
         twitchWait = 2.0 + Math.random() * 3.2;
       }
       const tw = twitchAge < 0.55 ? 0.72 * sin(twitchAge * 30) * Math.exp(-twitchAge * 6.0) : 0;
-      q.earL += tw + 0.28 * q.angleX;
-      q.earR += -tw * 0.45 - 0.28 * q.angleX;
-      q.ahoge += 0.48 * q.angleX + 0.28 * sin(t * 2.3);
-      q.hairSway += -0.54 * q.angleX + 0.36 * sin(t * 2.1);
-      q.tail += 0.54 * sin(t * 2.5);
-      q.hand += 0.18 * sin(t * 1.9);
-      q.skirt += 0.26 * q.bodyAngleX + 0.16 * sin(t * 1.8);
-      q.squashX -= q.hopY * 0.82;
-      q.squashY += q.hopY * 0.82;
+      q.earL += tw + 0.24 * q.angleX;
+      q.earR += -tw * 0.40 - 0.24 * q.angleX;
+      q.ahoge += 0.42 * q.angleX + 0.24 * sin(t * 2.3);
+      q.hairSway += -0.46 * q.angleX + 0.30 * sin(t * 2.1);
+      q.tail += 0.42 * sin(t * 2.1);
+      q.hand += 0.22 * sin(t * 1.9);
+      q.skirt += 0.22 * q.bodyAngleX + 0.14 * sin(t * 1.8);
+      q.squashX -= q.hopY * 0.68;
+      q.squashY += q.hopY * 0.68;
 
       for (const k of keys) {
         if (k === 'blink') continue;
-        let w = 16, z = 0.50;
+        let w = 14, z = 0.58;
         if (k === 'catchX' || k === 'catchY') { q[k] = p[k === 'catchX' ? 'eyeX' : 'eyeY']; w = 6.2; z = 0.86; }
         else if (k === 'eyeX' || k === 'eyeY') { w = 18; z = 0.88; }
-        else if (k === 'bodyAngleX' || k === 'tilt3D') { w = 3.0; z = 0.86; }
+        else if (k === 'bodyAngleX' || k === 'tilt3D') { w = 3.0; z = 0.88; }
         else if (k === 'angleX' || k === 'angleY') { w = 6.4; z = 0.86; }
-        else if (k === 'hairSway') { w = 9.5; z = 0.40; }
-        else if (k === 'hand' || k === 'tail' || k === 'ahoge') { w = 18; z = 0.44; }
+        else if (k === 'hairSway') { w = 8.5; z = 0.48; }
+        else if (k === 'hand' || k === 'tail') { w = 10.5; z = 0.62; }
+        else if (k === 'ahoge') { w = 16; z = 0.46; }
         if (k !== 'eyeX' && k !== 'eyeY' && k !== 'catchX' && k !== 'catchY') q[k] *= motion;
         if (k === 'squashX' || k === 'squashY') q[k] += 1;
         spring(k, q[k], w, z, dt);
         p[k] = clamp(
           p[k],
-          k === 'hopY' ? -0.125 : (k === 'squashX' || k === 'squashY') ? 0.84 : -1.30,
-          k === 'hopY' ? 0.05 : (k === 'squashX' || k === 'squashY') ? 1.16 : 1.30
+          k === 'hopY' ? -0.10 : (k === 'squashX' || k === 'squashY') ? 0.88 : -1.05,
+          k === 'hopY' ? 0.04 : (k === 'squashX' || k === 'squashY') ? 1.12 : 1.05
         );
       }
 
@@ -809,24 +858,53 @@ void main(){ gl_FragColor = texture2D(uTex, vUv); }`;
             dy += cos(t * 2.0 - v * 5.6) * 0.005 * hairV * hairEdge;
           }
 
+          // Seamless gentle right-hand & wrist pivot wave in mesh (ZERO broken cuff seam!)
+          if (rz.handPivot) {
+            const hp = rz.handPivot;
+            const armW = smoothstep(0.685, 0.735, u) * smoothstep(0.325, 0.255, v) * smoothstep(0.185, 0.215, v);
+            if (armW > 0.004) {
+              const rx = u - hp.px;
+              const ry = (v - hp.py) * (1063 / 593);
+              const ang = -p.hand * 0.135 * armW;
+              const ca = cos(ang), sa = sin(ang);
+              dx += (rx * (ca - 1) - ry * sa);
+              dy += (rx * sa + ry * (ca - 1)) * (593 / 1063);
+            }
+          }
+
           // Flowing dress/skirt curtsy flare & gentle ocean breeze
           const skirtV = smoothstep(rz.skirtY0, rz.skirtY0 + 0.09, v) * (1 - smoothstep(rz.skirtY1 - 0.05, rz.skirtY1 + 0.04, v));
           if (skirtV > 0.008) {
-            dx += (u - 0.5) * p.skirt * 0.075 * skirtV + p.skirt * 0.020 * sin(t * 3.1) * skirtV;
-            dy -= abs(p.skirt) * 0.016 * skirtV * (0.4 + hairEdge * 0.6);
+            dx += (u - 0.5) * p.skirt * 0.052 * skirtV + p.skirt * 0.012 * sin(t * 2.8) * skirtV;
+            dy -= abs(p.skirt) * 0.010 * skirtV * (0.4 + hairEdge * 0.6);
           }
 
-          // Seamless continuous whale-tail wag in mesh (ZERO cut, ZERO gap, ZERO seam!)
-          if (rz.tailMesh) {
-            const tailU = smoothstep(rz.tailX0 - 0.03, rz.tailX0 + 0.13, u);
-            const tailV = smoothstep(rz.tailY0 - 0.04, rz.tailY0 + 0.08, v) * (1 - smoothstep(rz.tailY1 - 0.05, rz.tailY1 + 0.04, v));
-            if (tailV * tailU > 0.004) {
-              // Extra upward-curling whip towards the upper tail fluke (v near tailY0) while skirt root stays anchored!
-              const tipBoost = 1 + 0.85 * (1 - smoothstep(rz.tailY0, rz.tailY1, v));
-              const tw = tailV * tailU * tipBoost;
-              const phase = sin(t * 2.8 - (rz.tailY1 - v) * 6.0) * 0.006;
-              dy += (p.tail * 0.040 + phase) * tw;
-              dx += (p.tail * 0.022 + phase * 0.6) * tw;
+          // Seamless natural whale-tail pendulum rotation (anchored cleanly inside skirt hip!)
+          if (rz.tailMesh && rz.chibiTail) {
+            const tailV = smoothstep(rz.tailY0, rz.tailY0 + 0.06, v) * (1 - smoothstep(rz.tailY1 - 0.04, rz.tailY1 + 0.04, v));
+            const tailU = smoothstep(rz.tailX0 - 0.03, rz.tailX0 + 0.09, u);
+            if (tailV * tailU > 0.005) {
+              const tw = tailV * tailU;
+              dy += p.tail * 0.044 * tw;
+              dx += p.tail * 0.020 * tw;
+            }
+          } else if (rz.tailMesh && rz.tailPivot) {
+            const tp = rz.tailPivot;
+            // Strictly isolate tail region: avoid apron ruffle on left & bottom skirt hem!
+            const tailU = smoothstep(0.745, 0.805, u);
+            const tailV = smoothstep(0.43, 0.48, v) * (1 - smoothstep(0.70, 0.755, v));
+            // Do NOT bend the lower skirt border right beside x=440..470 at y=670..760
+            const skirtGuard = 1 - (1 - smoothstep(0.765, 0.825, u)) * smoothstep(0.615, 0.675, v);
+            const tw = tailU * tailV * skirtGuard;
+            if (tw > 0.004) {
+              // True smooth rigid-soft rotation around hip pivot (no diagonal tearing!)
+              const rx = u - tp.px;
+              const ry = (v - tp.py) * (1063 / 593);
+              const tipPhase = sin(t * 2.4 - (0.72 - v) * 4.5) * 0.024;
+              const ang = (p.tail * 0.088 + tipPhase) * tw;
+              const ca = cos(ang), sa = sin(ang);
+              dx += (rx * (ca - 1) - ry * sa);
+              dy += (rx * sa + ry * (ca - 1)) * (593 / 1063);
             }
           }
 
@@ -1173,10 +1251,10 @@ void main(){
   }
 
   /* --------------------------------------------------------------------------
-     5. 卡片鼠标光晕追踪 + 终端增强 + 滚动渐显
+     5. 卡片鼠标光晕追踪 + 终端增强 + 顶部阅读进度条 + 磁吸 CTA + 滚动渐显
      -------------------------------------------------------------------------- */
   function wireCardSpotlights() {
-    const cards = document.querySelectorAll('.card, .panel, .arch-node, .metric, #runtime-board, .board');
+    const cards = document.querySelectorAll('.card, .panel, .arch-node, .metric, #runtime-board, .board, .sub-card');
     for (const el of cards) {
       el.classList.add('oak-glow-card');
       el.addEventListener('pointermove', (e) => {
@@ -1188,6 +1266,72 @@ void main(){
     }
     const runtime = document.getElementById('runtime-board');
     if (runtime) runtime.classList.add('oak-term-pro');
+
+    // Top luminous scroll progress beam
+    if (!document.querySelector('.oak-scroll-bar')) {
+      const bar = add(document.body, 'div', 'oak-scroll-bar');
+      bar.setAttribute('aria-hidden', 'true');
+      const syncScroll = () => {
+        const doc = document.documentElement;
+        const maxS = max(1, doc.scrollHeight - window.innerHeight);
+        bar.style.transform = `scaleX(${clamp((window.scrollY || 0) / maxS, 0, 1).toFixed(4)})`;
+      };
+      window.addEventListener('scroll', syncScroll, { passive: true });
+      window.addEventListener('resize', syncScroll, { passive: true });
+      syncScroll();
+    }
+
+    // Subtle magnetic pull on primary hero CTAs
+    if (!motionMQ.matches) {
+      for (const btn of document.querySelectorAll('#hero .cta, #login button')) {
+        btn.addEventListener('pointermove', (e) => {
+          if (e.pointerType === 'touch') return;
+          const r = btn.getBoundingClientRect();
+          const ox = clamp(((e.clientX - r.left) / max(1, r.width) - 0.5) * 9, -5, 5);
+          const oy = clamp(((e.clientY - r.top) / max(1, r.height) - 0.5) * 7, -4, 4);
+          btn.style.transform = `translate(${ox.toFixed(1)}px, ${(oy - 2).toFixed(1)}px)`;
+        }, { passive: true });
+        btn.addEventListener('pointerleave', () => { btn.style.transform = ''; });
+      }
+
+      // Staggered scroll-reveal entrance for lower sections/cards
+      const reveals = Array.from(document.querySelectorAll('main > section, .card, .sub-card, .board'))
+        .filter((el) => !el.closest('#hero') && !el.closest('#login-panel'));
+      if (reveals.length && 'IntersectionObserver' in window) {
+        const revIo = new IntersectionObserver((entries) => {
+          for (const en of entries) {
+            if (en.isIntersecting) {
+              en.target.classList.add('oak-revealed');
+              revIo.unobserve(en.target);
+            }
+          }
+        }, { threshold: 0.06, rootMargin: '0px 0px -30px 0px' });
+        for (const el of reveals) {
+          const r = el.getBoundingClientRect();
+          if (r.top < window.innerHeight * 0.96) el.classList.add('oak-revealed');
+          else { el.classList.add('oak-reveal'); revIo.observe(el); }
+        }
+      }
+
+      // Live glowing cursor trail dot (desktop only)
+      if (!document.querySelector('.oak-cursor-glow')) {
+        const orb = add(document.body, 'div', 'oak-cursor-glow');
+        orb.setAttribute('aria-hidden', 'true');
+        let ox = -300, oy = -300;
+        const tickOrb = () => {
+          if (pointer.inside) {
+            ox = lerp(ox, pointer.x, 0.16);
+            oy = lerp(oy, pointer.y, 0.16);
+            orb.style.transform = `translate3d(${(ox - 110).toFixed(1)}px, ${(oy - 110).toFixed(1)}px, 0)`;
+            orb.style.opacity = '1';
+          } else {
+            orb.style.opacity = '0';
+          }
+          requestAnimationFrame(tickOrb);
+        };
+        requestAnimationFrame(tickOrb);
+      }
+    }
   }
 
   function mountActor(host, type) {
