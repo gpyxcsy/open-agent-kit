@@ -767,8 +767,11 @@ def create_app(store=None, service=None, *, admin_token=None, gateway_token=None
 
     @api.post('/api/retention/prune', dependencies=admin)
     def prune(scope: MemoryPruneRequest):
-        return service.run_retention_prune(Principal(scope.user_id, scope.user_id), zone=scope.zone,
-                                           min_score=scope.min_score, max_items=scope.max_items)
+        result = service.run_retention_prune(Principal(scope.user_id, scope.user_id), zone=scope.zone,
+                                             min_score=scope.min_score, max_items=scope.max_items)
+        if isinstance(scope.user_id, str) and scope.user_id.startswith('group-'):
+            _sync_qq_pins_for_group(scope.user_id)
+        return result
 
     @api.post('/api/memory/archive-now', dependencies=admin)
     def archive_now(body: MemoryArchiveRequest):
@@ -807,6 +810,8 @@ def create_app(store=None, service=None, *, admin_token=None, gateway_token=None
             max_items=policy['mem_max_items_per_zone'] if body.max_items is None else body.max_items,
             min_score=policy['mem_prune_min_score'] if body.min_score is None else body.min_score,
         )
+        if isinstance(user_id, str) and user_id.startswith('group-'):
+            _sync_qq_pins_for_group(user_id)
         return JSONResponse({**result, 'archive_count': retention.archive.count_items(user_id),
                              'kb_epoch': store.get_config()['kb_epoch']}, headers=_NO_STORE)
 
@@ -1150,6 +1155,7 @@ def create_app(store=None, service=None, *, admin_token=None, gateway_token=None
                     result['failed'].append({'memory_id': mid, 'reason': 'ambiguous_id' if items else 'not_found'})
         else:
             targets = candidates
+        touched_groups = set()
         for item in targets:
             mid = item.memory_id
             try:
@@ -1160,6 +1166,8 @@ def create_app(store=None, service=None, *, admin_token=None, gateway_token=None
                     removed = service.memory.delete_ids(item.user_id, [mid])
                     if removed:
                         result['deleted'].extend(removed)
+                        if isinstance(item.user_id, str) and item.user_id.startswith('group-'):
+                            touched_groups.add(item.user_id)
                     else:
                         result['failed'].append({'memory_id': mid, 'reason': 'not_found'})
                 else:
@@ -1171,11 +1179,15 @@ def create_app(store=None, service=None, *, admin_token=None, gateway_token=None
                     saved = service.memory.update_item(item.user_id, mid, **changes)
                     if saved is not None:
                         result['updated'].append(mid)
+                        if 'is_pinned' in changes and isinstance(item.user_id, str) and item.user_id.startswith('group-'):
+                            touched_groups.add(item.user_id)
                     else:
                         result['failed'].append({'memory_id': mid, 'reason': 'not_found'})
             except Exception:
                 _LOG.warning('Failed to apply memory batch action %s to %s', body.action, mid, exc_info=True)
                 result['failed'].append({'memory_id': mid, 'reason': 'operation_failed'})
+        for group_uid in sorted(touched_groups):
+            _sync_qq_pins_for_group(group_uid)
         if any(result[key] for key in ('updated', 'deleted', 'promoted')):
             store.increment_epoch()
         return result
@@ -1308,6 +1320,18 @@ def create_app(store=None, service=None, *, admin_token=None, gateway_token=None
         store.increment_epoch()
         return memory_payload([saved])[0]
 
+    def _sync_qq_pins_for_group(user_id: str):
+        """Reconcile one group's oak-qq pinned_rules shadow table with the authoritative hot store."""
+        if not (isinstance(user_id, str) and user_id.startswith('group-')):
+            return
+        chat_id = f'group:{user_id[6:]}'
+        try:
+            items = service.memory.list_items(user_id, 'group')
+            valid_ids = [item.memory_id for item in items if item.is_pinned]
+            channel_console_call('sync-pins', {'chatId': chat_id, 'ruleIds': valid_ids}, channel='qq')
+        except Exception:
+            _LOG.warning('Failed to sync oak-qq pinned_rules for %s', user_id, exc_info=True)
+
     def _sync_qq_pin_change(user_id: str, memory_id: str, *, deleted: bool = False, is_pinned: bool | None = None):
         """Keep oak-qq's local pinned_rules shadow table in sync with the authoritative hot store."""
         if not (isinstance(user_id, str) and user_id.startswith('group-')):
@@ -1317,13 +1341,9 @@ def create_app(store=None, service=None, *, admin_token=None, gateway_token=None
             if deleted or is_pinned is False:
                 channel_console_call('delete-pin', {'chatId': chat_id, 'ruleId': memory_id}, channel='qq')
             else:
-                items = service.memory.list_items(user_id, 'group')
-                valid_ids = [item.memory_id for item in items if item.is_pinned]
-                channel_console_call('sync-pins', {'chatId': chat_id, 'ruleIds': valid_ids}, channel='qq')
+                _sync_qq_pins_for_group(user_id)
         except Exception:
-            # Do not fail the hot-store mutation if oak-qq is momentarily offline;
-            # the next overview/refresh reconcile will clean any stale shadow rows.
-            pass
+            _LOG.warning('Failed to sync oak-qq pinned_rules change for %s/%s', user_id, memory_id, exc_info=True)
 
     def _reconcile_qq_pins_in_overview(payload: dict) -> dict:
         pins = payload.get('pins')
