@@ -468,6 +468,8 @@ export async function startOakQQ({ socketPath, adminSocketPath, adminGid = proce
             return { settings: publicSettings() };
           }
           case 'extract': return control.extract(args.chatId);
+          case 'delete-pin': return control.deletePin(args.chatId, args.ruleId);
+          case 'sync-pins': return control.syncPins(args.chatId, args.ruleIds);
           case 'forget': if (args.confirm !== true) throw new Error('Confirmation required'); break;
           case 'chats': case 'read': case 'compress': break;
           default: throw new Error('Unsupported console operation');

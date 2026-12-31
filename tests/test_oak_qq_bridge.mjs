@@ -338,7 +338,13 @@ test('QQ adapter preserves behavior over a separate OAK process boundary without
   assert.deepEqual(overview.profiles, [{ chat_id: group.chatId, speaker_name: '学生', content: '[人物画像] 学生(10002) 喜欢数学' }]);
   assert.doesNotMatch(JSON.stringify(overview), /synthetic-test-token|mcpToken|mcpUrl|dbPath|测试提炼事实/);
   assert.match(await host.commands.get('记住').run('群里测试规则', group), /已深度/);
-  assert.deepEqual((await call('overview')).pins, [{ chat_id: group.chatId, content: '群里测试规则' }]);
+  assert.deepEqual((await call('overview')).pins, [{ chat_id: group.chatId, rule_id: 'test-memory', content: '群里测试规则' }]);
+  assert.deepEqual(await call('delete-pin', { chatId: group.chatId, ruleId: 'test-memory' }), { ok: true, deleted: 1 });
+  assert.deepEqual((await call('overview')).pins, []);
+  // Re-record and verify sync-pins removes stale shadow rows
+  assert.match(await host.commands.get('记住').run('群里测试规则', group), /已深度/);
+  assert.deepEqual(await call('sync-pins', { chatId: group.chatId, ruleIds: [] }), { ok: true, deleted: 1, remaining: 0 });
+  assert.deepEqual((await call('overview')).pins, []);
   const initial = await call('persona');
   assert.equal(initial.text, '独立 OAK 人设');
   const saves = await Promise.all(['新版人设', '另一新版'].map((text) => call('save-persona', { text, version: initial.version })));

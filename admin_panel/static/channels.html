@@ -964,7 +964,33 @@ async function refresh() {
     $('queues').append(tr);
   }
   renderSettings(data.settings || {});
-  $('pins').replaceChildren(...(data.pins?.length ? data.pins.map(r => el('div', `${r.chat_id} · ${r.content}`, 'list-item')) : [el('p', '暂无置顶规则', 'brand-sub')]));
+  $('pins').replaceChildren(...(data.pins?.length ? data.pins.map(r => {
+    const row = el('div', '', 'list-item');
+    row.style.display = 'flex';
+    row.style.alignItems = 'center';
+    row.style.justifyContent = 'space-between';
+    row.style.gap = '10px';
+    row.append(el('span', `${r.chat_id} · ${r.content}`));
+    if (r.rule_id && selectedChannel === 'qq') {
+      const del = el('button', '删除', 'sm danger');
+      del.style.flex = 'none';
+      del.onclick = e => run(e, async () => {
+        if (!confirm(`确定删除这条置顶规则？\n${r.chat_id} · ${r.content}`)) return;
+        await call('delete-pin', { chatId: r.chat_id, ruleId: r.rule_id });
+        const ownerId = r.chat_id.startsWith('group:') ? `group-${r.chat_id.slice(6)}` : '';
+        if (ownerId) {
+          await fetch(`/api/memory/${encodeURIComponent(r.rule_id)}?user_id=${encodeURIComponent(ownerId)}`, {
+            method: 'DELETE',
+            headers: credential ? { Authorization: `Bearer ${credential}` } : {},
+          }).catch(() => {});
+        }
+        await refresh();
+        msg('已删除置顶规则并同步清理缓存');
+      });
+      row.append(del);
+    }
+    return row;
+  }) : [el('p', '暂无置顶规则', 'brand-sub')]));
   const chats = await call('chats');
   if (revision !== refreshRevision || currentChannel !== selectedChannel) return;
   const prev = $('history-chat').value;

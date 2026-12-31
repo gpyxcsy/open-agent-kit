@@ -562,7 +562,10 @@ def create_app(store=None, service=None, *, admin_token=None, gateway_token=None
         arguments.pop('channel', None)
         if 'lines' in arguments:
             arguments['lines'] = int(arguments['lines'])
-        return JSONResponse(channel_console_call(operation, arguments, channel=channel), headers=_NO_STORE)
+        payload = channel_console_call(operation, arguments, channel=channel)
+        if operation == 'overview' and channel == 'qq' and isinstance(payload, dict):
+            payload = _reconcile_qq_pins_in_overview(payload)
+        return JSONResponse(payload, headers=_NO_STORE)
 
     @api.post('/api/internal/extract-memories')
     def internal_extract_memories(body: dict, request: Request):
@@ -1305,6 +1308,62 @@ def create_app(store=None, service=None, *, admin_token=None, gateway_token=None
         store.increment_epoch()
         return memory_payload([saved])[0]
 
+    def _sync_qq_pin_change(user_id: str, memory_id: str, *, deleted: bool = False, is_pinned: bool | None = None):
+        """Keep oak-qq's local pinned_rules shadow table in sync with the authoritative hot store."""
+        if not (isinstance(user_id, str) and user_id.startswith('group-')):
+            return
+        chat_id = f'group:{user_id[6:]}'
+        try:
+            if deleted or is_pinned is False:
+                channel_console_call('delete-pin', {'chatId': chat_id, 'ruleId': memory_id}, channel='qq')
+            else:
+                items = service.memory.list_items(user_id, 'group')
+                valid_ids = [item.memory_id for item in items if item.is_pinned]
+                channel_console_call('sync-pins', {'chatId': chat_id, 'ruleIds': valid_ids}, channel='qq')
+        except Exception:
+            # Do not fail the hot-store mutation if oak-qq is momentarily offline;
+            # the next overview/refresh reconcile will clean any stale shadow rows.
+            pass
+
+    def _reconcile_qq_pins_in_overview(payload: dict) -> dict:
+        pins = payload.get('pins')
+        if not isinstance(pins, list) or not pins:
+            return payload
+        group_ids = {
+            f'group-{p["chat_id"][6:]}'
+            for p in pins
+            if isinstance(p, dict) and isinstance(p.get('chat_id'), str) and p['chat_id'].startswith('group:')
+        }
+        valid_by_chat: dict[str, set[str]] = {}
+        for uid in group_ids:
+            try:
+                items = service.memory.list_items(uid, 'group')
+                valid_by_chat[f'group:{uid[6:]}'] = {item.memory_id for item in items if item.is_pinned}
+            except Exception:
+                return payload
+        kept = []
+        stale_by_chat: dict[str, list[str]] = {}
+        for p in pins:
+            chat_id = p.get('chat_id') if isinstance(p, dict) else None
+            rule_id = p.get('rule_id') if isinstance(p, dict) else None
+            if chat_id in valid_by_chat and rule_id:
+                if rule_id in valid_by_chat[chat_id]:
+                    kept.append(p)
+                else:
+                    stale_by_chat.setdefault(chat_id, []).append(rule_id)
+            else:
+                kept.append(p)
+        if stale_by_chat:
+            for chat_id, ids in stale_by_chat.items():
+                try:
+                    channel_console_call('sync-pins', {'chatId': chat_id, 'ruleIds': sorted(valid_by_chat[chat_id])}, channel='qq')
+                except Exception:
+                    pass
+            payload = dict(payload)
+            payload['pins'] = kept
+            payload['pins_pruned'] = sum(len(v) for v in stale_by_chat.values())
+        return payload
+
     @api.put('/api/memory/{memory_id}', dependencies=admin)
     def update_memory(memory_id: str, user_id: str, body: MemoryUpdate):
         changes = body.model_dump(exclude_unset=True)
@@ -1335,6 +1394,8 @@ def create_app(store=None, service=None, *, admin_token=None, gateway_token=None
                 item = service.memory.update_item(user_id, memory_id, stability_days=policy['mem_max_stability_days'])
         finally:
             store.increment_epoch()
+        if 'is_pinned' in changes:
+            _sync_qq_pin_change(user_id, memory_id, is_pinned=bool(item.is_pinned))
         return memory_payload([item])[0]
 
     @api.delete('/api/memory/{memory_id}', dependencies=admin)
@@ -1342,6 +1403,7 @@ def create_app(store=None, service=None, *, admin_token=None, gateway_token=None
         deleted = service.memory.delete_ids(user_id, [memory_id])
         if deleted:
             store.increment_epoch()
+        _sync_qq_pin_change(user_id, memory_id, deleted=True)
         return {'deleted': deleted}
 
     @api.get('/api/archive', dependencies=admin)

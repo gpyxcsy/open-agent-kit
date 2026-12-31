@@ -772,8 +772,10 @@ class OakContextExtractor {
       this.hasFact = db.prepare('SELECT 1 FROM stored_facts WHERE identity = ? AND content_key = ?');
       this.insertFact = db.prepare('INSERT OR IGNORE INTO stored_facts(identity, content_key, created_at) VALUES (?, ?, ?)');
       this.selectPins = db.prepare(`
-        SELECT content FROM pinned_rules WHERE chat_id = ? ORDER BY updated_at DESC, rule_id LIMIT ?
+        SELECT rule_id, content FROM pinned_rules WHERE chat_id = ? ORDER BY updated_at DESC, rule_id LIMIT ?
       `);
+      this.deletePin = db.prepare('DELETE FROM pinned_rules WHERE chat_id = ? AND rule_id = ?');
+      this.deletePinByRuleId = db.prepare('DELETE FROM pinned_rules WHERE rule_id = ?');
       this.upsertPin = db.prepare(`
         INSERT INTO pinned_rules(chat_id, rule_id, content, updated_at) VALUES (?, ?, ?, ?)
         ON CONFLICT(chat_id, rule_id) DO UPDATE SET content = excluded.content, updated_at = excluded.updated_at
@@ -878,6 +880,14 @@ class OakContextExtractor {
     if (!this.isActive() || extractionUnsafe(content) || PROFILE_TAG.test(content.trim().normalize('NFKC'))) return;
     const ruleId = identifier(memoryId) || factFingerprint(content, 'owner-rule', true);
     this.upsertPin.run(chatId, ruleId, content, Date.now());
+  }
+
+  removePin(chatId, ruleId) {
+    if (!this.isActive()) return 0;
+    const rid = identifier(ruleId);
+    if (!rid) return 0;
+    if (chatId) return Number(this.deletePin.run(chatId, rid).changes || 0);
+    return Number(this.deletePinByRuleId.run(rid).changes || 0);
   }
 
   readPins(chatId) {
@@ -1909,7 +1919,7 @@ export default {
             FROM offsets o ORDER BY last_msg_at DESC, chat_id LIMIT 500`).all(),
           profiles: db.prepare(`SELECT chat_id, speaker_name, substr(content,1,1600) AS content FROM person_profiles
             ORDER BY updated_at DESC, chat_id, speaker_key LIMIT 60`).all(),
-          pins: db.prepare(`SELECT chat_id, substr(content,1,1600) AS content FROM pinned_rules
+          pins: db.prepare(`SELECT chat_id, rule_id, substr(content,1,1600) AS content FROM pinned_rules
             ORDER BY updated_at DESC, chat_id, rule_id LIMIT 60`).all(),
           states: Object.fromEntries([...state].slice(-500).map(([key, row]) => [key, {
             mode: get(key).mode, directiveCount: row.directives.length,
@@ -1922,6 +1932,26 @@ export default {
       extract(chatId) {
         if (typeof chatId !== 'string' || !extractor.scope(chatId)) throw new Error('Invalid extraction scope');
         return extractor.run(chatId);
+      },
+      deletePin(chatId, ruleId) {
+        const targetChat = typeof chatId === 'string' && chatId.trim() ? chatId.trim() : '';
+        if (targetChat && !extractor.scope(targetChat)) throw new Error('Invalid pin chatId');
+        const deleted = extractor.removePin(targetChat, ruleId);
+        return { ok: true, deleted };
+      },
+      syncPins(chatId, ruleIds) {
+        const targetChat = typeof chatId === 'string' && chatId.trim() ? chatId.trim() : '';
+        if (!targetChat || !extractor.scope(targetChat)) throw new Error('Invalid pin chatId');
+        if (!Array.isArray(ruleIds)) throw new Error('Invalid ruleIds');
+        const validIds = new Set(ruleIds.map((id) => identifier(id)).filter(Boolean));
+        const rows = extractor.db.prepare('SELECT rule_id FROM pinned_rules WHERE chat_id = ?').all(targetChat);
+        let deleted = 0;
+        for (const row of rows) {
+          if (!validIds.has(row.rule_id)) {
+            deleted += extractor.removePin(targetChat, row.rule_id);
+          }
+        }
+        return { ok: true, deleted, remaining: rows.length - deleted };
       },
     };
   },
