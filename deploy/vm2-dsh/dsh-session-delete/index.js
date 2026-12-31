@@ -113,8 +113,44 @@ async function removeFromWorkspaceRegistry(ctx, sessionId) {
         }
       }
     }
+    // Wait briefly for workspaceRegistry's internal write queue, then ensure archive list is clean
+    if (ws.archivedSessionIds?.includes?.(sessionId) && typeof ws.unarchiveSession === 'function') {
+      await ws.unarchiveSession(sessionId).catch(() => {});
+    }
   } catch (err) {
     ctx.logger?.warn?.(`[dsh-session-delete] workspaceRegistry cleanup warning: ${err?.message || err}`);
+  }
+}
+
+async function removeFromAurabotSessions(dshHome, sessionId) {
+  const path = resolve(dshHome, 'plugins-data', 'aurabot', 'sessions.json');
+  if (!existsSync(path)) return false;
+  try {
+    const raw = await readFile(path, 'utf8');
+    const data = JSON.parse(raw);
+    const chats = data?.chats;
+    if (!chats || typeof chats !== 'object') return false;
+    let changed = false;
+    for (const [chatId, entry] of Object.entries(chats)) {
+      if (!entry || typeof entry !== 'object') continue;
+      if (entry.sessionId === sessionId) {
+        delete chats[chatId];
+        changed = true;
+        continue;
+      }
+      if (entry.sessions && typeof entry.sessions === 'object') {
+        for (const [mode, sid] of Object.entries(entry.sessions)) {
+          if (sid === sessionId) {
+            delete entry.sessions[mode];
+            changed = true;
+          }
+        }
+      }
+    }
+    if (changed) await atomicWriteJson(path, data);
+    return changed;
+  } catch {
+    return false;
   }
 }
 
@@ -126,13 +162,7 @@ async function removeFromLiveServices(ctx, sessionId) {
     }
   } catch {}
 
-  // 2) Archive first so admission gates block any late wakes
-  const ws = ctx.get?.('workspaceRegistry');
-  if (ws && typeof ws.archiveSession === 'function') {
-    await ws.archiveSession(sessionId, { stopActivity: true }).catch(() => {});
-  }
-
-  // 3) Cancel running agent if still attached
+  // 2) Cancel running agent if still attached (do NOT leave session archived in workspace!)
   const agents = ctx.get?.('agents');
   if (agents && typeof agents.get === 'function') {
     const agent = agents.get(sessionId);
@@ -145,7 +175,7 @@ async function removeFromLiveServices(ctx, sessionId) {
     }
   }
 
-  // 4) Clear from live session store & emit disposal so UI updates immediately
+  // 3) Dispose live session handle through store/registry if available, then notify listeners
   const sessions = ctx.get?.('sessions');
   const liveSession = sessions?.get?.(sessionId);
   if (liveSession) {
@@ -199,6 +229,9 @@ export async function deleteSessionById(ctx, sessionId, dshHomeOverride) {
   // Clean workspace.json fallback in case registry didn't detach a stale id
   const wsJsonRes = await removeFromWorkspaceJson(workspaceJsonPath, sessionId).catch(() => ({ updated: false }));
 
+  // Clean aurabot sessions.json binding so deleted QQ chats don't point to a ghost sessionId
+  const aurabotUpdated = await removeFromAurabotSessions(dshHome, sessionId);
+
   // Clean SQLite sessionQuery index if present
   const sq = ctx.get?.('sessionQuery');
   if (sq && typeof sq.remove === 'function') {
@@ -211,6 +244,7 @@ export async function deleteSessionById(ctx, sessionId, dshHomeOverride) {
     sessionId,
     removedCount: removedPaths.length,
     workspaceUpdated: Boolean(wsJsonRes.updated),
+    aurabotUpdated,
   };
 }
 

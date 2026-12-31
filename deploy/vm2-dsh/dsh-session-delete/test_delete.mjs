@@ -14,15 +14,23 @@ try {
   const cacheFile = join(root, 'storages', 'session_projcache', 'sessions', `${sid}.json`);
   const rewindDir = join(root, 'rewind-snapshots', sid);
   const wsPath = join(root, 'storages', 'workspace.json');
+  const auraPath = join(root, 'plugins-data', 'aurabot', 'sessions.json');
 
   await mkdir(sDir, { recursive: true });
   await mkdir(kDir, { recursive: true });
   await mkdir(join(root, 'storages', 'session_projcache', 'sessions'), { recursive: true });
+  await mkdir(join(root, 'plugins-data', 'aurabot'), { recursive: true });
   await mkdir(rewindDir, { recursive: true });
   await writeFile(join(sDir, 'session.v4.jsonl.zstd'), 'fake');
   await writeFile(join(kDir, 'session.v4.jsonl.zstd'), 'keep');
   await writeFile(cacheFile, '{}');
   await writeFile(join(rewindDir, 'meta.json'), '{}');
+  await writeFile(auraPath, JSON.stringify({
+    chats: {
+      'private:123': { sessionId: sid, sessions: { live: sid }, title: 'QQ · test' },
+      'group:456': { sessionId: keepSid, sessions: { live: keepSid }, title: 'QQ · keep' },
+    },
+  }));
   await writeFile(wsPath, JSON.stringify({
     unit: 'workspace',
     global: { initialized: true, workspaceIds: ['w1'], archivedSessionIds: [sid, keepSid], pinnedSessionIds: [sid] },
@@ -59,6 +67,10 @@ try {
   assert.deepEqual(wsAfter.global.archivedSessionIds, [keepSid]);
   assert.deepEqual(wsAfter.global.pinnedSessionIds, []);
   assert.deepEqual(wsAfter.tables.workspaces.w1.sessionIds, [keepSid]);
+  assert.equal(res.aurabotUpdated, true);
+  const auraAfter = JSON.parse(await readFile(auraPath, 'utf8'));
+  assert.equal(auraAfter.chats['private:123'], undefined);
+  assert.equal(auraAfter.chats['group:456'].sessionId, keepSid);
   assert.ok(events.some(([ev, id]) => ev === 'api-session/removed' && id === sid));
   assert.ok(events.some(([ev, id]) => ev === 'workspace/session-stop' && id === sid));
   console.log('TEST PASSED: deleteSessionById');

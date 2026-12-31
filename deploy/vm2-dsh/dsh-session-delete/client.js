@@ -58,7 +58,6 @@ window.__ModuleLoader__.load({
           throw new Error((data && data.message) || t('menu.failure'));
         }
         // Refresh client session list and clear selection if currently open
-        const uiWs = ctx.get('uiWorkspace');
         const sessions = ctx.get('sessions');
         try {
           if (sessions && typeof sessions.handleSessionRemoved === 'function') {
@@ -68,13 +67,8 @@ window.__ModuleLoader__.load({
             await sessions.refresh();
           }
         } catch {}
-        try {
-          // If the deleted session was archived/active, fall back gracefully
-          const list = sessions?.list?.getSnapshot?.();
-          if (list && list.byId && list.byId[sessionId] && uiWs && typeof uiWs.archiveSession === 'function') {
-            await uiWs.archiveSession(sessionId, { stopActivity: true }).catch(() => {});
-          }
-        } catch {}
+        // NOTE: Do NOT re-archive the deleted session here! Re-archiving keeps its
+        // grayed-out ghost entry visible in the sidebar after its disk files are gone.
         ctx.contextMenus.notify(t('toast.deleted'), true);
       };
 
