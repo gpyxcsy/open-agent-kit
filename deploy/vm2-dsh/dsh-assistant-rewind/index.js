@@ -1,4 +1,4 @@
-import { createUserMessage } from '@deepseek-ai/dsh-llm';
+import { randomUUID } from 'node:crypto';
 
 export const inject = ['connection'];
 
@@ -174,7 +174,13 @@ export function apply(ctx) {
 
           // Append standard dsh-rewind marker using surfaceOp replace so both model context
           // AND conversation UI roll back immediately (append-only, never corrupts log!).
-          const marker = createUserMessage({ content: MARKER_CONTENT, source: MARKER_SOURCE });
+          // Built without importing @deepseek-ai/dsh-llm so the plugin stays zero-dependency!
+          const marker = {
+            id: randomUUID(),
+            role: 'user',
+            content: MARKER_CONTENT.map((b) => ({ ...b })),
+            source: { ...MARKER_SOURCE },
+          };
           session.append('user/message', marker, {
             surfaceOp: {
               op: 'replace',
