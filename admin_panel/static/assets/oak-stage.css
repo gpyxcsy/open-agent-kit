@@ -58,7 +58,7 @@
 }
 
 .hero-stage {
-  min-height: 540px !important;
+  min-height: 580px !important;
   height: 100%;
   background: transparent !important;
   overflow: visible !important;
@@ -120,7 +120,6 @@
 .oak-stage-host {
   position: relative;
   overflow: visible;
-  perspective: 900px;
 }
 
 .oak-mascot-canvas,
@@ -137,8 +136,6 @@
   cursor: pointer;
   z-index: 2;
   touch-action: manipulation;
-  will-change: transform;
-  transform-style: preserve-3d;
   border-radius: 18px;
   outline: none;
 }
