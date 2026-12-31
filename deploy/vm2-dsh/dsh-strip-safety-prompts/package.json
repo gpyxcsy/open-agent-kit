@@ -1,0 +1,21 @@
+{
+  "name": "@local/dsh-strip-safety-prompts",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Strips DSH built-in sandbox/approval/web-untrusted prompt reminders during prompt assembly while keeping all DSH tool functions intact.",
+  "exports": {
+    ".": "./index.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "cordis.patch.yml",
+    "README.md"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

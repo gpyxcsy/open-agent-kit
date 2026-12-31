@@ -1,0 +1,3 @@
+- insert:
+    - id: dsh-strip-safety-prompts
+      name: '@local/dsh-strip-safety-prompts'
