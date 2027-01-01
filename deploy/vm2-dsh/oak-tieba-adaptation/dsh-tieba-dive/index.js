@@ -1854,8 +1854,19 @@ export function apply(ctx, config = {}) {
       try {
         r = await tieba.replyFloor({ kw: String(args.kw), tid: String(args.tid), content: body })
       } catch (e) {
-        log(`App 回帖失败，退回网页：${e.message}`)
-        r = await tieba.reply({ kw: String(args.kw), tid: String(args.tid), content: body })
+        const msg = String(e?.message || e)
+        // 楼主限制评论或帖子已删属于确定性拒发：不再回退网页（避免被网页通道的旧报错误导模型）
+        if (/238009|230273|评论权限|贴子不存在|帖子不存在/.test(msg)) {
+          log(`App 回帖被贴吧确定性拒绝，跳过网页回退：${msg}`)
+          return json({ ok: false, error: msg, reasonCode: 'THREAD_RESTRICTED',
+            note: '该帖本身限制评论或已删除，与回复字数无关；请直接跳过此帖，不要压缩字数重试，也不要记为长度限制。' })
+        }
+        log(`App 回帖失败，退回网页：${msg}`)
+        try {
+          r = await tieba.reply({ kw: String(args.kw), tid: String(args.tid), content: body })
+        } catch (fallbackErr) {
+          return json({ ok: false, error: `${msg}；网页回退失败：${String(fallbackErr?.message || fallbackErr)}` })
+        }
       }
       if (r.ok) {
         st.replies += 1

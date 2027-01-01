@@ -951,7 +951,7 @@ export async function sign(kw) {
 export async function reply({ kw, tid, content }) {
   const text = String(content || '').trim()
   if (text.length < 4) throw new Error('回复太短（至少 4 个字）')
-  if (text.length > 400) throw new Error('回复太长（先压到 400 字内）')
+  if (text.length > 1800) throw new Error('回复太长（先压到 1800 字内）')
   const bar = cachedFid(kw) ? { fid: cachedFid(kw) } : await listBar(kw)
   if (!bar.fid) throw new Error(`拿不到 ${kw} 的 fid（吧名对不对？）`)
   const t = await tbs()
