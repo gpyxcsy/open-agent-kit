@@ -10,7 +10,28 @@ const THREADS = new Set(['tieba_new_thread', 'tieba_post_thread']);
 const FOLLOW_UPS = new Set(['tieba_reply_sub', 'tieba_reply_mention']);
 const MEMORY = new Set(['ping', 'smart_rag_query', 'memory_recall', 'memory_remember', 'distill_and_promote']
   .map(name => 'mcp__oak_philosophy__' + name));
+const MEMORY_WRITES = new Set(['memory_remember', 'distill_and_promote'].map(name => 'mcp__oak_philosophy__' + name));
 export const chinaDate = (now = Date.now()) => new Date(now + 8 * 3600000).toISOString().slice(0, 10);
+
+// Hard gate: forbid writing posting errors, error codes, or self-inferred length caps/limits into tieba_forum memory.
+const MEMORY_FORBIDDEN_ERROR_CODE = /\b(?:238009|230273|STYLE_REJECTED|RATE_COOLDOWN|THREAD_RESTRICTED|SESSION_LOCKED|QUOTA_EXHAUSTED)\b|\bno\s*[:=：]\s*8009\b/iu;
+const MEMORY_FORBIDDEN_LIMIT_CLAIM = /(?:(?:限制|上限|门禁|压[缩至到]|控制[在到]|超过|不得超过|不超过|不能超过|长度[在为是]?|正文(?:长度)?[在为是]?)\s*[^\n。；;]{0,16}\d{2,4}\s*字|\d{2,4}\s*字\s*(?:以内|内限制|硬?上限|限制|门禁|截断)|(?:reply|回复|接口)\s*[^\n。；;]{0,20}(?:限制|上限)[^\n。；;]{0,16}\d{2,4}\s*字)/iu;
+const MEMORY_FORBIDDEN_LESSON = /(?:教训记录|观察[：:])[^\n]{0,120}(?:限制|上限|error|错误码|拒绝|风控|拦截|压缩|门禁)/iu;
+
+export function memoryWriteDenial(content) {
+  if (typeof content !== 'string' || !content.trim()) return '记忆内容必须是非空文本。';
+  const normalized = content.normalize('NFKC').replace(/[\u200b-\u200f\u202a-\u202e\u2060\ufeff]/gu, '');
+  if (MEMORY_FORBIDDEN_ERROR_CODE.test(normalized)) {
+    return '禁止将发帖错误码或拦截状态（如 238009、230273、DENIED/RATE_COOLDOWN/STYLE_REJECTED 等）作为教训写入 tieba_forum 长期记忆。';
+  }
+  if (MEMORY_FORBIDDEN_LIMIT_CLAIM.test(normalized)) {
+    return '禁止将推测的字数上限、长度门禁或接口限制写入 tieba_forum 长期记忆；字数与接口规则一律以实时工具返回为准。';
+  }
+  if (MEMORY_FORBIDDEN_LESSON.test(normalized)) {
+    return '禁止将发帖报错归因成“教训记录/接口观察”写入 tieba_forum 长期记忆；仅沉淀有价值的哲学讨论结论或吧友论点。';
+  }
+  return undefined;
+}
 // Compact guard list targeting genuine boilerplate/disclaimer tails without over-blocking normal Chinese reasoning.
 export const DEFENSIVE_PHRASES = Object.freeze([
   '但这并不代表', '这并不意味着', '不必然意味着', '不能一概而论',
@@ -221,7 +242,11 @@ export function createGuard({ home = process.env.DSH_HOME, now = () => Date.now(
     let sendAllowed = false;
     try { sendAllowed = allowSend(); } catch (error) { return '发送硬门禁策略不可用，拒绝发送：' + error.message; }
     const reason = denial(exec.name, exec.arguments, sendAllowed);
-    if (reason || (!REPLIES.has(exec.name) && !THREADS.has(exec.name))) return reason;
+    if (reason) return reason;
+    if (MEMORY_WRITES.has(exec.name)) {
+      return memoryWriteDenial(exec.arguments?.content);
+    }
+    if (!REPLIES.has(exec.name) && !THREADS.has(exec.name)) return undefined;
     try {
       const input = exec.arguments || {};
       const cfg = JSON.parse(fs.readFileSync(path.join(dir, 'config.json'), 'utf8'));

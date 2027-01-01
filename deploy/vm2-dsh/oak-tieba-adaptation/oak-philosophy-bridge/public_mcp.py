@@ -7,11 +7,40 @@ Connection is lazy: starting this stdio adapter never connects to port 8075.
 import hashlib
 import json
 import os
+import re
 import sys
+import unicodedata
 import urllib.request
 
 URL = os.environ.get('OAK_TIEBA_MCP_URL', 'http://127.0.0.1:8075/mcp')
 MAX_BYTES = 512 * 1024
+
+_FORBIDDEN_ERROR_CODE = re.compile(
+    r'\b(?:238009|230273|STYLE_REJECTED|RATE_COOLDOWN|THREAD_RESTRICTED|SESSION_LOCKED|QUOTA_EXHAUSTED)\b|\bno\s*[:=：]\s*8009\b',
+    re.IGNORECASE,
+)
+_FORBIDDEN_LIMIT_CLAIM = re.compile(
+    r'(?:(?:限制|上限|门禁|压[缩至到]|控制[在到]|超过|不得超过|不超过|不能超过|长度[在为是]?|正文(?:长度)?[在为是]?)\s*[^\n。；;]{0,16}\d{2,4}\s*字'
+    r'|\d{2,4}\s*字\s*(?:以内|内限制|硬?上限|限制|门禁|截断)'
+    r'|(?:reply|回复|接口)\s*[^\n。；;]{0,20}(?:限制|上限)[^\n。；;]{0,16}\d{2,4}\s*字)',
+    re.IGNORECASE,
+)
+_FORBIDDEN_LESSON = re.compile(
+    r'(?:教训记录|观察[：:])[^\n]{0,120}(?:限制|上限|error|错误码|拒绝|风控|拦截|压缩|门禁)',
+    re.IGNORECASE,
+)
+
+
+def memory_write_denial(content):
+    text = unicodedata.normalize('NFKC', content)
+    text = re.sub(r'[\u200b-\u200f\u202a-\u202e\u2060\ufeff]', '', text)
+    if _FORBIDDEN_ERROR_CODE.search(text):
+        return 'Rejected: do not persist Tieba error codes or denial states in tieba_forum memory.'
+    if _FORBIDDEN_LIMIT_CLAIM.search(text):
+        return 'Rejected: do not persist inferred character/length limits in tieba_forum memory; rely on live tool responses.'
+    if _FORBIDDEN_LESSON.search(text):
+        return 'Rejected: do not persist error-attribution lessons in tieba_forum memory.'
+    return None
 
 
 def schema(name, description, properties, required=()):
@@ -81,6 +110,10 @@ def call(name, args):
         if 'enum' in field and value not in field['enum']:
             raise ValueError('invalid_zone')
     upstream = dict(args)
+    if name in ('memory_remember', 'distill_and_promote'):
+        denied = memory_write_denial(args['content'])
+        if denied:
+            return {'isError': True, 'content': [{'type': 'text', 'text': denied}]}
     if name == 'smart_rag_query':
         upstream.update(session_id='tieba-forum-' + hashlib.sha256(args['query'].encode()).hexdigest()[:24], force=True)
     # No requested_user_id: the isolated :8075 proxy inserts its fixed identity.

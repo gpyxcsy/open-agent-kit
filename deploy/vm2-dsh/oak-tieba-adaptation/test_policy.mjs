@@ -654,3 +654,15 @@ test('memory endpoints reject remote hosts, credentials, paths and normalized al
     assert.equal(eventBridge(undefined, url).listeners.size, 0, url);
   }
 });
+
+test('memory_remember and distill_and_promote reject error codes, length limit claims, and error-attribution lessons', () => {
+  const g = setup();
+  for (const tool of ['mcp__oak_philosophy__memory_remember', 'mcp__oak_philosophy__distill_and_promote']) {
+    assert.match(g.preflight({ name: tool, arguments: { content: '尝试回复被 error 238009 (no: 8009) 拒绝' } }), /错误码/);
+    assert.match(g.preflight({ name: tool, arguments: { content: '观察：本吧 reply 接口实际限制正文长度在 400 字内' } }), /字数上限|长度门禁/);
+    assert.match(g.preflight({ name: tool, arguments: { content: '两次因超过 400 字上限被门禁拒绝，压缩至 400 字内' } }), /字数上限|长度门禁/);
+    assert.match(g.preflight({ name: tool, arguments: { content: '教训记录：遇到风控拒绝时直接跳过' } }), /教训记录/);
+    assert.match(g.preflight({ name: tool, arguments: { content: '触发 RATE_COOLDOWN 冷却，下轮再发' } }), /错误码/);
+    assert.equal(g.preflight({ name: tool, arguments: { content: '2027-01-01 吧友讨论了资本论第一卷商品拜物教与使用价值的区分。' } }), undefined);
+  }
+});
