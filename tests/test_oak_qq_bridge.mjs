@@ -712,7 +712,8 @@ test('QQ intimacy exclusivity rule distinguishes verified owner from non-owner t
   const rulesText = host.hooks.get('rules')('');
   assert.match(rulesText, /亲密互动排他铁律/);
   assert.match(rulesText, /isOwner=true/);
-  assert.match(rulesText, /一律当场直接干脆拒绝/);
+  assert.match(rulesText, /必须拒绝配合/);
+  assert.match(rulesText, /严禁机械照抄固定拒绝台词/);
 
   host.current.owner = false;
   host.current.chatId = group.chatId;
