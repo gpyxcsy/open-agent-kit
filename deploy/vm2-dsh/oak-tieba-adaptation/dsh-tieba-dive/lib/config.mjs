@@ -26,6 +26,7 @@ export const DEFAULTS = {
   allowSubReply: false,       // 回复自己楼中楼：默认关
   allowChatRun: false,        // 允许模型在聊天/QQ 里触发一轮：默认关
   allowMentionReply: false,   // 被 @ 时回复：默认关
+  ownerOnlyMention: false,    // 仅响应主人 @（开启时忽略普通吧友的 @）
   mentionMaxAgeMin: 720,      // 只回最近 N 分钟内的 @ / 评论
   mentionPerDay: 3,           // 兼容旧配置字段（现优先使用每帖每楼独立追问额度）
   subReplyPerRound: 1,        // 每轮最多回几条楼中楼（0=不限）
@@ -106,6 +107,7 @@ export function normalize(raw = {}) {
     allowSubReply: raw.allowSubReply === true,
     allowChatRun: raw.allowChatRun === true,
     allowMentionReply: raw.allowMentionReply === true,
+    ownerOnlyMention: raw.ownerOnlyMention === true,
     mentionMaxAgeMin: clampInt(raw.mentionMaxAgeMin, 10, 10080, 720),
     mentionPerDay: clampInt(raw.mentionPerDay, 1, 100, 3),
     subReplyPerRound: clampInt(raw.subReplyPerRound, 0, 50, 1),

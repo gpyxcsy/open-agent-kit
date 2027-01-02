@@ -283,6 +283,8 @@ export function createGuard({ home = process.env.DSH_HOME, now = () => Date.now(
             ? (subTarget && String(subTarget.tid || '') === tid && subTarget.isOwner)
             : ownerThreads.has(tid))
       );
+      if (exec.name === 'tieba_reply_mention' && cfg.ownerOnlyMention === true && !isOwner)
+        return '当前仅响应主人账号的 @（ownerOnlyMention=true），非主人呼叫被硬门禁拒绝。';
       let isMyThread = false;
       if (!isOwner && isFollowUp) {
         try {

@@ -1382,6 +1382,7 @@ export function apply(ctx, config = {}) {
       const now = Date.now()
       const list = ats.filter((a) => {
         const isOwner = tieba.isTiebaOwner(a.replyer, cfg.ownerIds)
+        if (cfg.ownerOnlyMention && !isOwner) return false
         if (!isOwner && bars.size && !bars.has(a.fname)) return false
         if (st.mentionReplied && st.mentionReplied[a.pid]) return false
         if (now / 1000 - a.time > cfg.mentionMaxAgeMin * 60) return false
@@ -1485,6 +1486,9 @@ export function apply(ctx, config = {}) {
       replyTargets.set(String(args.postId), at.fname)
       const floorKey = `${at.tid}:${target.quoteId}`
       const isOwner = tieba.isTiebaOwner(at.replyer, cfg.ownerIds)
+      if (cfg.ownerOnlyMention && !isOwner) {
+        return json({ ok: false, error: '当前仅响应主人账号的 @（ownerOnlyMention=true），已忽略非主人呼叫。' })
+      }
       const maxLen = isOwner ? 500 : 300
       if (text.length > maxLen) return json({ ok: false, error: `正文要 4~${maxLen} 字` })
       const usedOnFloor = Number((st.floorFollowUps || {})[floorKey] || 0)
@@ -1908,6 +1912,7 @@ export function apply(ctx, config = {}) {
         if (!a || !a.tid) continue
         const isOwner = tieba.isTiebaOwner(a.replyer, cfg.ownerIds)
         const isMyThread = Boolean(st.replied && st.replied[String(a.tid)])
+        if (kind === 'mention' && cfg.ownerOnlyMention && !isOwner) continue
         // Historical participation does not authorize endlessly scheduling a removed bar.
         if (!isOwner && bars.size && !bars.has(a.fname)) continue
         if (now / 1000 - (Number(a.time) || 0) > maxAge) continue

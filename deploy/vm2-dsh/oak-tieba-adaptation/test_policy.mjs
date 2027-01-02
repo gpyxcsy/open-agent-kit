@@ -92,6 +92,21 @@ test('authenticated owner tieba mention bypasses bar whitelist and per-floor lim
   });
   send(g, { token: Symbol(), name: 'tieba_reply_mention', arguments: { postId: '902', content: '谢谢鱼友捧场，有空常来楼里逛呀。', confirm: true } });
 });
+test('ownerOnlyMention allows authenticated owner @ and blocks non-owner @', () => {
+  const g = setup({ allowMentionReply: true, ownerOnlyMention: true });
+  g.recordSuccess({ name: 'tieba_mentions' }, {
+    isError: false,
+    value: {
+      ok: true,
+      mentions: [
+        { pid: '910', quotePid: '777010', tid: '888', fname: '其他吧', isOwner: true },
+        { pid: '911', quotePid: '777011', tid: '123', fname: '哲学', isOwner: false },
+      ],
+    },
+  });
+  send(g, { token: Symbol(), name: 'tieba_reply_mention', arguments: { postId: '910', content: '收到，这里把相关历史条件拆开讲清楚。', confirm: true } });
+  assert.match(g.preflight({ token: Symbol(), name: 'tieba_reply_mention', arguments: { postId: '911', content: '生产关系需要结合具体历史条件来讨论。', confirm: true } }), /ownerOnlyMention=true/);
+});
 test('reading sub-comments preserves verified notification bar metadata', () => {
   const g = setup();
   g.recordSuccess({ name: 'tieba_mentions' }, { value: { ok: true, mentions: [{ pid: '902', quotePid: '777003', tid: '777', fname: '哲学', isOwner: false }] } });

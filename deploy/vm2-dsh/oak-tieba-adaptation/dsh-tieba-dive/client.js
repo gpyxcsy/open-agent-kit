@@ -1920,6 +1920,8 @@ window.__ModuleLoader__.load({
               h('div', { key: 'mrbox', className: 'tb-subcard', style: { marginTop: 0 } }, [
                 h(Sw, { key: 'mr', on: c.allowMentionReply === true, onChange: (v) => save({ allowMentionReply: v }),
                   text: '允许回复 @ 我的消息' }),
+                h(Sw, { key: 'mro', on: c.ownerOnlyMention === true, onChange: (v) => save({ ownerOnlyMention: v }),
+                  text: '仅响应主人 @（忽略普通吧友）' }),
                 h('div', { key: 'mrh', className: 'tb-kv' }, '不占当天主楼配额，按每层楼独立限次。'),
               ]),
               h('div', { key: 'subbox', className: 'tb-subcard', style: { marginTop: 0 } }, [

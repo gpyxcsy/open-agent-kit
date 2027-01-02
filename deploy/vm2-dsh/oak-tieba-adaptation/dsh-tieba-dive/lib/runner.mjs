@@ -284,13 +284,15 @@ function dutyPrompt() {
 
 export function buildBarPatrolPrompt(sessionBar, cfg = null) {
   const mentionEnabled = cfg?.allowMentionReply === true
+  const ownerOnlyMention = cfg?.ownerOnlyMention === true
   const subEnabled = cfg?.allowSubReply === true
   const followUpTools = [
     ...(mentionEnabled ? ['tieba_mentions', 'tieba_reply_mention'] : []),
     ...(subEnabled ? ['tieba_replyme', 'tieba_reply_sub'] : []),
   ]
+  const mentionNote = mentionEnabled && ownerOnlyMention ? '（仅响应 isOwner: true 的主人 @，普通吧友 @ 已由系统过滤）' : ''
   const followUpInstruction = mentionEnabled || subEnabled
-    ? `仅处理已开启的跟进类型：${followUpTools.join('、')}。`
+    ? `仅处理已开启的跟进类型：${followUpTools.join('、')}${mentionNote}。`
     : `当前 allowMentionReply=${String(cfg?.allowMentionReply ?? '未知')} / allowSubReply=${String(cfg?.allowSubReply ?? '未知')}，本轮直接跳过 @ 与楼中楼跟进，不要调用 tieba_mentions、tieba_replyme、tieba_reply_mention、tieba_reply_sub；直接进入本吧主楼列表筛选与主楼答复。`
   return [
     `【贴吧单吧固定会话 · ${sessionBar}吧】本轮只巡逻 ${sessionBar}吧，不跨吧。`,
